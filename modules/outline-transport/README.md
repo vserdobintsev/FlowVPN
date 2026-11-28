@@ -2,9 +2,9 @@
 
 Нативный необязательный адаптер FlowVPN для Windows x64. Использует закреплённый Outline SDK, принимает аутентифицированный SOCKS5 на `127.0.0.1` и отправляет TCP/UDP через Shadowsocks. TUN, маршруты, системный DNS и настройки прокси не изменяет.
 
-**Статус:** 1.0.1 подготовлен к отдельному выпуску с Go 1.27.4, где исправлена [GO-2026-6859](https://pkg.go.dev/vuln/GO-2026-6859). Размер кандидата 3 953 152 байта, SHA-256 `c078d8f2befbc4f3da6de8e0a6c814115a450e1283827a36c233b67ebe56e0b2`. [Опубликованный модуль 1.0.0](https://github.com/vserdobintsev/FlowVPN/releases/tag/outline-transport-v1.0.0) собран с Go 1.27.3. Для перехода на 1.0.1 потребуется сборка FlowVPN с обновлённым каталогом.
+Версия 1.0.2 собрана на Go 1.27.4 с Outline SDK v0.1.0. Размер EXE составляет 3 952 640 байт, SHA-256 — `fe8b51d9117a844ef7abbdf1179b9e7c23a971944996a731ffba4e3548c26369`. Для установки нужна версия FlowVPN, в каталоге которой закреплён этот модуль. [Выпуск 1.0.2](https://github.com/vserdobintsev/FlowVPN/releases/tag/outline-transport-v1.0.2).
 
-Выпуск включает [полный архив исходников](https://github.com/vserdobintsev/FlowVPN/releases/download/outline-transport-v1.0.0/flowvpn-outline-transport-1.0.0-source.zip) и [архив лицензий](https://github.com/vserdobintsev/FlowVPN/releases/download/outline-transport-v1.0.0/flowvpn-outline-transport-1.0.0-licenses.zip), а также `artifact.json`, `verification.json` и `SHA256SUMS.txt`. Автономная сборка полного комплекта исходников из коммита `c40a089` проверена. Результаты локальных проверок не заменяют испытания реального VPN.
+Исходный архив включает локальную копию закреплённых Go-модулей для автономной сборки. [Архив исходников](https://github.com/vserdobintsev/FlowVPN/releases/download/outline-transport-v1.0.2/flowvpn-outline-transport-1.0.2-source.zip) · [Архив лицензий](https://github.com/vserdobintsev/FlowVPN/releases/download/outline-transport-v1.0.2/flowvpn-outline-transport-1.0.2-licenses.zip).
 
 ## Совместимость
 

@@ -46,14 +46,14 @@ try {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'licenses') -Destination $OutputDirectory -Recurse -Force
     $metadata = [ordered]@{
         Id = 'outline-transport'
-        Version = '1.0.1'
+        Version = '1.0.2'
         ProtocolVersion = 1
         Architecture = 'win-x64'
         Filename = 'flowvpn-outline-transport.exe'
         SizeBytes = (Get-Item -LiteralPath $executable).Length
         Sha256 = (Get-FileHash -LiteralPath $executable -Algorithm SHA256).Hash.ToLowerInvariant()
         GoVersion = $lock.Version
-        OutlineSdkVersion = 'v0.0.23'
+        OutlineSdkVersion = 'v0.1.0'
         Capabilities = @('outline.ss-prefix.tcp.v1')
     }
     $metadata | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $OutputDirectory 'artifact.json') -Encoding utf8NoBOM
