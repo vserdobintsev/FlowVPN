@@ -26,7 +26,15 @@ internal sealed class CoreIntegrity : IDisposable
         {
             start.FileName = Store.Bin;
             start.WorkingDirectory = Store.CoreDirectory;
+            // A WinExe has no console of its own. AttachConsole/FreeConsole during
+            // a graceful stop can also leave stale std handles in the parent.
+            bool closeInput = !start.RedirectStandardInput;
+            bool discardOutput = !start.RedirectStandardOutput, discardError = !start.RedirectStandardError;
+            start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
             lease.process = System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException("Не удалось запустить sing-box.");
+            if (closeInput) lease.process.StandardInput.Close();
+            if (discardOutput) lease.process.BeginOutputReadLine();
+            if (discardError) lease.process.BeginErrorReadLine();
             return lease;
         }
         catch { lease.Dispose(); throw; }
