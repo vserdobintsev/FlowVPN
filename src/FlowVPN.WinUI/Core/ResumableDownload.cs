@@ -12,9 +12,21 @@ internal static class ResumableDownload
 {
     static readonly SemaphoreSlim gate = new(1, 1);
     const long CacheLimit = 256L * 1024 * 1024;
-    public static async Task<byte[]> Download(HttpClient client, string url, string sha256, int maxBytes,
+    public static Task<byte[]> Download(HttpClient client, string url, string sha256, int maxBytes,
         string cacheDirectory, CancellationToken token, IProgress<TransferProgress>? progress = null, string item = "Файл",
-        long? exactBytes = null, Action<Uri>? validateUri = null)
+        long? exactBytes = null, Action<Uri>? validateUri = null) =>
+        WithVerifiedFile(client, url, sha256, maxBytes, cacheDirectory, async (stream, cancellation) =>
+        {
+            byte[] bytes = new byte[checked((int)stream.Length)];
+            await stream.ReadExactlyAsync(bytes, cancellation).ConfigureAwait(false);
+            cancellation.ThrowIfCancellationRequested();
+            return bytes;
+        }, token, progress, item, exactBytes, validateUri);
+
+    // The consumer runs while the hash-checked partial and its directory chain are still pinned.
+    internal static async Task<T> WithVerifiedFile<T>(HttpClient client, string url, string sha256, int maxBytes,
+        string cacheDirectory, Func<Stream, CancellationToken, Task<T>> consume, CancellationToken token,
+        IProgress<TransferProgress>? progress = null, string item = "Файл", long? exactBytes = null, Action<Uri>? validateUri = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
         if (maxBytes > 128 * 1024 * 1024 || exactBytes is <= 0 || exactBytes > maxBytes ||
@@ -34,9 +46,8 @@ internal static class ResumableDownload
             try
             {
                 // A previous attempt may have received all bytes immediately before cancellation.
-                if (file.Length > 0 && await Valid(file, sha256, exactBytes, deadline.Token).ConfigureAwait(false))
-                    return await Finish(file, progress, item, deadline.Token).ConfigureAwait(false);
-                for (int attempt = 0; ; attempt++)
+                bool complete = file.Length > 0 && await Valid(file, sha256, exactBytes, deadline.Token).ConfigureAwait(false);
+                for (int attempt = 0; !complete; attempt++)
                 {
                     try
                     {
@@ -50,7 +61,7 @@ internal static class ResumableDownload
                             file.SetLength(0);
                             throw new InvalidDataException("Контрольная сумма загрузки не совпала. Повторите загрузку.");
                         }
-                        return await Finish(file, progress, item, deadline.Token).ConfigureAwait(false);
+                        complete = true;
                     }
                     catch (Exception error) when (!deadline.IsCancellationRequested && Retryable(error))
                     {
@@ -58,6 +69,13 @@ internal static class ResumableDownload
                         await Task.Delay(TimeSpan.FromSeconds(attempt + 1), deadline.Token).ConfigureAwait(false);
                     }
                 }
+                // Local validation or publication failures must not trigger a new HTTP attempt.
+                progress?.Report(new(item, TransferStage.Downloading, file.Length, file.Length));
+                deadline.Token.ThrowIfCancellationRequested();
+                file.Position = 0;
+                var result = await consume(file, deadline.Token).ConfigureAwait(false);
+                ModuleFiles.MarkDeleted(file.SafeFileHandle);
+                return result;
             }
             catch (OperationCanceledException error) when (!token.IsCancellationRequested)
             { throw new DownloadInterruptedException("Сервер загрузки долго не отвечает. Полученные данные сохранены; повторите попытку для продолжения.", error); }
@@ -141,16 +159,6 @@ internal static class ResumableDownload
         if (exactBytes != null && file.Length != exactBytes) return false;
         file.Position = 0;
         return Convert.ToHexString(await SHA256.HashDataAsync(file, token).ConfigureAwait(false)).Equals(sha256, StringComparison.OrdinalIgnoreCase);
-    }
-    static async Task<byte[]> Finish(FileStream file, IProgress<TransferProgress>? progress, string item, CancellationToken token)
-    {
-        file.Position = 0;
-        byte[] bytes = new byte[checked((int)file.Length)];
-        await file.ReadExactlyAsync(bytes, token).ConfigureAwait(false);
-        progress?.Report(new(item, TransferStage.Downloading, bytes.Length, bytes.Length));
-        token.ThrowIfCancellationRequested();
-        ModuleFiles.MarkDeleted(file.SafeFileHandle);
-        return bytes;
     }
     static void Prune(ModuleFiles directory, string path, string keep)
     {

@@ -17,6 +17,17 @@ internal static class ResumableDownloadChecks
     }
     sealed class Observer(Action<TransferProgress> report) : IProgress<TransferProgress>
     { public void Report(TransferProgress value) => report(value); }
+    sealed class PendingRevision(string revision) : HttpMessageHandler
+    {
+        internal readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Continue = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Started.TrySetResult();
+            await Continue.Task.WaitAsync(token);
+            return new(HttpStatusCode.OK) { Content = new StringContent("{\"sha\":\"" + revision + "\"}") };
+        }
+    }
     static HttpResponseMessage Response(byte[] bytes, long declared, long? offset = null)
     {
         var response = new HttpResponseMessage(offset == null ? HttpStatusCode.OK : HttpStatusCode.PartialContent)
@@ -34,6 +45,7 @@ internal static class ResumableDownloadChecks
             ResumableDownload.Download(client, "https://example.test/data", hash, 100, Path.Combine(directory.FullName, name), token, progress, exactBytes: 100);
         try
         {
+            await CheckGeoSitePublication(directory.FullName, check);
             int requests = 0;
             using (var client = new HttpClient(new Handler(request =>
             {
@@ -156,5 +168,105 @@ internal static class ResumableDownloadChecks
             check(Directory.GetFiles(bounded, "*.part").Length == 7, "Cache pruning leaves seven previous partials and reserves one slot for the active download");
         }
         finally { directory.Delete(true); }
+    }
+
+    static async Task CheckGeoSitePublication(string directory, Action<bool, string> check)
+    {
+        string rules = Path.Combine(directory, "rules"), parts = Path.Combine(directory, "downloads");
+        string archive = Path.Combine(rules, "geosite.dat"), metadata = Path.Combine(rules, "geosite-metadata.json");
+        string catalog = Path.Combine(rules, "domain-categories.json");
+        byte[] original = DomainRepositoryChecks.Fixture(("ru-blocked", "a.example"));
+        byte[] replacement = DomainRepositoryChecks.Fixture(("ru-blocked", "b.example"), ("sample", "c.example"));
+        int bodyRequests = 0;
+        int revision = 1;
+        HttpClient Source(byte[] expected, byte[]? payload)
+        {
+            string sha = Convert.ToHexString(SHA256.HashData(expected));
+            string commit = revision.ToString("x40");
+            return new HttpClient(new Handler(request =>
+            {
+                string url = request.RequestUri!.AbsoluteUri;
+                if (url == "https://api.github.com/repos/runetfreedom/russia-blocked-geosite/commits/release")
+                    return new(HttpStatusCode.OK) { Content = new StringContent("{\"sha\":\"" + commit + "\"}") };
+                string raw = $"https://raw.githubusercontent.com/runetfreedom/russia-blocked-geosite/{commit}/geosite.dat";
+                if (url == raw + ".sha256sum") return new(HttpStatusCode.OK) { Content = new StringContent(sha) };
+                if (url != raw || payload == null) throw new InvalidOperationException("Unexpected GeoSite test request");
+                bodyRequests++;
+                return Response(payload, payload.Length);
+            }));
+        }
+        async Task Update(byte[] expected, byte[]? payload, CancellationToken token = default, IProgress<TransferProgress>? progress = null)
+        {
+            using var client = Source(expected, payload);
+            await GeoSiteArchive.Update(client, true, rules, parts, token, progress);
+        }
+        await Update(original, original);
+        byte[] originalMetadata = File.ReadAllBytes(metadata), originalCatalog = File.ReadAllBytes(catalog);
+        bool PreviousIntact() => File.ReadAllBytes(archive).SequenceEqual(original) && File.ReadAllBytes(metadata).SequenceEqual(originalMetadata)
+            && File.ReadAllBytes(catalog).SequenceEqual(originalCatalog) && !Directory.EnumerateFiles(rules, "*.partial").Any();
+        check(bodyRequests == 1 && PreviousIntact() && !Directory.EnumerateFiles(parts, "*.part").Any(),
+            "A verified streamed archive is published atomically and releases its partial");
+        revision++;
+        bool rejected = false;
+        try { await Update(replacement, original); } catch (InvalidDataException) { rejected = true; }
+        check(rejected && PreviousIntact(), "A bad network checksum cannot replace the previous GeoSite files");
+        byte[] incompleteCatalog = DomainRepositoryChecks.Fixture(("other", "example.test"));
+        rejected = false;
+        try { await Update(incompleteCatalog, incompleteCatalog); } catch (InvalidDataException) { rejected = true; }
+        check(rejected && PreviousIntact(), "A valid checksum for an archive missing ru-blocked cannot replace the catalog");
+        using (var cancel = new CancellationTokenSource())
+        {
+            bool cancelled = false;
+            try { await Update(replacement, replacement, cancel.Token, new Observer(p => { if (p.Stage == TransferStage.Applying) cancel.Cancel(); })); }
+            catch (OperationCanceledException) { cancelled = true; }
+            check(cancelled && PreviousIntact() && Directory.EnumerateFiles(parts, "*.part").Any(p => new FileInfo(p).Length == replacement.Length),
+                "Cancellation before publication preserves the old cache and the complete verified partial");
+        }
+        int requests = bodyRequests;
+        using (var reader = File.OpenRead(archive))
+        {
+            bool locked = false;
+            try { await Update(replacement, null); } catch (IOException) { locked = true; }
+            check(locked && bodyRequests == requests && PreviousIntact(), "A locked archive fails locally without repeating HTTP or losing the verified partial");
+        }
+        await Update(replacement, null);
+        check(bodyRequests == requests && File.ReadAllBytes(archive).SequenceEqual(replacement) && File.ReadAllText(catalog).Contains("sample")
+            && File.ReadAllText(metadata).Contains(Convert.ToHexString(SHA256.HashData(replacement))),
+            "Retry publishes the complete verified partial, its catalog and matching checksum without fetching the archive again");
+        using var pending = new PendingRevision(revision.ToString("x40"));
+        using var first = new HttpClient(pending);
+        var active = GeoSiteArchive.Update(first, true, rules, parts, default);
+        await pending.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        using var queued = new HttpClient(new Handler(_ => throw new InvalidOperationException("Concurrent archive revision lookup")));
+        using var stop = new CancellationTokenSource();
+        var waiting = GeoSiteArchive.Update(queued, true, rules, parts, stop.Token);
+        stop.Cancel();
+        bool stayedQueued = false;
+        try { await waiting; }
+        catch (OperationCanceledException) { stayedQueued = true; }
+        finally { pending.Continue.TrySetResult(); await active; }
+        check(stayedQueued && File.ReadAllBytes(archive).SequenceEqual(replacement),
+            "Cancelling a second refresh while another caller checks revisions cannot race the published archive or issue HTTP requests");
+        byte[] verifiedCatalog = File.ReadAllBytes(catalog);
+        File.Delete(catalog);
+        await Update(replacement, null);
+        check(bodyRequests == requests && File.ReadAllBytes(catalog).SequenceEqual(verifiedCatalog),
+            "Force refresh repairs a missing catalog from the verified archive when the remote revision is unchanged");
+        File.WriteAllText(catalog, File.ReadAllText(catalog).Replace("sample", "tamper", StringComparison.Ordinal));
+        using var offline = new HttpClient(new Handler(_ => throw new InvalidOperationException("Fresh archive repair must be local")));
+        await GeoSiteArchive.Update(offline, false, rules, parts, default);
+        check(File.ReadAllBytes(catalog).SequenceEqual(verifiedCatalog) && DomainCategories.Read(catalog).Any(c => c.Id == "sample"),
+            "Fresh cache repair detects a same-length, same-count catalog substitution without HTTP and restores the picker");
+        var legacy = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllBytes(metadata))!.AsObject();
+        legacy.Remove("catalogSha256");
+        Store.WriteJson(metadata, legacy);
+        DateTime preservedStamp = DateTime.UtcNow.AddDays(-2);
+        File.SetLastWriteTimeUtc(catalog, preservedStamp);
+        await GeoSiteArchive.Update(offline, false, rules, parts, default);
+        check(File.GetLastWriteTimeUtc(catalog) == preservedStamp && File.ReadAllText(metadata).Contains(Convert.ToHexString(SHA256.HashData(verifiedCatalog))),
+            "Legacy metadata gains a catalog digest locally without rewriting an already correct index");
+        File.WriteAllText(catalog, "[123]");
+        check(DomainCategories.Read(catalog).Select(c => c.Id).SequenceEqual(["ru-blocked", "ru-blocked-all"]),
+            "A malformed picker catalog displays the two fallback entries until refresh");
     }
 }

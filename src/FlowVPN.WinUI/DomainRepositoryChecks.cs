@@ -171,6 +171,17 @@ internal static class DomainRepositoryChecks
             check(File.Exists(PathFor("category-11")) && File.ReadAllText(unrelated) == "must remain" && Directory.GetFiles(run).Length == 0,
                 "Cache pruning preserves the requested output, unrelated files and no compiler scratch data");
             check(File.Exists(protectedPath), "Pruning preserves the prior saved selection until the new settings are committed");
+            string updatedPath = PathFor("category-11");
+            byte[] previousSnapshot = await File.ReadAllBytesAsync(updatedPath);
+            using (var snapshot = new FileStream(updatedPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+            {
+                await File.WriteAllBytesAsync(archive, Fixture(("category-11", "new.example")));
+                check(await Prepare(["category-11"]), "A selection can be replaced while a reader holds the old snapshot");
+                byte[] oldBytes = new byte[snapshot.Length];
+                await snapshot.ReadExactlyAsync(oldBytes);
+                check(oldBytes.SequenceEqual(previousSnapshot) && DomainRepository.CurrentPath(updatedPath)?.Match("new.example") != null &&
+                    Directory.GetFiles(rules, "preparing-*").Length == 0, "An active reader sees complete old rules and new readers see the complete replacement");
+            }
         }
         finally { fixtureDirectory.Delete(recursive: true); }
     }
@@ -214,7 +225,7 @@ internal static class DomainRepositoryChecks
     }
 
     // Minimal genuine GeoSite protobuf fixture: entries contain one suffix each.
-    static byte[] Fixture(params (string Category, string Domain)[] categories)
+    internal static byte[] Fixture(params (string Category, string Domain)[] categories)
     {
         using var file = new MemoryStream();
         foreach (var (category, value) in categories)
