@@ -19,6 +19,7 @@ internal sealed partial class FluentWindow
         ProcessInventory? inventory = null;
         bool refreshing = false, finished = false;
         var search = new TextBox { PlaceholderText = "Приложение, компания, путь или PID" };
+        var searchDelay = DispatcherQueue.CreateTimer();
         var filter = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (string name in new[] { "Приложения", "Все процессы", "С готовыми наборами", "Фоновые", "Системные" })
             filter.Items.Add(name);
@@ -72,6 +73,7 @@ internal sealed partial class FluentWindow
         }
         void Fill()
         {
+            searchDelay.Stop();
             list.Items.Clear();
             iconBatch?.Cancel();
             iconBatch?.Dispose();
@@ -122,11 +124,12 @@ internal sealed partial class FluentWindow
             status.Text = "Обновляем список…";
             try
             {
-                var result = await Task.Run(() => { var presets = AppPresets.Discover(); return (Presets: presets, Inventory: ProcessCatalog.Read(presets, cancel.Token)); }, cancel.Token);
+                var presets = await DiscoverPresets(cancel.Token);
+                var result = await Task.Run(() => ProcessCatalog.Read(presets, cancel.Token), cancel.Token);
                 if (finished)
                     return;
-                detectedPresets = result.Presets;
-                inventory = result.Inventory;
+                detectedPresets = presets;
+                inventory = result;
                 Fill();
                 motion.Enter(list);
             }
@@ -134,7 +137,7 @@ internal sealed partial class FluentWindow
             catch (Exception e) { if (!finished) status.Text = "Не удалось обновить список. " + e.Message; }
             finally { refreshing = false; if (!finished) { refresh.IsEnabled = true; UpdateCount(); } }
         }
-        search.TextChanged += (_, _) => Fill();
+        HookPickerSearch(search, searchDelay, Fill, cancel.Token);
         filter.SelectionChanged += (_, _) => Fill();
         refresh.Click += async (_, _) => await Refresh();
         dialog.Opened += (_, _) => search.Focus(FocusState.Programmatic);
@@ -165,7 +168,7 @@ internal sealed partial class FluentWindow
             }
             if (await shown == ContentDialogResult.Primary && settings.Profiles.Contains(profile))
             {
-                var fresh = await Task.Run(AppPresets.Discover, windowLifetime.Token);
+                var fresh = await DiscoverPresets(windowLifetime.Token);
                 if (windowClosed || !settings.Profiles.Contains(profile))
                     return;
                 ApplicationGroups.Add(profile, selection.Resolve(fresh));
@@ -173,7 +176,7 @@ internal sealed partial class FluentWindow
                 BindProfile();
             }
         }
-        finally { finished = true; motion.Stop(list); dialog.Hide(); dialogOpen = false; cancel.Cancel(); iconBatch?.Cancel(); iconBatch?.Dispose(); }
+        finally { finished = true; searchDelay.Stop(); motion.Stop(list); dialog.Hide(); dialogOpen = false; cancel.Cancel(); iconBatch?.Cancel(); iconBatch?.Dispose(); }
     }
 
     ListViewItem ProcessCard(RunningApplication running, ApplicationSelection selection, Action updateCount, List<KeyValuePair<string, Image>> images)
@@ -215,54 +218,60 @@ internal sealed partial class FluentWindow
             labels.Children.Add(new TextBlock { Text = company, FontSize = 11, Opacity = .55, TextTrimming = TextTrimming.CharacterEllipsis });
         Grid.SetColumn(labels, 2);
         header.Children.Add(labels);
-        var details = new StackPanel { Spacing = 14 };
         var components = new List<(AppRule Rule, CheckBox Check)>();
-        if (app.PresetId.Length > 0)
+        var expander = new Expander { Header = header, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        expander.Expanding += (_, _) => expander.Content ??= BuildDetails();
+        StackPanel BuildDetails()
         {
-            details.Children.Add(new TextBlock { Text = "В набор входят найденные компоненты, в том числе сейчас не запущенные.", TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = .7 });
-            foreach (var rule in app.Rules)
+            var details = new StackPanel { Spacing = 14 };
+            if (app.PresetId.Length > 0)
             {
-                var content = new StackPanel { Spacing = 5 };
-                content.Children.Add(ComponentPresentation.Create(rule, selection.Existing(rule)));
-                var active = running.Processes.Where(p => ProcessCatalog.Matches(p, rule)).ToArray();
-                content.Children.Add(new TextBlock { Text = active.Length > 0 ? $"Запущен · PID: {string.Join(", ", active.Select(p => p.Id))}" : "Сейчас не запущен", FontSize = 11, Opacity = .65, TextWrapping = TextWrapping.Wrap });
-                var component = new CheckBox { Content = content, IsChecked = selection.Existing(rule) || selection.Contains(app, rule), IsEnabled = !selection.Existing(rule), HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Top };
-                void ChangeComponent()
+                details.Children.Add(new TextBlock { Text = "В набор входят найденные компоненты, в том числе сейчас не запущенные.", TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = .7 });
+                foreach (var rule in app.Rules)
                 {
-                    if (changing)
-                        return;
-                    selection.SetComponent(app, rule, component.IsChecked == true);
-                    changing = true;
-                    check.IsChecked = existing || selection.Selected(app) > 0;
-                    changing = false;
-                    updateCount();
+                    var content = new StackPanel { Spacing = 5 };
+                    content.Children.Add(ComponentPresentation.Create(rule, selection.Existing(rule)));
+                    var active = running.Processes.Where(p => ProcessCatalog.Matches(p, rule)).ToArray();
+                    content.Children.Add(new TextBlock { Text = active.Length > 0 ? $"Запущен · PID: {string.Join(", ", active.Select(p => p.Id))}" : "Сейчас не запущен", FontSize = 11, Opacity = .65, TextWrapping = TextWrapping.Wrap });
+                    var component = new CheckBox { Content = content, IsChecked = selection.Existing(rule) || selection.Contains(app, rule), IsEnabled = !selection.Existing(rule), HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Top };
+                    void ChangeComponent()
+                    {
+                        if (changing)
+                            return;
+                        selection.SetComponent(app, rule, component.IsChecked == true);
+                        changing = true;
+                        check.IsChecked = existing || selection.Selected(app) > 0;
+                        changing = false;
+                        updateCount();
+                    }
+                    component.Checked += (_, _) => ChangeComponent();
+                    component.Unchecked += (_, _) => ChangeComponent();
+                    details.Children.Add(component);
+                    components.Add((rule, component));
                 }
-                component.Checked += (_, _) => ChangeComponent();
-                component.Unchecked += (_, _) => ChangeComponent();
-                details.Children.Add(component);
-                components.Add((rule, component));
             }
-        }
-        else
-        {
-            string versions = string.Join(", ", running.Processes.Select(p => p.Version).Where(s => s.Length > 0).Distinct());
-            AddDetail("Исполняемый файл", app.Path);
-            if (company.Length > 0)
-                AddDetail("Компания из сведений файла", company);
-            if (versions.Length > 0)
-                AddDetail("Версия файла", versions);
-            AddDetail("PID", string.Join(", ", running.Processes.Select(p => p.Id)));
-            var titles = running.Processes.Select(p => p.WindowTitle).Where(t => t.Length > 0).Distinct().ToArray();
-            if (titles.Length > 0)
-                AddDetail("Окна", string.Join("\n", titles));
-            details.Children.Add(new TextBlock { Text = "Добавится только этот EXE. Другие файлы в его папке не включаются.", TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = .7 });
-        }
-        void AddDetail(string label, string value)
-        {
-            var text = new StackPanel { Spacing = 3 };
-            text.Children.Add(new TextBlock { Text = label, FontSize = 11, Opacity = .65 });
-            text.Children.Add(new TextBlock { Text = value, FontSize = 12, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
-            details.Children.Add(text);
+            else
+            {
+                string versions = string.Join(", ", running.Processes.Select(p => p.Version).Where(s => s.Length > 0).Distinct());
+                AddDetail("Исполняемый файл", app.Path);
+                if (company.Length > 0)
+                    AddDetail("Компания из сведений файла", company);
+                if (versions.Length > 0)
+                    AddDetail("Версия файла", versions);
+                AddDetail("PID", string.Join(", ", running.Processes.Select(p => p.Id)));
+                var titles = running.Processes.Select(p => p.WindowTitle).Where(t => t.Length > 0).Distinct().ToArray();
+                if (titles.Length > 0)
+                    AddDetail("Окна", string.Join("\n", titles));
+                details.Children.Add(new TextBlock { Text = "Добавится только этот EXE. Другие файлы в его папке не включаются.", TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = .7 });
+            }
+            void AddDetail(string label, string value)
+            {
+                var text = new StackPanel { Spacing = 3 };
+                text.Children.Add(new TextBlock { Text = label, FontSize = 11, Opacity = .65 });
+                text.Children.Add(new TextBlock { Text = value, FontSize = 12, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+                details.Children.Add(text);
+            }
+            return details;
         }
         void ChangeApplication()
         {
@@ -280,7 +289,7 @@ internal sealed partial class FluentWindow
         check.Unchecked += (_, _) => ChangeApplication();
         return new ListViewItem
         {
-            Content = new Expander { Header = header, Content = details, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch },
+            Content = expander,
             Tag = running,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Padding = new Thickness(0),

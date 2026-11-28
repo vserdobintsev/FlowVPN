@@ -44,6 +44,7 @@ internal sealed partial class FluentWindow
             var navigation = C<NavigationView>(general ? "SettingsNavigation" : "SectionNavigation");
             navigation.SelectedItem = catalog ? null : navigation.MenuItems.OfType<NavigationViewItem>().First(item => int.TryParse(item.Tag?.ToString(), out int tag) && tag == index);
             UpdateHeading();
+            if (index == 1 && !inTray) UpdateBaseMetadata();
             if (index == 5)
                 RefreshUpdates();
             if (index == 6)
@@ -54,8 +55,7 @@ internal sealed partial class FluentWindow
                 ShowProfileSetsPage();
             if (index == 9)
                 ShowModulesPage();
-            if (index == 10)
-                UpdateTrafficPage();
+            UpdateTrafficPage();
             if (previousPage != index)
             {
                 C<ScrollViewer>("MainScroll").ChangeView(null, 0, null, true);

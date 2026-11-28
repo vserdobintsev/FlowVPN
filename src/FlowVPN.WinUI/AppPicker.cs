@@ -17,10 +17,11 @@ internal sealed partial class FluentWindow
         List<CatalogApp> all;
         try
         {
-            var snapshot = await Task.Run(() => { var found = AppPresets.Discover(); return (Presets: found, Apps: AppCatalog.Read(found)); });
-            all = snapshot.Apps;
-            detectedPresets = snapshot.Presets;
+            var found = await DiscoverPresets(windowLifetime.Token);
+            all = await Task.Run(() => AppCatalog.Read(found), windowLifetime.Token);
+            detectedPresets = found;
         }
+        catch (OperationCanceledException) when (windowClosed) { return; }
         finally { if (!windowClosed) C<Button>("AddApp").IsEnabled = true; }
         if (windowClosed || Profile != profile || dialogOpen)
             return;
@@ -87,6 +88,7 @@ internal sealed partial class FluentWindow
         };
         var applicationChecks = new Dictionary<string, CheckBox>();
         using var cancel = new CancellationTokenSource();
+        var searchDelay = DispatcherQueue.CreateTimer();
         // Reserve room for the native title, actions and window margins. The star
         // row yields space to the search controls and selection count first.
         void ResizePicker(object sender, SizeChangedEventArgs args) => panel.MaxHeight = Math.Max(240, root.ActualHeight - 280);
@@ -101,6 +103,7 @@ internal sealed partial class FluentWindow
         }
         void Fill()
         {
+            searchDelay.Stop();
             list.Items.Clear();
             imageRows.Clear();
             applicationChecks.Clear();
@@ -209,9 +212,9 @@ internal sealed partial class FluentWindow
                 }
                 applicationChecks[app.Id] = checkbox;
                 bool changing = false;
-                var components = new StackPanel { Spacing = 12 };
+                var components = app.PresetId.Length == 0 ? null : new StackPanel { Spacing = 12 };
                 var componentChecks = new List<(AppRule Rule, CheckBox Check)>();
-                foreach (var rule in app.Rules)
+                foreach (var rule in components == null ? Enumerable.Empty<AppRule>() : app.Rules)
                 {
                     var content = ComponentPresentation.Create(rule, selection.Existing(rule));
                     var check = new CheckBox { Content = content, IsChecked = selection.Existing(rule) || selection.Contains(app, rule), IsEnabled = !selection.Existing(rule), HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Top };
@@ -227,7 +230,7 @@ internal sealed partial class FluentWindow
                     }
                     check.Checked += (_, _) => Changed();
                     check.Unchecked += (_, _) => Changed();
-                    components.Children.Add(check);
+                    components!.Children.Add(check);
                     componentChecks.Add((rule, check));
                 }
                 void SelectApplication()
@@ -246,7 +249,7 @@ internal sealed partial class FluentWindow
                 checkbox.Unchecked += (_, _) => SelectApplication();
                 object presentation = app.PresetId.Length > 0 ? new Expander { Header = heading, Content = components, IsEnabled = installed, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch } : new Border { Child = heading, Padding = new Thickness(16, 0, 16, 0) };
                 var item = new ListViewItem { Content = presentation, Tag = app, HorizontalContentAlignment = HorizontalAlignment.Stretch, MinWidth = 0, Padding = new Thickness(0), Margin = new Thickness(0, 3, 0, 3) };
-                if (presentation is Expander details && components.Children.FirstOrDefault() is FrameworkElement firstComponent)
+                if (presentation is Expander details && components?.Children.FirstOrDefault() is FrameworkElement firstComponent)
                 {
                     bool revealPending = false, revealQueued = false;
                     void RevealFirstComponent()
@@ -292,7 +295,7 @@ internal sealed partial class FluentWindow
             _ = LoadCatalogIcons(imageRows.ToArray(), visible, iconBatch.Token);
         }
         back.Click += (_, _) => { browser.Back(); query.Text = ""; Fill(); motion.Enter(list, backwards: true, horizontal: true); };
-        query.TextChanged += (_, _) => Fill();
+        HookPickerSearch(query, searchDelay, Fill, cancel.Token);
         filter.SelectionChanged += (_, _) => Fill();
         Fill();
         if (Entry.VisualTest)
@@ -432,7 +435,7 @@ internal sealed partial class FluentWindow
         {
             if (await dialog.ShowAsync() == ContentDialogResult.Primary)
             {
-                var fresh = await Task.Run(AppPresets.Discover);
+                var fresh = await DiscoverPresets(windowLifetime.Token);
                 var rules = selection.Resolve(fresh);
                 if (windowClosed || !settings.Profiles.Contains(profile))
                     return;
@@ -443,10 +446,18 @@ internal sealed partial class FluentWindow
         }
         finally
         {
-            motion.Stop(list); dialogOpen = false; cancel.Cancel(); iconBatch?.Cancel(); iconBatch?.Dispose();
+            searchDelay.Stop(); motion.Stop(list); dialogOpen = false; cancel.Cancel(); iconBatch?.Cancel(); iconBatch?.Dispose();
             root.SizeChanged -= ResizePicker;
         }
     }
+    static void HookPickerSearch(TextBox search, Microsoft.UI.Dispatching.DispatcherQueueTimer delay, Action fill, CancellationToken token)
+    {
+        delay.Interval = TimeSpan.FromMilliseconds(150);
+        delay.IsRepeating = false;
+        delay.Tick += (_, _) => { if (!token.IsCancellationRequested) fill(); };
+        search.TextChanged += (_, _) => { delay.Stop(); delay.Start(); };
+    }
+
     async Task LoadCatalogIcons(KeyValuePair<string, Image>[] images, List<CatalogApp> apps, CancellationToken token)
     {
         var byId = new Dictionary<string, CatalogApp>(StringComparer.OrdinalIgnoreCase);

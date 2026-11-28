@@ -21,19 +21,7 @@ internal sealed partial class FluentWindow
         profile.Name = identity.Name;
         profile.Icon = identity.Icon;
         profile.IconColor = identity.IconColor;
-        string previousSelection = settings.SelectedProfileId;
-        bool previousOnboarding = settings.ProfileOnboardingCompleted;
-        settings.Profiles.Add(profile);
-        settings.SelectedProfileId = profile.Id;
-        settings.ProfileOnboardingCompleted = true;
-        try { Store.Save(settings); }
-        catch
-        {
-            settings.Profiles.Remove(profile);
-            settings.SelectedProfileId = previousSelection;
-            settings.ProfileOnboardingCompleted = previousOnboarding;
-            throw;
-        }
+        SettingsEdits.AddProfile(settings, profile, completeOnboarding: true);
         BindAll();
         SelectPage(4);
     }

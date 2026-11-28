@@ -155,11 +155,13 @@ internal sealed partial class FluentWindow
         bool installing = status.State == ModuleState.Installing || moduleTransferActive && moduleTransferId == card.Definition.Id;
         if (status.State != ModuleState.Installing) card.StableState = status.State;
         bool installed = card.StableState is ModuleState.Installed or ModuleState.InUse;
-        card.State.Text = card.StableState is { } stable ? ModuleStateName(stable) : "Проверяем…";
-        card.Hint.Text = card.StableState is { } known ? ModuleStateHint(known) : "";
+        var visibleState = installing ? ModuleState.Installing : card.StableState;
+        card.State.Text = visibleState is { } state ? ModuleStateName(state) : "Проверяем…";
+        card.Hint.Text = !installing && card.StableState is { } known ? ModuleStateHint(known) : "";
+        card.Hint.Visibility = card.Hint.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         card.Install.Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
         card.Install.Content = card.StableState == ModuleState.Corrupt ? "Восстановить" : "Установить";
-        card.Install.IsEnabled = !moduleTransferActive && moduleRemovalId == null && status.State != ModuleState.Unavailable && card.Definition.CanDownload;
+        card.Install.IsEnabled = !installing && !moduleTransferActive && moduleRemovalId == null && status.State != ModuleState.Unavailable && card.Definition.CanDownload;
         card.Remove.Visibility = installed || card.StableState == ModuleState.Corrupt ? Visibility.Visible : Visibility.Collapsed;
         card.Remove.IsEnabled = status.State != ModuleState.InUse && !moduleTransferActive && moduleRemovalId == null;
         card.Busy.IsActive = installing || moduleRemovalId == card.Definition.Id;
@@ -310,13 +312,17 @@ internal sealed partial class FluentWindow
         }
     }
 
-    async Task<bool> EnsureModuleAvailableAsync(string capability)
+    async Task<bool> EnsureModuleAvailableAsync(string capability, CancellationToken cancellation = default)
     {
         var definition = moduleManager.FindByCapability(capability);
         if (definition == null || windowClosed) return false;
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellation, windowLifetime.Token);
+        var token = request.Token;
+        token.ThrowIfCancellationRequested();
         if (moduleInstallTask is { IsCompleted: false } pending)
-            return moduleTransferId == definition.Id && await pending;
-        var status = await moduleManager.GetStatusAsync(definition.Id, windowLifetime.Token);
+            return moduleTransferId == definition.Id && await pending.WaitAsync(token);
+        var status = await moduleManager.GetStatusAsync(definition.Id, token);
+        token.ThrowIfCancellationRequested();
         if (windowClosed) return false;
         if (ModuleReady(status)) return true;
         // Import forms use InstallModuleAsync and their own inline status; never stack ContentDialogs.
@@ -330,9 +336,10 @@ internal sealed partial class FluentWindow
         {
             dialog.IsPrimaryButtonEnabled = definition.CanDownload && status.State != ModuleState.Unavailable;
             dialog.DefaultButton = dialog.IsPrimaryButtonEnabled ? ContentDialogButton.Primary : ContentDialogButton.Close;
-        });
+        }, cancellation: token).WaitAsync(token);
         // Close the prompt before starting: progress, cancellation and retry remain reachable in the global panel.
-        return response == ContentDialogResult.Primary && !windowClosed && await InstallModuleAsync(definition.Id);
+        token.ThrowIfCancellationRequested();
+        return response == ContentDialogResult.Primary && !windowClosed && await InstallModuleAsync(definition.Id).WaitAsync(token);
     }
 
     void DisposeModules()

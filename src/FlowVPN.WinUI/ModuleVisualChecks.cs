@@ -50,7 +50,7 @@ internal sealed partial class FluentWindow
                     if (VisualDescendants<ProgressBar>(view).Any() || VisualDescendants<InfoBar>(view).Any()
                         || VisualDescendants<Button>(view).Count() != 2 || card.Busy.IsActive != (state == "installing"))
                         throw new InvalidOperationException("Module card duplicates operation feedback: " + state);
-                    if (state == "installing" && (card.Install.IsEnabled || card.State.Text != "Не установлен" || slot.Cancel.Visibility != Visibility.Visible)
+                    if (state == "installing" && (card.Install.IsEnabled || card.State.Text != "Устанавливаем…" || card.Hint.Visibility != Visibility.Collapsed || slot.Cancel.Visibility != Visibility.Visible)
                         || state == "error" && (!card.Install.IsEnabled || slot.Retry.Visibility != Visibility.Visible || slot.Bar.ActionButton != slot.Retry)
                         || state == "installed" && (card.Install.Visibility != Visibility.Collapsed || !card.Remove.IsEnabled))
                         throw new InvalidOperationException("Module card/action state is inconsistent: " + state);

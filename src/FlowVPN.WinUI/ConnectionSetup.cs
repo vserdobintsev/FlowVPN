@@ -364,24 +364,7 @@ internal sealed partial class FluentWindow
     async Task SaveConnections(IEnumerable<VpnSource> sources, IReadOnlyList<string>? failures = null, IReadOnlyList<string>? importNotes = null)
     {
         bool firstConnection = settings.Sources.Count == 0;
-        int added = 0, duplicates = 0;
-        VpnSource? selected = null;
-        bool needsOutlineModule = false;
-        foreach (var source in sources)
-        {
-            needsOutlineModule |= ModuleTransport.RequiredModule(source) != null;
-            if (Store.AddSource(settings, source))
-            {
-                added++;
-                selected = source;
-            }
-            else
-            {
-                duplicates++;
-                selected = settings.Sources.First(item => Store.SameSource(item, source));
-            }
-        }
-        Store.Save(settings);
+        var (added, duplicates, selected, needsOutlineModule) = SettingsEdits.ImportSources(settings, sources.ToArray());
         BindAll();
         SelectPage(2);
         if (selected != null)

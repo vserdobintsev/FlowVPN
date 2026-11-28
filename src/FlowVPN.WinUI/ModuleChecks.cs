@@ -65,6 +65,25 @@ internal static class ModuleChecks
                 check(writableDirectory.IsInvalid, "The OS denies directory write handles that could retarget a leased module path");
             }
             string installed = Path.Combine(fixture, "happy", definition.Id, definition.Version, definition.ExecutableName);
+            string versionDirectory = Path.GetDirectoryName(installed)!;
+            string abandoned = Path.Combine(versionDirectory, ".download-" + Guid.NewGuid().ToString("N") + ".partial");
+            string unrelated = Path.Combine(versionDirectory, ".download-user.partial");
+            File.WriteAllBytes(abandoned, bytes[..1]);
+            File.WriteAllBytes(unrelated, bytes);
+            using (var cancelPlacement = new CancellationTokenSource())
+            {
+                void Cancel(object? _, EventArgs __)
+                {
+                    if (manager.DownloadProgress?.Stage == ModuleProgressStage.Installing) cancelPlacement.Cancel();
+                }
+                manager.Changed += Cancel;
+                try { await manager.InstallAsync(definition.Id, token: cancelPlacement.Token); }
+                catch (OperationCanceledException) when (cancelPlacement.IsCancellationRequested) { }
+                finally { manager.Changed -= Cancel; }
+                check(cancelPlacement.IsCancellationRequested && File.ReadAllBytes(installed).SequenceEqual(bytes),
+                    "Interrupting placement preserves the previously installed pinned executable");
+            }
+            File.WriteAllBytes(abandoned, bytes[..1]);
             var corrupted = bytes.ToArray();
             corrupted[0] ^= 0x01;
             File.WriteAllBytes(installed, corrupted);
@@ -72,8 +91,12 @@ internal static class ModuleChecks
             await Reject(async () => { using var lease = await manager.AcquireAsync(definition.Id); }, "Tampered bytes never produce an executable lease");
             await manager.InstallAsync(definition.Id);
             check(File.ReadAllBytes(installed).SequenceEqual(bytes), "A verified reinstall atomically replaces a corrupt cache entry");
+            check(!File.Exists(abandoned) && File.Exists(unrelated), "Reinstall reclaims interrupted placement and preserves unrelated files");
+            File.WriteAllBytes(abandoned, bytes[..1]);
             await manager.RemoveAsync(definition.Id);
             check((await manager.GetStatusAsync(definition.Id)).State == ModuleState.Missing, "Removing an inactive module clears only the known executable");
+            check(!File.Exists(abandoned) && File.Exists(unrelated), "Uninstall also reclaims interrupted placement without removing neighboring files");
+            File.Delete(unrelated);
 
             handler.Respond = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(corrupted) });
             var wrongHash = Manager("wrong-hash");

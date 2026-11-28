@@ -9,7 +9,10 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"os"
 	"os/exec"
@@ -19,6 +22,7 @@ import (
 	"time"
 
 	"golang.getoutline.org/sdk/transport/shadowsocks"
+	"golang.org/x/sys/windows"
 )
 
 type observed struct {
@@ -45,6 +49,49 @@ func loopbackIndex(t testing.TB) int {
 	return 0
 }
 
+// An ephemeral port assigned for TCP can already be in use or excluded for UDP.
+// Keep both sockets once bound; retry only address conflicts in fixture setup.
+func listenFixturePair(port int) (*net.TCPListener, *net.UDPConn, error) {
+	ip := net.IPv4(127, 0, 0, 1)
+	var last error
+	for range 32 {
+		tcp, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: ip, Port: port})
+		if err == nil {
+			var udp *net.UDPConn
+			udp, err = net.ListenUDP("udp4", &net.UDPAddr{IP: ip, Port: tcp.Addr().(*net.TCPAddr).Port})
+			if err == nil {
+				return tcp, udp, nil
+			}
+			tcp.Close()
+		}
+		if !errors.Is(err, windows.WSAEADDRINUSE) && !errors.Is(err, windows.WSAEACCES) {
+			return nil, nil, err
+		}
+		last = err
+		// Avoid repeatedly hitting neighboring ports in the same Windows excluded range.
+		port = 49152 + rand.IntN(16384)
+	}
+	return nil, nil, fmt.Errorf("no common TCP/UDP loopback port after 32 attempts: %w", last)
+}
+
+func TestFixtureSelectsAnotherPortWhenUDPIsBusy(t *testing.T) {
+	busy, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	port := busy.LocalAddr().(*net.UDPAddr).Port
+	tcp, udp, err := listenFixturePair(port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tcp.Close()
+	defer udp.Close()
+	if got := tcp.Addr().(*net.TCPAddr).Port; got == port || udp.LocalAddr().(*net.UDPAddr).Port != got {
+		t.Fatal("fixture did not acquire a common port distinct from the busy UDP port")
+	}
+}
+
 // The fixture decrypts and echoes locally. Destination names are observed but
 // never resolved or connected, so tests cannot send provider/external traffic.
 func mockShadowsocks(t testing.TB, method string) fixture {
@@ -56,16 +103,11 @@ func mockShadowsocks(t testing.TB, method string) fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	listener, udp, err := listenFixturePair(0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	config.ServerPort = listener.Addr().(*net.TCPAddr).Port
-	udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: config.ServerPort})
-	if err != nil {
-		listener.Close()
-		t.Fatal(err)
-	}
 	seen := make(chan observed, 64)
 	var workers sync.WaitGroup
 	var mu sync.Mutex

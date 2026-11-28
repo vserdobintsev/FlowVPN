@@ -5,16 +5,27 @@ namespace FlowVPN;
 
 internal static class DomainRepositoryChecks
 {
+    sealed class CancelOnApply(CancellationTokenSource cancel) : IProgress<TransferProgress>
+    {
+        public void Report(TransferProgress value)
+        {
+            if (value.Stage == TransferStage.Applying) cancel.Cancel();
+        }
+    }
     public static async Task Run(Action<bool, string> check)
     {
+        CheckWindowedArchive(check);
+        CheckCompactRules(check);
         var fixtureDirectory = Directory.CreateTempSubdirectory("FlowVPN-domain-cache-");
         string fixture = fixtureDirectory.FullName;
         string rules = Path.Combine(fixture, "rules"), run = Path.Combine(fixture, "run"), archive = Path.Combine(fixture, "geosite.dat");
         int compilations = 0;
+        DateTime? lastCandidateStamp = null;
         Task Compile(string input, string output, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
             check(DomainCoverage.FromRuleSet(JsonNode.Parse(File.ReadAllBytes(input))).Count > 0, "Prepared cache validation receives a real, nonempty rule set");
+            lastCandidateStamp = File.GetLastWriteTimeUtc(input);
             compilations++;
             return File.WriteAllTextAsync(output, "synthetic compiled fixture", token);
         }
@@ -31,21 +42,44 @@ internal static class DomainRepositoryChecks
         {
             Directory.CreateDirectory(rules);
             Directory.CreateDirectory(run);
+            string abandoned = Path.Combine(rules, "preparing-" + Guid.NewGuid().ToString("N") + ".json");
+            string freshCandidate = Path.Combine(rules, "preparing-" + Guid.NewGuid().ToString("N") + ".json");
+            await File.WriteAllTextAsync(abandoned, "interrupted candidate");
+            await File.WriteAllTextAsync(freshCandidate, "recent candidate");
+            File.SetLastWriteTimeUtc(abandoned, DateTime.UtcNow.AddDays(-2));
             byte[] original = Fixture(("ru-blocked", "alpha.example"), ("youtube", "video.example"), ("discord", "chat.example"));
             await File.WriteAllBytesAsync(archive, original);
             check(await Prepare(["ru-blocked"]), "First category preparation produces a usable cache");
+            check(!File.Exists(abandoned) && File.Exists(freshCandidate), "Preparing a selection removes abandoned candidates but preserves recent work");
+            File.Delete(freshCandidate);
+            check(await DomainRepository.ValidSavedSelection(rules, ["ru-blocked"], default) &&
+                !await DomainRepository.ValidSavedSelection(rules, ["youtube"], default),
+                "Offline fallback requires the verified payload for the exact selected categories");
             string a = PathFor("ru-blocked"), metaA = DomainRepository.MetaPath(rules, ["ru-blocked"]);
-            var coverageA = DomainRepository.CurrentPath(a);
+            check(File.GetLastWriteTimeUtc(a) == lastCandidateStamp && Directory.GetFiles(rules, "preparing-*").Length == 0,
+                "Successful publication preserves the compiled candidate's last-write timestamp");
+            using (File.Open(a, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                check(DomainRepository.Description(rules, ["ru-blocked"]).Contains("правила: 1"),
+                    "The base settings page displays the prepared count while the payload is locked");
+                bool needsRead = false;
+                try { DomainRepository.CurrentPath(a); } catch (IOException) { needsRead = true; }
+                check(needsRead, "Preparation and the settings summary leave the full coverage index unloaded");
+            }
             byte[] savedA = File.ReadAllBytes(a), savedMetadataA = File.ReadAllBytes(metaA);
             DateTime at = DateTime.UtcNow.AddDays(-2);
             File.SetLastWriteTimeUtc(a, at);
             File.SetLastWriteTimeUtc(metaA, at);
-            coverageA = DomainRepository.CurrentPath(a);
+            var coverageA = DomainRepository.CurrentPath(a);
             check(await Prepare(["youtube"]), "A second category prepares independently of the first");
             check(!await Prepare(["ru-blocked"]) && compilations == 2, "A to B to A reuses verified prepared rules without compiling again");
             check(File.GetLastWriteTimeUtc(a) == at && File.GetLastWriteTimeUtc(metaA) == at
                 && File.ReadAllBytes(a).SequenceEqual(savedA) && File.ReadAllBytes(metaA).SequenceEqual(savedMetadataA), "Returning to a cached category does not rewrite payload or metadata");
             check(ReferenceEquals(coverageA, DomainRepository.CurrentPath(a)), "The two-entry coverage cache avoids parsing A again after B");
+            DomainRepository.ClearCoverageCache();
+            var reloaded = DomainRepository.CurrentPath(a);
+            check(reloaded != null && !ReferenceEquals(coverageA, reloaded) && reloaded.Count == coverageA!.Count &&
+                File.GetLastWriteTimeUtc(a) == at, "Tray eviction reloads the same saved rules without rewriting the prepared database");
 
             var oldPrepared = JsonNode.Parse(File.ReadAllBytes(metaA))!.AsObject();
             oldPrepared["fetched"] = DateTimeOffset.UtcNow.AddDays(-2).ToString("O");
@@ -90,6 +124,8 @@ internal static class DomainRepositoryChecks
             byte[] corrupt = (byte[])savedA.Clone();
             corrupt[0] = (byte)'!';
             await File.WriteAllBytesAsync(a, corrupt);
+            check(!await DomainRepository.ValidSavedSelection(rules, ["ru-blocked"], default),
+                "Offline fallback rejects a saved selection with a mismatched payload hash");
             File.SetLastWriteTimeUtc(a, at);
             before = compilations;
             check(await Prepare(["ru-blocked"]) && compilations == before + 1 && File.ReadAllBytes(a).SequenceEqual(savedA),
@@ -115,12 +151,25 @@ internal static class DomainRepositoryChecks
             await File.WriteAllBytesAsync(archive, original);
             await Reject(() => DomainRepository.Prepare(["ru-blocked"], archive, rules, run,
                 (_, _, _) => throw new IOException("Synthetic compiler failure")), "Compile failure is propagated without publishing the candidate");
-            check(File.ReadAllBytes(a).SequenceEqual(committed) && File.ReadAllBytes(metaA).SequenceEqual(committedMeta) && Directory.GetFiles(run).Length == 0,
+            check(File.ReadAllBytes(a).SequenceEqual(committed) && File.ReadAllBytes(metaA).SequenceEqual(committedMeta) &&
+                Directory.GetFiles(run).Length == 0 && Directory.GetFiles(rules, "preparing-*").Length == 0,
                 "Failed preparation preserves previous rules and cleans temporary files");
+            await Reject(() => DomainRepository.Prepare(["ru-blocked"], archive, rules, run,
+                (input, _, _) => File.WriteAllTextAsync(input, "changed during validation")),
+                "Compiler input stays read-only while it is being validated");
+            check(File.ReadAllBytes(a).SequenceEqual(committed) && File.ReadAllBytes(metaA).SequenceEqual(committedMeta)
+                && Directory.GetFiles(rules, "preparing-*").Length == 0, "A failed compiler input write leaves the published selection intact");
             using var cancelled = new CancellationTokenSource();
             await Reject(() => DomainRepository.Prepare(["ru-blocked"], archive, rules, run,
                 (_, _, _) => { cancelled.Cancel(); return Task.CompletedTask; }, cancelled.Token), "Cancellation after compile prevents publication");
-            check(File.ReadAllBytes(a).SequenceEqual(committed) && Directory.GetFiles(run).Length == 0, "Cancelled preparation leaves the prior cache intact");
+            check(File.ReadAllBytes(a).SequenceEqual(committed) && Directory.GetFiles(run).Length == 0 &&
+                Directory.GetFiles(rules, "preparing-*").Length == 0, "Cancelled preparation leaves the prior cache intact");
+            using var cancelApplying = new CancellationTokenSource();
+            await Reject(() => DomainRepository.Prepare(["ru-blocked"], archive, rules, run, Compile,
+                cancelApplying.Token, new CancelOnApply(cancelApplying)), "Cancellation at the Applying notification stops publication");
+            check(cancelApplying.IsCancellationRequested && File.ReadAllBytes(a).SequenceEqual(committed)
+                && File.ReadAllBytes(metaA).SequenceEqual(committedMeta) && Directory.GetFiles(rules, "preparing-*").Length == 0,
+                "Canceling at the last progress notification preserves both existing cache files");
             await File.WriteAllBytesAsync(archive, [255, 255, 255]);
             await Reject(() => Prepare(["ru-blocked"]), "A corrupted archive cannot reuse metadata from its previous identity");
             check(File.ReadAllBytes(a).SequenceEqual(committed), "Archive corruption preserves the last prepared rules");
@@ -141,12 +190,98 @@ internal static class DomainRepositoryChecks
             check(File.Exists(PathFor("category-11")) && File.ReadAllText(unrelated) == "must remain" && Directory.GetFiles(run).Length == 0,
                 "Cache pruning preserves the requested output, unrelated files and no compiler scratch data");
             check(File.Exists(protectedPath), "Pruning preserves the prior saved selection until the new settings are committed");
+            string updatedPath = PathFor("category-11");
+            byte[] previousSnapshot = await File.ReadAllBytesAsync(updatedPath);
+            using (var snapshot = new FileStream(updatedPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+            {
+                await File.WriteAllBytesAsync(archive, Fixture(("category-11", "new.example")));
+                check(await Prepare(["category-11"]), "A selection can be replaced while a reader holds the old snapshot");
+                byte[] oldBytes = new byte[snapshot.Length];
+                await snapshot.ReadExactlyAsync(oldBytes);
+                check(oldBytes.SequenceEqual(previousSnapshot) && DomainRepository.CurrentPath(updatedPath)?.Match("new.example") != null &&
+                    Directory.GetFiles(rules, "preparing-*").Length == 0, "An active reader sees complete old rules and new readers see the complete replacement");
+            }
         }
         finally { fixtureDirectory.Delete(recursive: true); }
     }
 
+    // Deliberately return short reads. A selected entry is larger than one window and its name comes last.
+    sealed class ShortReads(byte[] bytes) : MemoryStream(bytes)
+    {
+        public override int Read(Span<byte> destination) => base.Read(destination[..Math.Min(127, destination.Length)]);
+    }
+
+    static void CheckCompactRules(Action<bool, string> check)
+    {
+        var terms = new DomainCoverage.PreparedTerms();
+        terms.Add(DomainTermKind.Suffix, "child.parent.example");
+        terms.Add(DomainTermKind.Suffix, "other.parent.example");
+        terms.Add(DomainTermKind.Suffix, "parent.example");
+        terms.Add(DomainTermKind.Exact, "api.child.parent.example");
+        terms.Add(DomainTermKind.Exact, "api.other.example");
+        terms.Add(DomainTermKind.Keyword, "Other");
+        terms.Add(DomainTermKind.Regex, "^mail$");
+        using var output = new MemoryStream();
+        int count = terms.Write(output, 1024, default);
+        var bytes = output.ToArray();
+        var (rules, brokerIndex) = BrokerPlanBuilder.ReadDomainRules(bytes, default);
+        check(!bytes.Contains((byte)'\n') && rules.Suffix.SequenceEqual(new[] { "parent.example" })
+            && rules.Domain.SequenceEqual(new[] { "api.other.example" }) && rules.Keyword.SequenceEqual(new[] { "Other" })
+            && rules.Regex.SequenceEqual(new[] { "^mail$" }) && count == 4 && brokerIndex.Count == 4,
+            "Compact publication preserves route semantics, typed exact hosts and the same count as the broker");
+        bool tooLarge = false;
+        try { terms.Write(Stream.Null, bytes.Length - 1, default); }
+        catch (InvalidDataException) { tooLarge = true; }
+        check(tooLarge, "Streaming prepared domain output enforces its byte limit including the closing JSON tokens");
+        using var canceled = new CancellationTokenSource();
+        canceled.Cancel();
+        bool stopped = false;
+        try { terms.Write(Stream.Null, 1024, canceled.Token); }
+        catch (OperationCanceledException) { stopped = true; }
+        check(stopped, "Canceled compact publication does not emit a replacement rule set");
+        foreach (var (kind, value) in new[] { (DomainTermKind.Keyword, new string('x', 1025)),
+            (DomainTermKind.Regex, new string('x', 4097)), (DomainTermKind.Keyword, "line\nbreak") })
+        {
+            bool rejected = false;
+            try { terms.Add(kind, value); } catch (InvalidDataException) { rejected = true; }
+            check(rejected, "Preparation rejects expressions the broker cannot accept");
+        }
+    }
+
+    static void CheckWindowedArchive(Action<bool, string> check)
+    {
+        using var root = new MemoryStream();
+        using var entry = new MemoryStream();
+        using var domain = new MemoryStream();
+        string keyword = new string('я', 16000);
+        Field(domain, 18, Encoding.UTF8.GetBytes(keyword));
+        Field(entry, 26, new byte[63000]); // Unknown field; string crosses the first window.
+        Field(entry, 18, domain.ToArray());
+        Field(entry, 18, domain.ToArray()); // Preserve the original deduplication rules.
+        Field(entry, 10, Encoding.UTF8.GetBytes("window"));
+        Field(root, 10, entry.ToArray());
+        root.Write(Fixture(("other", "other.example")));
+        byte[] bytes = root.ToArray();
+        var memory = GeoSiteReader.ReadMany(bytes, ["window"]);
+        using var input = new ShortReads(bytes);
+        input.Position = input.Length; // The production handle has just been hashed.
+        var streamed = GeoSiteReader.ReadMany(input, ["window"]);
+        check(memory.Selected.Count == 1 && memory.Selected[0].Value == keyword &&
+            streamed.Categories.SequenceEqual(memory.Categories) && streamed.Selected.SequenceEqual(memory.Selected),
+            "The windowed parser preserves category order, selected terms and UTF-8 across short reads and late entry names");
+        bool truncated = false;
+        using var incomplete = new ShortReads(bytes[..^1]);
+        try { GeoSiteReader.ReadMany(incomplete, ["window"]); }
+        catch (InvalidDataException) { truncated = true; }
+        check(truncated, "The windowed parser rejects a truncated final field");
+        bool cancelled = false;
+        try { GeoSiteReader.ReadMany(input, ["window"], new CancellationToken(true)); }
+        catch (OperationCanceledException) { cancelled = true; }
+        check(cancelled, "The windowed parser observes cancellation on the hashed input handle");
+    }
+
     // Minimal genuine GeoSite protobuf fixture: entries contain one suffix each.
-    static byte[] Fixture(params (string Category, string Domain)[] categories)
+    internal static byte[] Fixture(params (string Category, string Domain)[] categories)
     {
         using var file = new MemoryStream();
         foreach (var (category, value) in categories)

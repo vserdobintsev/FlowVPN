@@ -4,6 +4,19 @@ internal static class ProcessCatalogChecks
 {
     public static void Run(Action<bool, string> check)
     {
+        string? current = Native.ProcessPath(Environment.ProcessId);
+        check(!string.IsNullOrEmpty(current) && Native.ProcessPath(Environment.ProcessId, 2) == current,
+            "Process image lookup retries with the Windows long-path buffer when the initial buffer is too short");
+        if (current!.Length < 512)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 16; i++) GC.KeepAlive(Native.ProcessPath(Environment.ProcessId));
+            long typical = GC.GetAllocatedBytesForCurrentThread() - before;
+            before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 16; i++) GC.KeepAlive(Native.ProcessPath(Environment.ProcessId, 32768));
+            long largest = GC.GetAllocatedBytesForCurrentThread() - before;
+            check(typical < largest / 8, $"Process paths below 512 characters avoid maximum-size buffers ({typical} vs {largest} bytes per 16 lookups)");
+        }
         var main = AppRule.Folder(@"E:\Apps\Player", "Player");
         main.GroupId = "preset:player";
         var tools = AppRule.File(@"F:\PlayerTools\engine.exe", "Engine");

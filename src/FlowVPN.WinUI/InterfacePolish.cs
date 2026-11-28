@@ -60,11 +60,12 @@ internal sealed partial class FluentWindow
     }
     void SetTrayState()
     {
-        var command = TaskbarState.From(Entry.Preview, engine.Running, engine.Busy, Profile is { } profile && settings.Sources.Any(s => s.Id == profile.SourceId));
+        bool busy = engine.Busy || preparingConnection;
+        var command = TaskbarState.From(Entry.Preview, engine.Running, busy, Profile is { } profile && settings.Sources.Any(s => s.Id == profile.SourceId));
         taskbar.Update(command);
-        string state = Entry.Preview ? "preview" : engine.Busy ? "busy" : engine.Running ? (engine.Healthy ? "connected" : "warning") : "disconnected";
+        string state = Entry.Preview ? "preview" : busy ? "busy" : engine.Running ? (engine.Healthy ? "connected" : "warning") : "disconnected";
         tray.Icon = TrayArt.Status(state);
-        string text = Entry.Preview ? "FlowVPN · предпросмотр" : engine.Busy ? "FlowVPN · подключение" : engine.Running ? "FlowVPN · " + (engine.Healthy ? engine.ActiveProfile : "Нет связи · " + engine.ActiveProfile) : "FlowVPN · отключено";
+        string text = Entry.Preview ? "FlowVPN · предпросмотр" : busy ? "FlowVPN · подключение" : engine.Running ? "FlowVPN · " + (engine.Healthy ? engine.ActiveProfile : "Нет связи · " + engine.ActiveProfile) : "FlowVPN · отключено";
         tray.Text = text.Length > 63 ? text[..63] : text;
         if (trayToggle != null)
         {

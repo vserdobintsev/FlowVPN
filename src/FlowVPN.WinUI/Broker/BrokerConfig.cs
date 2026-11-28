@@ -12,7 +12,17 @@ internal static class BrokerConfig
     static JsonArray A(IEnumerable<string> values) => new(values.Select(x => JsonValue.Create(x)).ToArray());
     static InvalidDataException Invalid() => new("Недопустимые параметры подключения VPN.");
 
-    public static JsonObject Build(BrokerPlan plan, Uplink uplink, int proxyPort, CoreControl control, ProxyAccess access)
+    public static JsonObject Build(BrokerPlan plan, Uplink uplink, int proxyPort, CoreControl control, ProxyAccess access) =>
+        Build(plan, uplink, proxyPort, control, access, A);
+
+    // Only the encoder owns this tree. Write the large validated lists as JSON arrays
+    // without allocating a separate JsonValue for each rule.
+    public static byte[] EncodeForCore(BrokerPlan plan, Uplink uplink, int proxyPort, CoreControl control, ProxyAccess access) =>
+        JsonSerializer.SerializeToUtf8Bytes(Build(plan, uplink, proxyPort, control, access,
+            static values => JsonValue.Create(values as string[] ?? values.ToArray())!));
+
+    static JsonObject Build(BrokerPlan plan, Uplink uplink, int proxyPort, CoreControl control, ProxyAccess access,
+        Func<IEnumerable<string>, JsonNode> createRuleArray)
     {
         if (plan.Mode is not ("include" or "exclude" or "all") || proxyPort is < 1 or > 65535)
             throw Invalid();
@@ -47,7 +57,7 @@ internal static class BrokerConfig
         var sets = new JsonArray();
         if (plan.BaseEnabled)
         {
-            sets.Add(new JsonObject { ["type"] = "inline", ["tag"] = "ru-blocked", ["rules"] = new JsonArray(new JsonObject { ["ip_cidr"] = A(cidrs) }) });
+            sets.Add(new JsonObject { ["type"] = "inline", ["tag"] = "ru-blocked", ["rules"] = new JsonArray(new JsonObject { ["ip_cidr"] = createRuleArray(cidrs) }) });
             if (plan.BaseDomains is { } source)
             {
                 var domainRules = new JsonObject();
@@ -56,14 +66,14 @@ internal static class BrokerConfig
                     throw Invalid();
                 Add("domain", source.Domain, 253, true);
                 Add("domain_suffix", source.Suffix, 253, true);
-                Add("domain_keyword", source.Keyword, 1024, false);
-                Add("domain_regex", source.Regex, 4096, false);
+                Add("domain_keyword", source.Keyword, DomainCoverage.MaximumKeywordLength, false);
+                Add("domain_regex", source.Regex, DomainCoverage.MaximumRegexLength, false);
                 sets.Add(new JsonObject { ["type"] = "inline", ["tag"] = "ru-domains", ["rules"] = new JsonArray(domainRules) });
                 void Add(string key, string[]? values, int length, bool normalize)
                 {
                     var clean = Strings(values, MaxRules, length);
                     if (clean.Length > 0)
-                        domainRules[key] = A(normalize ? clean.Select(DomainCoverage.Normalize) : clean);
+                        domainRules[key] = createRuleArray(normalize ? clean.Select(DomainCoverage.Normalize) : clean);
                 }
             }
         }

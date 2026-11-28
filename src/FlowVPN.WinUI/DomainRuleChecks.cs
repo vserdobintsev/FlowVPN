@@ -4,10 +4,70 @@ namespace FlowVPN;
 
 internal static class DomainRuleChecks
 {
+    internal static async Task CheckReconnect(Action<bool, string> check)
+    {
+        var edited = new VpnProfile();
+        string? active = null;
+        bool available = true;
+        using var editedSession = new CancellationTokenSource();
+        var restarts = new List<VpnProfile>();
+        var response = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var connection = new DomainEditConnection(edited, () => active, () => available && !editedSession.IsCancellationRequested,
+            profile => { restarts.Add(profile); return response.Task; });
+
+        check(!connection.CanRestart, "An idle tunnel offers a plain domain save");
+        active = "another";
+        await connection.Restart();
+        check(!connection.CanRestart && restarts.Count == 0, "Saving another profile cannot restart the active tunnel");
+        active = edited.Id;
+        check(connection.CanRestart, "An active editable profile offers save with restart");
+        active = null;
+        await connection.Restart();
+        check(restarts.Count == 0, "Losing the connection while editing leaves the tunnel stopped");
+
+        active = edited.Id;
+        Task restart = connection.Restart();
+        check(restarts.Count == 1 && ReferenceEquals(restarts[0], edited) && !restart.IsCompleted,
+            "The domain editor asks once to reapply exactly the saved profile and waits for the result");
+        response.SetResult();
+        await restart;
+        available = false;
+        await connection.Restart();
+        check(restarts.Count == 1, "The editor cannot restart a busy connection or a removed profile");
+        available = true;
+        response = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        restart = connection.Restart();
+        response.SetException(new IOException("Synthetic restart failure"));
+        bool failed = false;
+        try { await restart; } catch (IOException) { failed = true; }
+        check(failed && restarts.Count == 2, "A restart error reaches the editor without a fallback new connection");
+        editedSession.Cancel();
+        await connection.Restart();
+        check(!connection.CanRestart && restarts.Count == 2, "Closing and reopening the same profile invalidates an older editor's restart");
+    }
+
     public static void Run(Action<bool, string> check)
     {
         BaseDomainSelectionChecks.Run(check);
+        var (rules, index) = BrokerPlanBuilder.ReadDomainRules("""{"version":3,"rules":[{"domain":["ONLY.example"],"domain_suffix":["A.Example."],"domain_keyword":["xKey"],"domain_regex":["^r$"]},{"domain_suffix":["a.example"]}]}"""u8.ToArray(), default);
+        check(rules.Suffix.SequenceEqual(["a.example"]) && rules.Domain.SequenceEqual(["only.example"]) &&
+            rules.Keyword.SequenceEqual(["xKey"]) && rules.Regex.SequenceEqual(["^r$"]) && index.Count == 4 &&
+            index.Match("sub.a.example") == "a.example" && index.Match("xkey.example") != null && index.Match("only.example") == null,
+            "The broker plan and editor agree on normalized suffix, exact, keyword and regex rules");
+        foreach (string bad in new[] { """{"extra":[],"rules":[{"domain":["a.example"]}]}""",
+            """{"rules":[{"domain":[],"domain":["a.example"]}]}""", """{"rules":[{"port":[80]}]}""",
+            """{"rules":[{"domain_suffix":["invalid..example"]}]}""", """{"rules":[{"domain_regex":[null]}]}""",
+            """{"rules":[{"domain_keyword":[]}]}""" })
+        {
+            bool refused = false;
+            try { BrokerPlanBuilder.ReadDomainRules(System.Text.Encoding.UTF8.GetBytes(bad), default); }
+            catch (Exception error) when (error is InvalidDataException or System.Text.Json.JsonException) { refused = true; }
+            check(refused, "The broker plan rejects malformed or unsupported domain rules");
+        }
         var coverage = new DomainCoverage(["example.com", "пример.рф"]);
+        var cached = DomainCoverage.FromUtf8("""{"rules":[{"domain":["only.example","ONLY.example"],"domain_suffix":["Example.org"],"domain_keyword":["needle"],"domain_regex":["^rx$"]}]}"""u8.ToArray());
+        check(cached.Count == 4 && cached.Match("sub.example.org") == "example.org" && cached.Match("myneedle.example") == "keyword:needle" &&
+            cached.Match("only.example") == null && cached.Match("rx") == null, "Reading the UTF-8 cache preserves counts, keywords and suffix-only coverage");
         check(coverage.Match("www.EXAMPLE.com.") == "example.com" && coverage.Match("notexample.com") == null, "Base lookup is case-insensitive and respects domain label boundaries");
         check(coverage.Match("sub.xn--e1afmkfd.xn--p1ai") != null, "Base matching supports IDN and subdomains");
         string[] saved = ["example.com", "www.example.com", "unique.net", "UNIQUE.net", "sub.unique.net"];

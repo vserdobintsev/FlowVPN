@@ -9,11 +9,7 @@ internal static class BrokerPlanBuilder
     const int MaxSourceBytes = 32 * 1024 * 1024;
     const int MaxTerms = 2_000_000;
 
-    public static Task<BrokerPlan> Create(Settings settings, VpnProfile profile, CancellationToken token = default, BrokerLocalTransport? transport = null) =>
-        // Parsing and normalizing the shared lists must not resume on the WinUI thread.
-        Task.Run(() => CreateCore(settings, profile, token, transport), token);
-
-    static async Task<BrokerPlan> CreateCore(Settings settings, VpnProfile profile, CancellationToken token, BrokerLocalTransport? transport)
+    public static async Task<BrokerPlan> Create(Settings settings, VpnProfile profile, CancellationToken token = default, BrokerLocalTransport? transport = null)
     {
         token.ThrowIfCancellationRequested();
         var source = settings.Sources.FirstOrDefault(s => s.Id == profile.SourceId)
@@ -30,6 +26,14 @@ internal static class BrokerPlanBuilder
             ProcessPatterns = profile.Apps.Select(a => a.Pattern).Distinct(StringComparer.Ordinal).ToArray(),
             BaseEnabled = settings.BaseRulesEnabled
         };
+        // Capture editable values before yielding; a profile can be edited while rules are prepared.
+        var categories = plan.BaseEnabled ? BaseDomainSelection.From(settings).Categories : Array.Empty<string>();
+        string[] domains = profile.Domains.ToArray();
+        return await Task.Run(() => PrepareRules(plan, categories, domains, token), token).ConfigureAwait(false);
+    }
+
+    static async Task<BrokerPlan> PrepareRules(BrokerPlan plan, IReadOnlyList<string> categories, string[] domains, CancellationToken token)
+    {
         DomainCoverage? coverage = null;
         if (plan.BaseEnabled)
         {
@@ -45,54 +49,61 @@ internal static class BrokerPlanBuilder
             }
             finally { File.Delete(candidate); File.Delete(decoded); }
 
-            var categories = BaseDomainSelection.From(settings).Categories;
             if (categories.Count > 0)
             {
-                var rules = await ReadRules(DomainRepository.RulePath(categories), token).ConfigureAwait(false);
-                var exact = new List<string>();
-                var suffix = new List<string>();
-                var keyword = new List<string>();
-                var regex = new List<string>();
-                foreach (var rule in rules)
-                {
-                    token.ThrowIfCancellationRequested();
-                    if (rule is not JsonObject fields)
-                        throw new InvalidDataException("Некорректная локальная доменная база. Обновите её.");
-                    foreach (var field in fields)
-                    {
-                        var target = field.Key switch
-                        {
-                            "domain" => exact,
-                            "domain_suffix" => suffix,
-                            "domain_keyword" => keyword,
-                            "domain_regex" => regex,
-                            _ => throw new InvalidDataException("Неподдерживаемые правила в локальной доменной базе.")
-                        };
-                        if (field.Value is not JsonArray array)
-                            throw new InvalidDataException("Некорректный формат доменного правила.");
-                        Append(target, array, token);
-                    }
-                }
-                plan.BaseDomains = new() { Domain = exact.Distinct(StringComparer.Ordinal).ToArray(), Suffix = suffix.Distinct(StringComparer.Ordinal).ToArray(), Keyword = keyword.Distinct(StringComparer.Ordinal).ToArray(), Regex = regex.Distinct(StringComparer.Ordinal).ToArray() };
-                coverage = DomainCoverage.FromRuleSet(new JsonObject { ["rules"] = rules }, token);
+                var data = await ReadBounded(DomainRepository.RulePath(categories), DomainRepository.MaximumPreparedBytes, token).ConfigureAwait(false);
+                (plan.BaseDomains, coverage) = ReadDomainRules(data, token);
             }
         }
-        plan.Domains = DomainCoverage.Effective(profile.Domains, coverage, token).ToArray();
+        plan.Domains = DomainCoverage.Effective(domains, coverage, token).ToArray();
         token.ThrowIfCancellationRequested();
         return plan;
     }
 
-    static void Append(List<string> target, JsonArray values, CancellationToken token)
+    internal static (BrokerDomainRules, DomainCoverage) ReadDomainRules(ReadOnlyMemory<byte> data, CancellationToken token)
     {
-        if ((long)target.Count + values.Count > MaxTerms)
-            throw new InvalidDataException("База превышает допустимое число правил.");
-        foreach (var value in values)
+        token.ThrowIfCancellationRequested();
+        using var document = JsonDocument.Parse(data, new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Any(p => p.Name is not ("version" or "rules")) ||
+            !root.TryGetProperty("rules", out var rules) || rules.ValueKind != JsonValueKind.Array)
+            throw new InvalidDataException("Некорректная локальная доменная база. Обновите её.");
+        var exact = new HashSet<string>(StringComparer.Ordinal);
+        var suffix = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var keywords = new HashSet<string>(StringComparer.Ordinal);
+        var expressions = new HashSet<string>(StringComparer.Ordinal);
+        int[] seen = new int[4];
+        foreach (var rule in rules.EnumerateArray())
         {
             token.ThrowIfCancellationRequested();
-            if (value is not JsonValue item || !item.TryGetValue<string>(out var text) || text.Length is 0 or > 4096)
-                throw new InvalidDataException("Некорректное значение в локальной базе.");
-            target.Add(text);
+            if (rule.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("Некорректный формат доменного правила.");
+            foreach (var field in rule.EnumerateObject())
+            {
+                var (target, kind) = field.Name switch
+                {
+                    "domain" => (exact, DomainTermKind.Exact),
+                    "domain_suffix" => (suffix, DomainTermKind.Suffix),
+                    "domain_keyword" => (keywords, DomainTermKind.Keyword),
+                    "domain_regex" => (expressions, DomainTermKind.Regex),
+                    _ => throw new InvalidDataException("Неподдерживаемые правила в локальной доменной базе.")
+                };
+                if (field.Value.ValueKind != JsonValueKind.Array)
+                    throw new InvalidDataException("Некорректный формат доменного правила.");
+                foreach (var item in field.Value.EnumerateArray())
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (++seen[(int)kind] > MaxTerms) throw new InvalidDataException("База превышает допустимое число правил.");
+                    if (item.ValueKind != JsonValueKind.String || item.GetString() is not { Length: > 0 and <= 4096 } value)
+                        throw new InvalidDataException("Некорректное значение в локальной базе.");
+                    target.Add(kind is DomainTermKind.Exact or DomainTermKind.Suffix ? DomainCoverage.Normalize(value) : value);
+                }
+            }
         }
+        if (exact.Count + suffix.Count + keywords.Count + expressions.Count == 0)
+            throw new InvalidDataException("Пустая доменная база.");
+        var result = new BrokerDomainRules { Domain = exact.ToArray(), Suffix = suffix.ToArray(), Keyword = keywords.ToArray(), Regex = expressions.ToArray() };
+        return (result, new DomainCoverage(suffix, result.Keyword, exact.Count + expressions.Count));
     }
     static async Task<JsonArray> ReadRules(string path, CancellationToken token)
     {
@@ -102,13 +113,11 @@ internal static class BrokerPlanBuilder
         token.ThrowIfCancellationRequested();
         if (json is not JsonObject root || root.Any(p => p.Key is not ("version" or "rules")) || root["rules"] is not JsonArray rules || rules.Count == 0)
             throw new InvalidDataException("Некорректная локальная база. Загрузите её заново в настройках.");
-        // Detach so the same array can be used to construct coverage without another JSON copy.
-        root.Remove("rules");
         return rules;
     }
     static async Task<byte[]> ReadBounded(string path, int limit, CancellationToken token)
     {
-        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, true);
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 65536, true);
         if (stream.Length is <= 0 || stream.Length > limit)
             throw new InvalidDataException("Локальная база пуста или превышает допустимый размер.");
         byte[] bytes = GC.AllocateUninitializedArray<byte>((int)stream.Length);

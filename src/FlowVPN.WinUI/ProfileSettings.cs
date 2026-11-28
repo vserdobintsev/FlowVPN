@@ -45,17 +45,51 @@ internal sealed partial class FluentWindow
         UpdateVisibility();
         item.ContextFlyout = ProfileActions(profile);
     }
+    bool TrySaveProfileOption(Action edit, Action rollback)
+    {
+        edit();
+        try { Store.Save(settings); return true; }
+        catch (Exception error)
+        {
+            rollback();
+            // Finish the native selection callback before restoring its controls or showing a dialog.
+            DispatcherQueue.TryEnqueue(async () =>
+            {
+                if (windowClosed) return;
+                SelectPage(page);
+                await Message(ProfileSaveError(error), "Не удалось сохранить настройки профиля");
+            });
+            return false;
+        }
+    }
+
+    static string ProfileSaveError(Exception error) => error switch
+    {
+        IOException when (error.HResult & 0xffff) is 32 or 33 => "Файл настроек сейчас занят. Повторите попытку чуть позже.",
+        IOException when (error.HResult & 0xffff) is 39 or 112 => "На диске нет места для записи настроек. Освободите место и повторите попытку.",
+        UnauthorizedAccessException => "Нет доступа к файлу настроек. Проверьте права на запись.",
+        IOException => "Не удалось записать файл настроек. Проверьте доступ к папке приложения и повторите попытку.",
+        _ => error.Message
+    };
+
     void SelectProfile(VpnProfile profile, int destination = 0)
     {
-        bool previous = binding;
-        binding = true;
-        settings.SelectedProfileId = profile.Id;
-        C<ListView>("ProfileList").SelectedItem = C<ListView>("ProfileList").Items.OfType<ListViewItem>().FirstOrDefault(i => ((VpnProfile)i.Tag).Id == profile.Id);
-        binding = previous;
-        Store.Save(settings);
-        BindProfile();
+        if (windowClosed || !settings.Profiles.Contains(profile)) return;
+        string previous = settings.SelectedProfileId;
+        if (previous != profile.Id && !TrySaveProfileOption(() => settings.SelectedProfileId = profile.Id, () => settings.SelectedProfileId = previous))
+            return;
         SelectPage(destination);
         UpdateTray();
+    }
+
+    void ChangeProfileMode(ComboBox sender)
+    {
+        if (binding || windowClosed || Profile is not { } profile || sender.SelectedIndex is < 0 or > 2) return;
+        string mode = sender.SelectedIndex switch { 1 => "exclude", 2 => "all", _ => "include" };
+        string previous = profile.Mode;
+        if (previous == mode || !TrySaveProfileOption(() => profile.Mode = mode, () => profile.Mode = previous)) return;
+        BindProfile();
+        if (engine.ActiveProfileId == profile.Id) Pending();
     }
     MenuFlyout ProfileActions(VpnProfile profile) => Menu(
         ("Название и оформление…", () => EditProfileIdentity(profile)),
@@ -69,9 +103,7 @@ internal sealed partial class FluentWindow
         var copy = System.Text.Json.JsonSerializer.Deserialize<VpnProfile>(System.Text.Json.JsonSerializer.Serialize(profile))!;
         copy.Id = Guid.NewGuid().ToString("N");
         copy.Name += " · копия";
-        settings.Profiles.Add(copy);
-        settings.SelectedProfileId = copy.Id;
-        Save();
+        SettingsEdits.AddProfile(settings, copy, completeOnboarding: false);
         BindAll();
         SelectPage(4);
     }
@@ -89,15 +121,13 @@ internal sealed partial class FluentWindow
         }
         if (await Dialog("Удалить профиль?", new TextBlock { Text = "«" + profile.Name + "» будет удалён. Общие подключения и база блокировок сохранятся.", TextWrapping = TextWrapping.Wrap, MaxWidth = 440 }, "Удалить") != ContentDialogResult.Primary)
             return;
+        if (windowClosed) return;
         if (engine.Busy || engine.ActiveProfileId == profile.Id)
         {
             await Message("Сначала отключите этот профиль.");
             return;
         }
-        settings.Profiles.Remove(profile);
-        if (settings.SelectedProfileId == profile.Id)
-            settings.SelectedProfileId = settings.Profiles.FirstOrDefault()?.Id ?? "";
-        Save();
+        SettingsEdits.DeleteProfile(settings, profile);
         BindAll();
         SelectPage(0);
     }
@@ -106,19 +136,12 @@ internal sealed partial class FluentWindow
         C<ScrollViewer>("ProfileSettingsScroll").SizeChanged += (_, _) => LayoutProfileSettings();
         Hook("EditIdentityButton", EditProfileIcon);
         Hook("ProfileSitesButton", EditDomains);
-        Hook("ProfileReconnectButton", async () => { await Disconnect(); await Connect(); });
+        Hook("ProfileReconnectButton", () => Connect(reconnect: true));
         Hook("ProfileAppsButton", () => { SelectPage(0); return Task.CompletedTask; });
         Hook("DuplicateProfileButton", () => { if (Profile != null) DuplicateProfile(Profile); return Task.CompletedTask; });
         Hook("DeleteProfileButton", () => Profile == null ? Task.CompletedTask : DeleteProfile(Profile));
         C<ComboBox>("ProfileSourceCombo").SelectionChanged += (_, _) => ChangeProfileSource(C<ComboBox>("ProfileSourceCombo"));
-        C<ComboBox>("ProfileModeCombo").SelectionChanged += (_, _) =>
-        {
-            if (binding || Profile == null)
-                return;
-            Profile.Mode = new[] { "include", "exclude", "all" }[Math.Max(0, C<ComboBox>("ProfileModeCombo").SelectedIndex)];
-            Save();
-            BindProfile();
-        };
+        C<ComboBox>("ProfileModeCombo").SelectionChanged += (sender, _) => ChangeProfileMode((ComboBox)sender);
     }
     void BindProfileSettings(VpnProfile? profile)
     {
@@ -196,7 +219,7 @@ internal sealed partial class FluentWindow
             {
                 if (windowClosed) return;
                 BindProfileSourceSelection(Profile);
-                await Message(saveError.Message, "Не удалось сохранить подключение");
+                await Message(ProfileSaveError(saveError), "Не удалось сохранить подключение");
             });
             return;
         }

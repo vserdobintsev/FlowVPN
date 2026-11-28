@@ -31,6 +31,14 @@ internal sealed class BrokerClient : IDisposable
         pipe = BrokerPeer.CreateServer(name);
     }
 
+    // Local transport checks exercise request ordering on an already connected test pipe.
+    internal BrokerClient(NamedPipeServerStream connectedPipe)
+    {
+        if (!connectedPipe.IsConnected) throw new ArgumentException("A connected pipe is required.", nameof(connectedPipe));
+        pipe = connectedPipe;
+        started = 1;
+    }
+
     internal static void EnsureSupported()
     {
 #if FLOWVPN_PACKAGE && !FLOWVPN_PACKAGE_PREVIEW
@@ -97,7 +105,48 @@ internal sealed class BrokerClient : IDisposable
         catch { Dispose(); throw; }
     }
 
-    public Task<BrokerState> State(CancellationToken token) => Exchange(new() { Command = "status" }, token);
+    // Retire the old observers only after their last request has finished. Canceling
+    // a partially read frame would close this authenticated pipe and its broker.
+    public async Task<BrokerState> Restart(BrokerPlan plan, CancellationToken active, Func<CancellationToken> beginReplacement,
+        Action<string[]> capturePreviousLogs)
+    {
+        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(active, lifetime.Token);
+        waiting.CancelAfter(TimeSpan.FromSeconds(30));
+        // beginReplacement updates the engine on the caller's synchronization context.
+        try { await requests.WaitAsync(waiting.Token); }
+        catch (OperationCanceledException error) when (!active.IsCancellationRequested && !IsClosed)
+        {
+            throw new TimeoutException("Процесс VPN занят. Повторите переподключение.", error);
+        }
+        try
+        {
+            waiting.Token.ThrowIfCancellationRequested();
+            var token = beginReplacement();
+            try
+            {
+                BrokerState stopped;
+                try { stopped = (await ExchangeFrame(new() { Command = "prepare-restart" }, token).ConfigureAwait(false)).State!; }
+                catch (BrokerRejectedException error)
+                {
+                    // Even if the replacement targets another profile, these logs belong to the old one.
+                    if (error.State != null) capturePreviousLogs(error.State.Logs);
+                    throw new InvalidOperationException(error.Message, error);
+                }
+                capturePreviousLogs(stopped.Logs);
+                if (stopped.Running)
+                    throw new InvalidDataException("Предыдущее подключение VPN не остановлено.");
+                return (await ExchangeFrame(new() { Command = "start", Plan = plan }, token).ConfigureAwait(false)).State!;
+            }
+            catch (OperationCanceledException error) when (!token.IsCancellationRequested)
+            {
+                throw new TimeoutException("Процесс VPN не ответил во время переподключения. Подключитесь заново.", error);
+            }
+        }
+        finally { requests.Release(); }
+    }
+
+    public Task<BrokerState> State(CancellationToken token, bool includeConnections) =>
+        Exchange(new() { Command = includeConnections ? "status" : "heartbeat" }, token);
     public async Task<CoreTrafficSnapshot> Traffic(CancellationToken token) =>
         (await ExchangeReply(new() { Command = "traffic" }, token).ConfigureAwait(false)).Traffic!;
     public Task<BrokerState> CloseConnection(string id, CancellationToken token)
@@ -147,9 +196,22 @@ internal sealed class BrokerClient : IDisposable
 
     async Task<BrokerReply> ExchangeReply(BrokerRequest request, CancellationToken token)
     {
+        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(token, lifetime.Token);
+        waiting.CancelAfter(TimeSpan.FromSeconds(30));
+        await requests.WaitAsync(waiting.Token).ConfigureAwait(false);
+        try
+        {
+            waiting.Token.ThrowIfCancellationRequested();
+            return await ExchangeFrame(request, waiting.Token).ConfigureAwait(false);
+        }
+        finally { requests.Release(); }
+    }
+
+    // The caller owns requests across the whole exchange (both frames during restart).
+    async Task<BrokerReply> ExchangeFrame(BrokerRequest request, CancellationToken token)
+    {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token, lifetime.Token);
         deadline.CancelAfter(TimeSpan.FromSeconds(30));
-        await requests.WaitAsync(deadline.Token).ConfigureAwait(false);
         try
         {
             ObjectDisposedException.ThrowIf(IsClosed, this);
@@ -168,7 +230,6 @@ internal sealed class BrokerClient : IDisposable
             Dispose();
             throw;
         }
-        finally { requests.Release(); }
     }
 
     public void Dispose()

@@ -14,6 +14,8 @@ public sealed record DomainCategory(string Id, string Name, string Description)
 
 public static class DomainCategories
 {
+    // A valid index has at most 20,000 ASCII identifiers of at most 101 characters.
+    internal const int MaximumCatalogBytes = 3 * 1024 * 1024;
     // Upstream naming conventions: https://github.com/v2fly/domain-list-community#how-to-organize-domains
     // Regional exceptions are confirmed source entries. Two-letter ids also name brands, so ISO-code inference is unsafe.
     public static DomainCategoryGroup GroupOf(string id) => id switch
@@ -47,14 +49,21 @@ public static class DomainCategories
         "ru-available-only-inside" => new(id, "Доступные только из России", "Зарубежный VPN может мешать доступу к этим сайтам."),
         _ => new(id, id, "Категория, опубликованная RunetFreedom. Её домены направляются через VPN.")
     };
-    public static IReadOnlyList<DomainCategory> Read()
+    public static IReadOnlyList<DomainCategory> Read() => Read(CatalogPath);
+    internal static IReadOnlyList<DomainCategory> Read(string path)
     {
         try
         {
-            var ids = JsonSerializer.Deserialize<List<string>>(File.ReadAllText(CatalogPath)) ?? [];
-            return ids.Select(DomainRepository.CategoryId).Distinct().Select(Describe).OrderBy(c => c.Id == "ru-blocked" ? 0 : c.Id == "ru-blocked-all" ? 1 : 2).ThenBy(c => c.Name).ToArray();
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            if (file.Length is 0 or > MaximumCatalogBytes) throw new InvalidDataException();
+            using var json = JsonDocument.Parse(file, new JsonDocumentOptions { MaxDepth = 2 });
+            var items = json.RootElement;
+            if (items.ValueKind != JsonValueKind.Array || items.GetArrayLength() is 0 or > 20000) throw new InvalidDataException();
+            return items.EnumerateArray().Select(item => DomainRepository.CategoryId(item.GetString() ?? ""))
+                .Distinct().Select(Describe).OrderBy(c => c.Id == "ru-blocked" ? 0 : c.Id == "ru-blocked-all" ? 1 : 2).ThenBy(c => c.Name).ToArray();
         }
-        catch (Exception e) when (e is IOException or JsonException or ArgumentException) { return [Describe("ru-blocked"), Describe("ru-blocked-all")]; }
+        catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException or JsonException or ArgumentException)
+        { return [Describe("ru-blocked"), Describe("ru-blocked-all")]; }
     }
     public static Task Update(HttpClient client, CancellationToken token = default, IProgress<TransferProgress>? progress = null) => GeoSiteArchive.Update(client, true, token, progress);
 }

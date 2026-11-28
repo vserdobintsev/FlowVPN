@@ -1,9 +1,12 @@
 using System.Net;
 using System.Text;
+using System.Text.RegularExpressions;
 namespace FlowVPN;
 
 internal static class UpdateTransport
 {
+    const string PackageFileName = @"\A[0-9A-Fa-f]{64}\.msix\z";
+    const string BackupFileName = @"\A[0-9]{1,5}(\.[0-9]{1,5}){3}-[0-9]{8}T[0-9]{9}-[a-f0-9]{32}\.dat\z";
     public static HttpClient Client(IWebProxy? proxy = null) => BoundedHttp.Client(TimeSpan.FromMinutes(10), proxy);
     internal static async Task CopyBounded(Stream input, Stream output, long limit, IProgress<int>? progress, CancellationToken token)
     {
@@ -47,6 +50,7 @@ internal static class UpdateTransport
             {
                 using var existing = File.OpenRead(path);
                 UpdateProtocol.ValidatePackage(existing, release);
+                PruneArtifacts(path, "*.msix", PackageFileName, ".partial");
                 return path;
             }
             catch (InvalidDataException) { File.Delete(path); } // Corrupted local cache must not prevent a retry.
@@ -62,33 +66,49 @@ internal static class UpdateTransport
             using (var downloaded = File.OpenRead(partial))
                 UpdateProtocol.ValidatePackage(downloaded, release);
             File.Move(partial, path, true);
-            PrunePackages(folder, path);
+            PruneArtifacts(path, "*.msix", PackageFileName, ".partial");
             return path;
         }
         finally { if (File.Exists(partial)) File.Delete(partial); }
     }
-    static void PrunePackages(string folder, string current)
+    static void PruneArtifacts(string current, string glob, string fileNamePattern, string temporarySuffix)
     {
-        foreach (var file in new DirectoryInfo(folder).GetFiles("*.msix")
-            .Where(f => System.Text.RegularExpressions.Regex.IsMatch(f.Name, @"\A[0-9A-Fa-f]{64}\.msix\z") && (f.Attributes & FileAttributes.ReparsePoint) == 0)
-            .OrderByDescending(f => f.LastWriteTimeUtc).Skip(3))
-            if (!file.FullName.Equals(current, StringComparison.OrdinalIgnoreCase))
-                try
-                {
-                    file.Delete();
-                }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
+        var directory = new FileInfo(current).Directory!;
+        var cutoff = DateTime.UtcNow.AddDays(-1);
+        bool Owned(FileInfo file, string name) =>
+            Regex.IsMatch(name, fileNamePattern, RegexOptions.CultureInvariant) && (file.Attributes & FileAttributes.ReparsePoint) == 0;
+        try
+        {
+            var old = directory.EnumerateFiles(glob)
+                .Where(f => !f.FullName.Equals(current, StringComparison.OrdinalIgnoreCase) && Owned(f, f.Name))
+                .OrderByDescending(f => f.LastWriteTimeUtc).Skip(2);
+            var interrupted = directory.EnumerateFiles(glob + temporarySuffix)
+                .Where(f => f.LastWriteTimeUtc < cutoff && Owned(f, Path.GetFileNameWithoutExtension(f.Name)));
+            foreach (var file in old.Concat(interrupted))
+                try { file.Delete(); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
     public static void BackupSettings(string version)
     {
-        string source = Path.Combine(Store.Data, "settings.dat");
-        if (!File.Exists(source))
+        if (!File.Exists(Store.SettingsPath))
             return;
         string folder = Path.Combine(Store.Data, "updates", "settings-backups");
         Directory.CreateDirectory(folder);
-        File.Copy(source, Path.Combine(folder, UpdateProtocol.Version4(version) + "-" + DateTime.UtcNow.ToString("yyyyMMddTHHmmssfff") + ".dat"), false);
-        foreach (var file in new DirectoryInfo(folder).GetFiles("*.dat").OrderByDescending(f => f.LastWriteTimeUtc).Skip(3))
-            file.Delete();
+        string path = Path.Combine(folder, UpdateProtocol.Version4(version) + "-" + DateTime.UtcNow.ToString("yyyyMMddTHHmmssfff", System.Globalization.CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N") + ".dat");
+        string temporary = path + ".tmp";
+        try
+        {
+            using (var source = Store.OpenSettings())
+            using (var backup = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                source.CopyTo(backup);
+                backup.Flush(true);
+            }
+            File.Move(temporary, path);
+        }
+        finally { File.Delete(temporary); }
+        PruneArtifacts(path, "*.dat", BackupFileName, ".tmp");
     }
 }

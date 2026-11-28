@@ -76,6 +76,7 @@ internal sealed partial class FluentWindow
                 && details.Items.Cast<object>().SequenceEqual(detailItems, ReferenceEqualityComparer.Instance), "Renaming a connection updates labels without replacing containers");
             Check(main.Items.OfType<ComboBoxItem>().Single(item => item.Tag is string id && id == first.Id).Content is string label && label.Contains(first.Name, StringComparison.Ordinal),
                 "The existing item displays the updated connection name");
+            await CheckProfileWriteFailures(profile, Check);
             File.WriteAllText(Path.Combine(Store.Root, "design-preview", "profile-source-checks.json"), JsonSerializer.Serialize(checks, Store.JsonOptions));
         }
         finally
@@ -93,6 +94,46 @@ internal sealed partial class FluentWindow
                 Store.Save(settings);
             }
             finally { binding = originalBinding; }
+        }
+    }
+
+    async Task CheckProfileWriteFailures(VpnProfile original, Action<bool, string> check)
+    {
+        string? previousDialog = visualDialogName;
+        var other = new VpnProfile { Name = "Проверка отказа записи", SourceId = original.SourceId };
+        async Task Restored(Func<bool> restored, string message)
+        {
+            for (int attempt = 0; attempt < 150 && (dialogOpen || !restored()); attempt++)
+                await Task.Delay(40);
+            check(!dialogOpen && restored(), message);
+        }
+        check(ProfileSaveError(new IOException("private path", unchecked((int)0x80070020))).Contains("Файл настроек сейчас занят", StringComparison.Ordinal)
+            && ProfileSaveError(new UnauthorizedAccessException("private path")).Contains("Нет доступа", StringComparison.Ordinal),
+            "Profile write conflicts and access failures have localized instructions without filesystem paths");
+        try
+        {
+            settings.Profiles.Add(other);
+            BindAll();
+            SelectPage(4);
+            using var blocker = new FileStream(Store.SettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var mode = C<ComboBox>("ProfileModeCombo");
+            int oldIndex = mode.SelectedIndex;
+            string oldMode = original.Mode;
+            visualDialogName = "profile-mode-write-error";
+            mode.SelectedIndex = (oldIndex + 1) % 3;
+            await Restored(() => mode.SelectedIndex == oldIndex && original.Mode == oldMode,
+                "A failed routing-mode save restores the selector and keeps the window usable");
+            var list = C<ListView>("ProfileList");
+            visualDialogName = "profile-select-write-error";
+            list.SelectedItem = list.Items.OfType<ListViewItem>().Single(item => ReferenceEquals(item.Tag, other));
+            await Restored(() => ReferenceEquals(Profile, original) && settings.SelectedProfileId == original.Id && page == 4,
+                "A failed profile selection restores the original row and page");
+        }
+        finally
+        {
+            visualDialogName = previousDialog;
+            settings.Profiles.Remove(other);
+            BindAll();
         }
     }
 }

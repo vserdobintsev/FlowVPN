@@ -2,29 +2,29 @@ namespace FlowVPN;
 
 internal static class InstalledAppLocations
 {
-    static readonly Dictionary<string, List<string>> Packages = new(StringComparer.OrdinalIgnoreCase);
-    public static IReadOnlyList<string> PackageDirectories(string name) => Packages.TryGetValue(name, out var paths) ? paths : [];
-    public static void Initialize()
+    public static Dictionary<string, List<string>> Read(CancellationToken token)
     {
-        Packages.Clear();
+        var packages = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         var requested = AppPresets.Definitions.SelectMany(p => p.Components).Select(c => c.Package).Where(p => p.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
         try
         {
             var manager = new Windows.Management.Deployment.PackageManager();
             foreach (var package in manager.FindPackagesForUser(""))
             {
+                token.ThrowIfCancellationRequested();
                 try
                 {
                     string name = package.Id.Name;
                     if (!requested.Contains(name))
                         continue;
-                    if (!Packages.TryGetValue(name, out var paths))
-                        Packages[name] = paths = [];
+                    if (!packages.TryGetValue(name, out var paths))
+                        packages[name] = paths = [];
                     paths.Add(package.InstalledLocation.Path);
                 }
                 catch { }
             }
         }
-        catch { }
+        catch (Exception) when (!token.IsCancellationRequested) { }
+        return packages;
     }
 }

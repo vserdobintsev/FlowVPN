@@ -2,16 +2,33 @@ namespace FlowVPN;
 
 internal static class BaseRulePreparation
 {
+    internal static async Task<bool> ValidSavedRules(BaseDomainSelection selection, CancellationToken token)
+    {
+        try
+        {
+            return RuleRepository.Metadata() is { } metadata && await RuleRepository.ValidCache(metadata, token).ConfigureAwait(false)
+                && await DomainRepository.ValidSavedSelection(Store.Rules, selection.Categories, token).ConfigureAwait(false);
+        }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
     public static async Task Ensure(Settings settings, CancellationToken token, IProgress<TransferProgress>? progress = null)
     {
         token.ThrowIfCancellationRequested();
         if (!settings.BaseRulesEnabled) return;
         var categories = BaseDomainSelection.From(settings).Categories;
-        bool missingIp = !File.Exists(Path.Combine(Store.Rules, "ru-blocked.srs"));
-        bool missingDomains = categories.Count > 0 && !File.Exists(DomainRepository.RulePath(categories));
-        if (!missingIp && !missingDomains) return;
+        if (Missing(categories) == (false, false)) return;
         using var client = BoundedHttp.Client(TimeSpan.FromSeconds(45));
-        await Prepare(settings.BaseRulesEnabled, missingIp, missingDomains,
+        await EnsureMissing(client, categories, token, progress);
+    }
+
+    internal static (bool Ip, bool Domains) Missing(IReadOnlyCollection<string> categories) =>
+        (!File.Exists(Path.Combine(Store.Rules, "ru-blocked.srs")), categories.Count > 0 && !File.Exists(DomainRepository.RulePath(categories)));
+
+    internal static Task EnsureMissing(HttpClient client, IReadOnlyCollection<string> categories, CancellationToken token, IProgress<TransferProgress>? progress)
+    {
+        var missing = Missing(categories);
+        return Prepare(true, missing.Ip, missing.Domains,
             async cancellation => { await RuleRepository.Update(client, cancellation, progress); },
             async cancellation => { await DomainRepository.Update(client, categories, cancellation, progress); }, token);
     }

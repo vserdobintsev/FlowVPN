@@ -86,13 +86,17 @@ internal static class AppPresets
         Regex.Replace(template, @"\{([^}]+)\}", match => locations.TryGetValue(match.Groups[1].Value, out var value)
             && value.Length > 0 ? value.TrimEnd('\\') : throw new ArgumentException("Unknown location: " + match.Value));
 
-    public static List<DetectedPreset> Discover()
+    public static List<DetectedPreset> Discover() => Discover(CancellationToken.None);
+    internal static List<DetectedPreset> Discover(CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
+        var packages = InstalledAppLocations.Read(token);
         var locations = Locations();
         var registrations = PresetDiscovery.Registrations();
         var detected = new List<DetectedPreset>();
         foreach (var definition in Definitions)
         {
+            token.ThrowIfCancellationRequested();
             var components = new List<DetectedComponent>();
             foreach (var component in definition.Components)
             {
@@ -101,7 +105,7 @@ internal static class AppPresets
                 if (component.Package.Length > 0)
                 {
                     // Only registered packages count as installed. Keep a version-independent routing rule.
-                    var installedPackages = InstalledAppLocations.PackageDirectories(component.Package);
+                    var installedPackages = packages.GetValueOrDefault(component.Package) ?? [];
                     var packageRoots = installedPackages.Select(Path.GetDirectoryName).OfType<string>()
                         .Append(Path.Combine(locations["ProgramFiles"], "WindowsApps")).Distinct(StringComparer.OrdinalIgnoreCase);
                     foreach (string packageRoot in packageRoots)

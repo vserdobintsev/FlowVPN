@@ -12,6 +12,16 @@ internal static class BrokerTransportChecks
 {
     public static async Task Run(Action<bool, string> check)
     {
+        var checkInfo = new ProcessStartInfo { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, StandardInputEncoding = new UTF8Encoding(false) };
+        foreach (string arg in new[] { "check", "-c", "stdin" }) checkInfo.ArgumentList.Add(arg);
+        using (var checkedCore = CoreIntegrity.Start(checkInfo))
+        using (var job = new CoreJob(checkedCore.Process))
+        using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25)))
+        {
+            await BrokerHost.WriteConfiguration(checkedCore.Process, """{"outbounds":[{"type":"direct","tag":"прямой"}]}"""u8.ToArray(), deadline.Token);
+            await checkedCore.Process.WaitForExitAsync(deadline.Token);
+            check(checkedCore.Process.ExitCode == 0, "The pinned core accepts the UTF-8 configuration and EOF from the broker pipe");
+        }
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var token = timeout.Token;
         string nonce = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
@@ -69,9 +79,14 @@ internal static class BrokerTransportChecks
         check(Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "execute" }, false)) &&
             Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "start", Plan = new() }, true)) &&
             Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "status", Plan = new() }, true)) &&
+            Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "heartbeat", ConnectionId = Guid.NewGuid().ToString() }, true)) &&
             Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "close", ConnectionId = "../../configs" }, true)) &&
             Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "stop", ConnectionId = Guid.NewGuid().ToString() }, true)),
-            "Broker commands cannot restart, carry unexpected payloads or address arbitrary API paths");
+            "An active broker rejects a second start, unexpected payloads and invalid connection IDs");
+        check(Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "prepare-restart" }, false)) &&
+            Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "prepare-restart", Plan = new() }, true)) &&
+            Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "prepare-restart", ConnectionId = Guid.NewGuid().ToString() }, true)),
+            "Restart preparation requires an active tunnel and carries no plan or connection identifier");
 
         var logs = new BrokerHost.LogBuffer();
         using (var reader = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(new string('x', 65536)))))
@@ -105,6 +120,10 @@ internal static class BrokerTransportChecks
         var status = await BrokerWire.ReadAsync<BrokerReply>(server, token);
         check(status.Success && status.State is { Running: false, ProcessId: 0, ProxyPassword: "", Snapshot: null },
             "An idle broker returns bounded state without process handles or control secrets");
+        await BrokerWire.WriteAsync(server, new BrokerRequest { Command = "heartbeat" }, token);
+        var heartbeat = await BrokerWire.ReadAsync<BrokerReply>(server, token);
+        check(heartbeat.Success && heartbeat.State is { Running: false, ProxyPassword: "", Snapshot: null },
+            "The tray heartbeat reports process state without collecting connection details");
         await BrokerWire.WriteAsync(server, new BrokerRequest { Command = "stop" }, token);
         var stopped = await BrokerWire.ReadAsync<BrokerReply>(server, token);
         await session.WaitAsync(token);
@@ -118,6 +137,7 @@ internal static class BrokerTransportChecks
         Task disconnected = BrokerHost.RunSessionAsync(disconnectClient, token);
         disconnectServer.Dispose();
         check(await Rejected(() => disconnected.WaitAsync(token)), "Closing the UI channel terminates an idle broker session");
+        await BrokerRestartChecks.Run(check);
     }
 
     static MemoryStream Frame(string value, int? advertised = null)

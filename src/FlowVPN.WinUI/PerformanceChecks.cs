@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace FlowVPN;
 
@@ -65,11 +66,31 @@ internal static class PerformanceChecks
         long processAllocated = GC.GetAllocatedBytesForCurrentThread() - processBefore;
         if (matches != 60)
             throw new InvalidOperationException("Process search benchmark changed search results");
+        byte[] payload = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            rules = new[] { new { domain_suffix = Enumerable.Range(0, 100000).Select(i => $"site{i}.example") } }
+        });
+        object MeasureIndex(string parser, Func<DomainCoverage> read)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            var elapsed = Stopwatch.StartNew();
+            var index = read();
+            elapsed.Stop();
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            if (index.Count != 100000 || index.Match("child.site99999.example") != "site99999.example")
+                throw new InvalidOperationException("Domain index benchmark changed matching semantics");
+            return new { Parser = parser, AllocatedBytes = allocated, Milliseconds = elapsed.Elapsed.TotalMilliseconds };
+        }
+        var indexReads = new[] {
+            MeasureIndex("JsonNode", () => DomainCoverage.FromRuleSet(JsonNode.Parse(payload))),
+            MeasureIndex("UTF-8", () => DomainCoverage.FromUtf8(payload))
+        };
         Store.Atomic(Path.Combine(Store.Data, "performance-checks.json"), JsonSerializer.SerializeToUtf8Bytes(new
         {
             Runtime = Environment.Version.ToString(),
             ProcessorCount = Environment.ProcessorCount,
             Results = results,
+            DomainIndex = indexReads,
             ApplicationRules = appResults,
             ProcessSearch = new
             {

@@ -46,11 +46,50 @@ internal sealed class TrafficHistory
         if (count == Capacity) { points[start] = point; start = (start + 1) % Capacity; }
         else points[(start + count++) % Capacity] = point;
     }
-    public TrafficPoint[] Copy()
+    public TrafficPoint[] Copy() => CopyFromRing(points, start, 0, count);
+
+    public TrafficPoint[] Window(DateTimeOffset from, DateTimeOffset through) => Window(points, start, count, from, through);
+    public static TrafficPoint[] Window(TrafficPoint[] frozen, DateTimeOffset from, DateTimeOffset through) =>
+        Window(frozen, 0, frozen.Length, from, through);
+
+    static TrafficPoint[] Window(TrafficPoint[] buffer, int origin, int count, DateTimeOffset from, DateTimeOffset through)
     {
+        int first = Boundary(buffer, origin, count, from, afterEqual: false);
+        int end = Boundary(buffer, origin, count, through, afterEqual: true);
+        return end <= first ? [] : CopyFromRing(buffer, origin, first, end - first);
+    }
+
+    static TrafficPoint[] CopyFromRing(TrafficPoint[] buffer, int origin, int offset, int count)
+    {
+        if (count == 0) return [];
+        int first = (origin + offset) % buffer.Length;
+        int contiguous = Math.Min(count, buffer.Length - first);
         var copy = new TrafficPoint[count];
-        for (int i = 0; i < count; i++) copy[i] = points[(start + i) % Capacity];
+        Array.Copy(buffer, first, copy, 0, contiguous);
+        Array.Copy(buffer, 0, copy, contiguous, count - contiguous);
         return copy;
+    }
+
+    static int Boundary(TrafficPoint[] buffer, int origin, int count, DateTimeOffset at, bool afterEqual)
+    {
+        int first = 0, end = count;
+        while (first < end)
+        {
+            int middle = first + (end - first) / 2;
+            var instant = buffer[(origin + middle) % buffer.Length].At;
+            if (instant < at || (afterEqual && instant == at)) first = middle + 1;
+            else end = middle;
+        }
+        return first;
+    }
+
+    public static int Nearest(TrafficPoint[] visible, DateTimeOffset target)
+    {
+        if (visible.Length == 0) return -1;
+        int right = Boundary(visible, 0, visible.Length, target, afterEqual: false);
+        if (right == 0) return 0;
+        if (right == visible.Length) return right - 1;
+        return target - visible[right - 1].At <= visible[right].At - target ? right - 1 : right;
     }
     public void Prune(DateTimeOffset minimum)
     {

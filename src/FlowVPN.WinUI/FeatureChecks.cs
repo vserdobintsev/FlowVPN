@@ -136,6 +136,7 @@ internal static class FeatureChecks
         ProfileSetChecks.Run(Check);
         File.WriteAllText(Path.Combine(Store.Root, "design-preview", "preset-discovery.json"), JsonSerializer.Serialize(presets.Select(p => new { p.Definition.Name, p.Available, Components = p.Components.Where(c => c.Available).Select(c => new { c.Rule.Name, c.Rule.ComponentRole, c.Suggested, c.Rule.Path }) }), Store.JsonOptions));
         AuditChecks.Run(Check);
+        await DomainRuleChecks.CheckReconnect(Check);
         DomainRuleChecks.Run(Check);
         await DomainRepositoryChecks.Run(Check);
         await BaseRulePreparationChecks.Run(Check);

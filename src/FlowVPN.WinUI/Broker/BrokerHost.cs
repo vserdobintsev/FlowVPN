@@ -4,6 +4,7 @@ using System.IO.Pipes;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 
@@ -73,12 +74,14 @@ internal static class BrokerHost
         catch (InvalidOperationException) { lifetime.Cancel(); }
     }
 
-    internal static void ValidateRequest(BrokerRequest request, bool alreadyStarted)
+    internal static void ValidateRequest(BrokerRequest request, bool alreadyStarted, bool restartPending = false)
     {
         bool valid = request.Command switch
         {
             "start" => !alreadyStarted && request.Plan != null && request.ConnectionId == null,
-            "status" or "stop" => request.Plan == null && request.ConnectionId == null,
+            "stop" => request.Plan == null && request.ConnectionId == null,
+            "status" or "heartbeat" => !restartPending && request.Plan == null && request.ConnectionId == null,
+            "prepare-restart" => alreadyStarted && request.Plan == null && request.ConnectionId == null,
             "traffic" => alreadyStarted && request.Plan == null && request.ConnectionId == null,
             "close" => alreadyStarted && request.Plan == null && Guid.TryParse(request.ConnectionId, out _),
             _ => false
@@ -88,17 +91,17 @@ internal static class BrokerHost
     }
 
     // Tests can exercise framing/lifecycle here without enabling the production elevated CLI.
-    internal static async Task RunSessionAsync(Stream pipe, CancellationToken token)
+    internal static async Task RunSessionAsync(Stream pipe, CancellationToken token, IBrokerSession? tunnel = null)
     {
-        await using var session = new Session();
-        bool started = false;
+        await using var session = tunnel ?? new Session();
+        bool started = false, restartPending = false;
         while (!token.IsCancellationRequested)
         {
             using var operation = CancellationTokenSource.CreateLinkedTokenSource(token);
             operation.CancelAfter(TimeSpan.FromSeconds(30));
             var request = await BrokerWire.ReadAsync<BrokerRequest>(pipe, operation.Token,
                 started ? BrokerWire.MaxControlBytes : BrokerWire.MaxFrameBytes);
-            ValidateRequest(request, started);
+            ValidateRequest(request, started, restartPending);
             BrokerReply reply;
             bool end = request.Command == "stop";
             try
@@ -106,8 +109,18 @@ internal static class BrokerHost
                 switch (request.Command)
                 {
                     case "start":
-                        started = true;
                         await session.Start(request.Plan!, operation.Token);
+                        started = true;
+                        restartPending = false;
+                        break;
+                    case "prepare-restart":
+                        if (!session.Running)
+                            throw new InvalidOperationException("Туннель уже завершился.");
+                        await session.Stop();
+                        // Exactly one new start frame (or a final stop) may follow on this pipe.
+                        // Idle waiting, partial frames and parent exit retain the original deadlines.
+                        started = false;
+                        restartPending = true;
                         break;
                     case "close":
                         await session.CloseConnection(request.ConnectionId!, operation.Token);
@@ -116,17 +129,25 @@ internal static class BrokerHost
                         await session.Stop();
                         break;
                 }
-                reply = request.Command == "traffic"
-                    ? new() { Success = true, Traffic = session.Traffic() }
-                    : new() { Success = true, State = await session.State(operation.Token, request.Command == "start") };
+                reply = request.Command switch
+                {
+                    "traffic" => new() { Success = true, Traffic = session.Traffic() },
+                    "heartbeat" => new() { Success = true, State = session.LocalState() },
+                    _ => new() { Success = true, State = await session.State(operation.Token, request.Command == "start") }
+                };
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
-                end |= request.Command == "start";
+                end |= request.Command is "start" or "prepare-restart";
                 reply = new()
                 {
                     Success = false,
-                    Error = request.Command == "start" ? "Не удалось запустить VPN. Проверьте параметры подключения и журнал." : "Не удалось выполнить команду VPN.",
+                    Error = request.Command switch
+                    {
+                        "start" => "Не удалось запустить VPN. Проверьте параметры подключения и журнал.",
+                        "prepare-restart" => "Не удалось перезапустить VPN. Подключитесь заново.",
+                        _ => "Не удалось выполнить команду VPN."
+                    },
                     State = session.LocalState()
                 };
             }
@@ -138,7 +159,29 @@ internal static class BrokerHost
 
     static string Short(string value, int length) => value.Length <= length ? value : value[..length];
 
-    sealed class Session : IAsyncDisposable
+    internal static async Task WriteConfiguration(Process process, ReadOnlyMemory<byte> configuration, CancellationToken token)
+    {
+        try
+        {
+            var stdin = process.StandardInput.BaseStream;
+            await stdin.WriteAsync(configuration, token);
+            await stdin.FlushAsync(token);
+        }
+        finally { process.StandardInput.Close(); }
+    }
+
+    internal interface IBrokerSession : IAsyncDisposable
+    {
+        bool Running { get; }
+        Task Start(BrokerPlan plan, CancellationToken token);
+        Task Stop();
+        BrokerState LocalState(bool includeCredentials = false);
+        Task<BrokerState> State(CancellationToken token, bool includeCredentials = false);
+        Task CloseConnection(string id, CancellationToken token);
+        CoreTrafficSnapshot? Traffic();
+    }
+
+    sealed class Session : IBrokerSession
     {
         readonly LogBuffer logs = new();
         CoreIntegrity? core;
@@ -149,7 +192,7 @@ internal static class BrokerHost
         Task[] readers = [];
         int proxyPort;
         string interfaceName = "";
-        bool Running => core != null && !core.Process.HasExited;
+        public bool Running => core != null && !core.Process.HasExited;
 
         public async Task Start(BrokerPlan plan, CancellationToken token)
         {
@@ -174,8 +217,15 @@ internal static class BrokerHost
             }
             proxy = new ProxyAccess();
             control = new CoreControl(proxyPort);
-            string configuration = BrokerConfig.Build(plan, link, proxyPort, control, proxy).ToJsonString();
-            if (Encoding.UTF8.GetByteCount(configuration) > BrokerWire.MaxFrameBytes)
+            byte[] configuration = BrokerConfig.EncodeForCore(plan, link, proxyPort, control, proxy);
+            try { await StartCore(configuration, token); }
+            finally { CryptographicOperations.ZeroMemory(configuration); }
+            traffic = new CoreTrafficMonitor(control);
+        }
+
+        async Task StartCore(ReadOnlyMemory<byte> configuration, CancellationToken token)
+        {
+            if (configuration.Length > BrokerWire.MaxFrameBytes)
                 throw new InvalidDataException("Конфигурация VPN превышает допустимый размер.");
 
             using (var checkedCore = CoreIntegrity.Start(StartInfo("check", hiddenConsole: false)))
@@ -200,7 +250,6 @@ internal static class BrokerHost
             job = new CoreJob(core.Process);
             readers = [logs.Capture(core.Process.StandardOutput), logs.Capture(core.Process.StandardError)];
             await WriteConfiguration(core.Process, configuration, token);
-            traffic = new CoreTrafficMonitor(control);
         }
 
         static ProcessStartInfo StartInfo(string command, bool hiddenConsole)
@@ -214,16 +263,6 @@ internal static class BrokerHost
             foreach (string arg in new[] { "--disable-color", command, "-c", "stdin" })
                 start.ArgumentList.Add(arg);
             return start;
-        }
-
-        static async Task WriteConfiguration(Process process, string configuration, CancellationToken token)
-        {
-            try
-            {
-                await process.StandardInput.WriteAsync(configuration.AsMemory(), token);
-                await process.StandardInput.FlushAsync(token);
-            }
-            finally { process.StandardInput.Close(); }
         }
 
         public BrokerState LocalState(bool includeCredentials = false) => new()
@@ -281,9 +320,11 @@ internal static class BrokerHost
                     try { await stopping.WaitAsync(TimeSpan.FromSeconds(10)); }
                     catch (TimeoutException)
                     {
-                        // Job disposal below is the bounded fallback; observe a late failure after its process handle closes.
+                        // Closing our job terminates its child. Confirm exit before a replacement can start.
+                        job?.Dispose(); job = null;
                         _ = stopping.ContinueWith(static task => { _ = task.Exception; }, CancellationToken.None,
                             TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                        await stopping.WaitAsync(TimeSpan.FromSeconds(3));
                     }
                 }
             }
@@ -293,6 +334,7 @@ internal static class BrokerHost
                 core?.Dispose(); core = null;
                 control?.Dispose(); control = null;
                 proxy = null; proxyPort = 0;
+                interfaceName = "";
                 if (readers.Length != 0)
                     await Task.WhenAll(readers).WaitAsync(TimeSpan.FromSeconds(3));
                 readers = [];

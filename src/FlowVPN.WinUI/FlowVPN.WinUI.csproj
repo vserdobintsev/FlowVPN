@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetFramework>net11.0-windows10.0.26100.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
     <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -18,12 +18,14 @@
     <NuGetAudit>true</NuGetAudit>
     <NuGetAuditMode>all</NuGetAuditMode>
     <WarningsAsErrors>$(WarningsAsErrors);NU1901;NU1902;NU1903;NU1904</WarningsAsErrors>
+    <!-- CsWinRT1032 concerns collection-expression marshalling under trimming or Native AOT. -->
+    <NoWarn Condition="'$(PublishAot)' != 'true' And '$(PublishTrimmed)' != 'true' And '$(IsAotCompatible)' != 'true' And '$(IsTrimmable)' != 'true'">$(NoWarn);CsWinRT1032</NoWarn>
     <AssemblyName>FlowVPN</AssemblyName>
     <RootNamespace>FlowVPN</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/FlowVPN.ico</ApplicationIcon>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
-    <Version>1.5.3</Version>
+    <Version>1.6.1</Version>
     <FlowVPNPackageMode>Portable</FlowVPNPackageMode>
     <Authors>Владислав Сердобинцев</Authors>
     <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
@@ -66,8 +68,12 @@
     <Content Include="../../modules/outline-transport/licenses/*.txt" Link="licenses/outline-transport/licenses/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <ApplicationDefinition Include="App.xaml" />
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.6.5" />
-    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.9457" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.0" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.2957" />
+    <!-- WinAppSDK otherwise resolves these dependencies at its minimum supported versions. -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools.MSIX" Version="1.7.261119100" />
+    <PackageReference Include="System.Numerics.Tensors" Version="11.0.0" />
     <EmbeddedResource Include="Interface.xml" />
     <EmbeddedResource Include="AppPresets.json" />
   </ItemGroup>
