@@ -8,6 +8,7 @@ internal static class Entry
     public static bool Preview, VisualTest, ReleaseUiTest, VerificationFailed, Startup;
 #if !FLOWVPN_PACKAGE
     internal static bool TrayPerformanceTest;
+    internal static int AppCardCount { get; private set; }
 #endif
     internal static void ConfigureRoot(string[] args)
     {
@@ -34,7 +35,8 @@ internal static class Entry
             throw new InvalidOperationException("Откройте FlowVPN без прав администратора. Интерфейс и настройки работают от вашей учётной записи; Windows запросит разрешение отдельно при подключении VPN.");
     }
     static Mutex? singleton;
-    internal static bool DeveloperUiOption(string value) => value is "--visual-test" or "--release-ui-test" or "--measure-tray" or "--preview";
+    internal static bool DeveloperUiOption(string value) =>
+        value is "--visual-test" or "--release-ui-test" or "--measure-tray" or "--measure-app-cards" or "--preview";
     [STAThread]
     static int Main(string[] args)
     {
@@ -66,7 +68,15 @@ internal static class Entry
             VisualTest = args.Contains("--visual-test");
 #if !FLOWVPN_PACKAGE
             TrayPerformanceTest = VisualTest && args.Contains("--measure-tray");
-            if (TrayPerformanceTest && (!args.Contains("--root") ||
+            int cardCountOption = Array.IndexOf(args, "--measure-app-cards");
+            if (cardCountOption >= 0)
+            {
+                if (!VisualTest || TrayPerformanceTest || cardCountOption + 1 >= args.Length ||
+                    !int.TryParse(args[cardCountOption + 1], out int count) || count is not (4 or 40 or 100))
+                    throw new ArgumentException("Для замера карточек используйте --visual-test --measure-app-cards 4, 40 или 100.");
+                AppCardCount = count;
+            }
+            if ((TrayPerformanceTest || AppCardCount > 0) && (!args.Contains("--root") ||
                 Directory.Exists(Store.Root) && Directory.EnumerateFileSystemEntries(Store.Root).Any()))
                 throw new ArgumentException("Для измерений укажите новый пустой каталог через --root.");
 #endif

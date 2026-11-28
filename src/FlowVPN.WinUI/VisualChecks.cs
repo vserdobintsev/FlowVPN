@@ -55,6 +55,7 @@ internal sealed partial class FluentWindow
         settings.SelectedProfileId = Profile?.Id ?? settings.SelectedProfileId;
         BindProfile();
         await CheckTrayRestoration();
+        await CheckApplicationListModes(folder);
         foreach (var spec in new[] { (Name: "desktop", Width: 1180, Height: 840, Page: 0, Theme: ElementTheme.Light), (Name: "compact", Width: 850, Height: 720, Page: 0, Theme: ElementTheme.Light), (Name: "minimum", Width: 800, Height: 620, Page: 0, Theme: ElementTheme.Light), (Name: "profile-settings", Width: 1180, Height: 840, Page: 4, Theme: ElementTheme.Light), (Name: "startup", Width: 1180, Height: 840, Page: 6, Theme: ElementTheme.Light), (Name: "startup-minimum", Width: 800, Height: 620, Page: 6, Theme: ElementTheme.Dark), (Name: "about", Width: 1180, Height: 840, Page: 7, Theme: ElementTheme.Light), (Name: "about-minimum", Width: 800, Height: 620, Page: 7, Theme: ElementTheme.Dark), (Name: "base", Width: 1180, Height: 840, Page: 1, Theme: ElementTheme.Light), (Name: "sources", Width: 1180, Height: 840, Page: 2, Theme: ElementTheme.Light), (Name: "updates", Width: 1180, Height: 840, Page: 5, Theme: ElementTheme.Light), (Name: "updates-minimum", Width: 800, Height: 620, Page: 5, Theme: ElementTheme.Light), (Name: "dark", Width: 1180, Height: 840, Page: 0, Theme: ElementTheme.Dark) })
         {
             AppWindow.Resize(new Windows.Graphics.SizeInt32((int)(spec.Width * scale), (int)(spec.Height * scale)));
@@ -174,8 +175,7 @@ internal sealed partial class FluentWindow
             ];
             BindProfile();
             var appList = C<ListView>("AppList");
-            var item = appList.Items.OfType<ListViewItem>().Single();
-            var expanded = (Expander)item.Content;
+            var expanded = await WaitForApplicationCard(appList);
             expanded.IsExpanded = true;
             await Task.Delay(350);
             var component = ((StackPanel)expanded.Content).Children.OfType<FrameworkElement>().First();

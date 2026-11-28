@@ -105,7 +105,7 @@ internal sealed partial class FluentWindow : Window
         };
         C<ComboBox>("SourceCombo").SelectionChanged += (_, _) => ChangeProfileSource(C<ComboBox>("SourceCombo"));
         C<ComboBox>("ModeCombo").SelectionChanged += (sender, _) => ChangeProfileMode((ComboBox)sender);
-        C<ListView>("AppList").SelectionChanged += (_, _) => C<Button>("RemoveApps").IsEnabled = C<ListView>("AppList").SelectedItems.Count > 0;
+        HookApplicationCards();
         C<ListView>("SourceList").SelectionChanged += (_, _) => { C<Button>("RenameSourceButton").IsEnabled = Source != null; C<Button>("DeleteSourceButton").IsEnabled = Source != null; };
         C<ToggleSwitch>("BaseSwitch").Toggled += (_, _) => { if (binding) return; settings.BaseRulesEnabled = C<ToggleSwitch>("BaseSwitch").IsOn; Save(); UpdateBase(); };
         C<ToggleSwitch>("AutoUpdateSwitch").Toggled += (_, _) => { if (binding) return; settings.AutoUpdateRules = C<ToggleSwitch>("AutoUpdateSwitch").IsOn; Store.Save(settings); UpdateBaseTiming(); };

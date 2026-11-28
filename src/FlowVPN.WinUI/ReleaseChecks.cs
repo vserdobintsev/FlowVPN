@@ -55,7 +55,7 @@ internal static class ReleaseChecks
             CoreLaunchChecks.Run(Check);
             Entry.ValidateUiPrivilege(false, false);
             Check(true, "Ordinary UI startup remains unelevated");
-            Check(new[] { "--visual-test", "--release-ui-test", "--measure-tray", "--preview" }.All(Entry.DeveloperUiOption) &&
+            Check(new[] { "--visual-test", "--release-ui-test", "--measure-tray", "--measure-app-cards", "--preview" }.All(Entry.DeveloperUiOption) &&
                 !Entry.DeveloperUiOption("--startup"), "Installed packages exclude developer UI modes before opening user storage");
             Entry.ValidateUiPrivilege(true, true);
             Check(true, "Explicit headless verification can run on an elevated build runner");

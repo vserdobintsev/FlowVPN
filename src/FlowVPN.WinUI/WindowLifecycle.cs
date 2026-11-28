@@ -144,7 +144,9 @@ internal sealed partial class FluentWindow
             {
                 await startupPresets;
 #if !FLOWVPN_PACKAGE
-                if (Entry.TrayPerformanceTest)
+                if (Entry.AppCardCount > 0)
+                    await MeasureAppCardPerformance(Entry.AppCardCount);
+                else if (Entry.TrayPerformanceTest)
                     await MeasureTrayPerformance();
                 else
 #endif
@@ -195,9 +197,7 @@ internal sealed partial class FluentWindow
         taskbar.Dispose();
         sizing.Dispose();
         updateCancellation?.Cancel();
-        groupIcons?.Cancel();
-        groupIcons?.Dispose();
-        groupIcons = null;
+        DisposeApplicationCards();
         tray.Visible = false;
         tray.Dispose();
         foreach (var image in trayImages)
