@@ -103,6 +103,7 @@ internal sealed class ModuleManager
             {
                 Report(0);
                 using var files = ModuleFiles.Open(Folder(definition), true);
+                files.RemoveAbandonedPlacements();
                 byte[] bytes = await ResumableDownload.Download(client, definition.DownloadUrl, definition.Sha256,
                     checked((int)definition.SizeBytes), Path.Combine(root, "downloads"), deadline.Token,
                     new DownloadObserver(value => Report(value.BytesReceived)), definition.Name,
@@ -148,7 +149,7 @@ internal sealed class ModuleManager
                 try
                 {
                     using var files = ModuleFiles.Open(Folder(definition), false);
-                    // Delete only the known executable, by its checked handle; never recurse through user data.
+                    files.RemoveAbandonedPlacements();
                     files.Delete(definition.ExecutableName);
                 }
                 catch (FileNotFoundException) { }
@@ -234,6 +235,19 @@ internal sealed class ModuleFiles : IDisposable
             throw new InvalidDataException("SHA-256 модуля изменён.");
     }
     internal TemporaryModule CreateTemporary() => new(Path.Combine(folder, ".download-" + Guid.NewGuid().ToString("N") + ".partial"));
+    internal void RemoveAbandonedPlacements()
+    {
+        const string prefix = ".download-", suffix = ".partial";
+        foreach (var path in Directory.EnumerateFiles(folder, prefix + "*" + suffix))
+        {
+            string name = Path.GetFileName(path);
+            if (name.Length != prefix.Length + 32 + suffix.Length ||
+                !Guid.TryParseExact(name.AsSpan(prefix.Length, 32), "N", out _)) continue;
+            // An installer still writing holds this file without delete sharing.
+            try { Delete(name); }
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { }
+        }
+    }
     internal void PreparePlacement()
     {
         // Windows needs a writable immediate directory during rename. The exclusively open temporary

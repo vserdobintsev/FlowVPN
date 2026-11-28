@@ -47,6 +47,43 @@ internal static class ResumableDownloadChecks
             using (var client = new HttpClient(new Handler(_ => ++requests == 1 ? Response(bytes[..40], 100) : Response(bytes, 100))))
                 check((await Download(client, "no-range")).SequenceEqual(bytes) && requests == 2, "A server ignoring Range safely restarts rather than appending duplicate bytes");
             requests = 0;
+            using (var client = new HttpClient(new Handler(request =>
+            {
+                int offset = checked((int)(request.Headers.Range?.Ranges.Single().From ?? 0));
+                requests++;
+                return Response(bytes[offset..(offset + 20)], 20, offset);
+            })))
+                check((await Download(client, "capped-ranges")).SequenceEqual(bytes) && requests == 5,
+                    "Five valid capped responses complete a download without spending retry attempts");
+            requests = 0;
+            using (var client = new HttpClient(new Handler(_ =>
+            {
+                requests++;
+                var response = Response(bytes, 100, 0);
+                response.Content.Headers.ContentLength = null;
+                response.Content.Headers.ContentRange = new ContentRangeHeaderValue(0, 19, 100);
+                return response;
+            })))
+            {
+                bool rejected = false;
+                try { await Download(client, "oversized-part"); } catch (InvalidDataException) { rejected = true; }
+                check(rejected && requests == 1, "A body exceeding its declared 206 range is rejected even without Content-Length");
+            }
+            requests = 0;
+            using (var cancellation = new CancellationTokenSource())
+            using (var client = new HttpClient(new Handler(_ =>
+            {
+                requests++;
+                throw new HttpRequestException("synthetic transient failure");
+            })))
+            {
+                var pending = Download(client, "cancel-retry", cancellation.Token);
+                cancellation.Cancel();
+                bool canceled = false;
+                try { await pending; } catch (OperationCanceledException) { canceled = true; }
+                check(canceled && requests == 1, "Cancel during retry backoff prevents a second HTTP request");
+            }
+            requests = 0;
             using (var client = new HttpClient(new Handler(_ => { requests++; return Response(bytes[..40], 100); })))
             {
                 bool rejected = false;
@@ -100,6 +137,18 @@ internal static class ResumableDownloadChecks
                 check(request.Headers.Range == null, "An expired partial for the current artifact is discarded before downloading");
                 return Response(bytes, 100);
             }))) await Download(client, "expired");
+            string complete = Path.Combine(directory.FullName, "complete");
+            Directory.CreateDirectory(complete);
+            File.WriteAllBytes(Path.Combine(complete, key), bytes);
+            using (var cancellation = new CancellationTokenSource())
+            using (var client = new HttpClient(new Handler(_ => throw new InvalidOperationException("Verified complete partial must not use HTTP"))))
+            {
+                bool canceled = false;
+                try { await Download(client, "complete", cancellation.Token, new Observer(_ => cancellation.Cancel())); }
+                catch (OperationCanceledException) { canceled = true; }
+                check(canceled && File.Exists(Path.Combine(complete, key)) && (await Download(client, "complete")).SequenceEqual(bytes),
+                    "Last-moment cancellation keeps verified bytes available for a subsequent offline finish");
+            }
             string bounded = Path.Combine(directory.FullName, "bounded");
             Directory.CreateDirectory(bounded);
             for (int index = 0; index < 14; index++) File.WriteAllBytes(Path.Combine(bounded, index + ".part"), [1]);

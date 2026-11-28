@@ -40,7 +40,10 @@ internal static class ResumableDownload
                 {
                     try
                     {
-                        await Receive(client, url, file, maxBytes, exactBytes, validateUri, progress, item, deadline.Token).ConfigureAwait(false);
+                        // Some servers cap a 206 response to a short but complete range.
+                        // A successfully received range is progress, not a failed attempt.
+                        while (!await Receive(client, url, file, maxBytes, exactBytes, validateUri, progress, item, deadline.Token).ConfigureAwait(false))
+                            deadline.Token.ThrowIfCancellationRequested();
                         progress?.Report(new(item, TransferStage.Verifying, file.Length, file.Length));
                         if (!await Valid(file, sha256, exactBytes, deadline.Token).ConfigureAwait(false))
                         {
@@ -66,7 +69,7 @@ internal static class ResumableDownload
         error is HttpRequestException http && (http.StatusCode == null || http.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests || (int?)http.StatusCode >= 500) ||
         error is IOException;
 
-    static async Task Receive(HttpClient client, string url, FileStream file, int maxBytes, long? exactBytes,
+    static async Task<bool> Receive(HttpClient client, string url, FileStream file, int maxBytes, long? exactBytes,
         Action<Uri>? validateUri, IProgress<TransferProgress>? progress, string item, CancellationToken token)
     {
         long offset = file.Length;
@@ -95,7 +98,7 @@ internal static class ResumableDownload
             { file.SetLength(0); throw new EndOfStreamException("Сервер отклонил продолжение; загрузка будет начата заново."); }
             response.EnsureSuccessStatusCode();
             if (response.Content.Headers.ContentEncoding.Count > 0) throw new InvalidDataException("Источник изменил кодирование файла.");
-            long? total;
+            long? total, responseEnd;
             if (response.StatusCode == HttpStatusCode.PartialContent)
             {
                 var range = response.Content.Headers.ContentRange;
@@ -103,9 +106,10 @@ internal static class ResumableDownload
                     range.To < range.From || response.Content.Headers.ContentLength is long count && count != range.To - range.From + 1)
                     throw new InvalidDataException("Сервер вернул некорректный диапазон докачки.");
                 total = range.Length;
+                responseEnd = range.To + 1;
             }
             else if (response.StatusCode == HttpStatusCode.OK)
-            { file.SetLength(0); offset = 0; total = response.Content.Headers.ContentLength; }
+            { file.SetLength(0); offset = 0; responseEnd = total = response.Content.Headers.ContentLength; }
             else throw new InvalidDataException("Неожиданный ответ источника загрузки.");
             if (total > maxBytes || exactBytes != null && total != null && total != exactBytes)
                 throw new InvalidDataException("Размер загрузки не совпадает с ожидаемым.");
@@ -114,19 +118,21 @@ internal static class ResumableDownload
             using var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
             byte[] buffer = new byte[65536];
             long lastReport = 0;
+            using var idle = CancellationTokenSource.CreateLinkedTokenSource(token);
             while (true)
             {
-                using var idle = CancellationTokenSource.CreateLinkedTokenSource(token);
                 idle.CancelAfter(TimeSpan.FromSeconds(45));
                 int read = await input.ReadAsync(buffer, idle.Token).ConfigureAwait(false);
+                idle.CancelAfter(Timeout.InfiniteTimeSpan);
                 if (read == 0) break;
-                if (file.Position + read > (total ?? exactBytes ?? maxBytes)) throw new InvalidDataException("Загрузка превышает допустимый размер.");
+                if (file.Position + read > (responseEnd ?? exactBytes ?? maxBytes)) throw new InvalidDataException("Загрузка превышает допустимый размер ответа.");
                 await file.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
                 if (System.Diagnostics.Stopwatch.GetElapsedTime(lastReport).TotalMilliseconds >= 100)
                 { progress?.Report(new(item, TransferStage.Downloading, file.Position, total ?? exactBytes)); lastReport = System.Diagnostics.Stopwatch.GetTimestamp(); }
             }
             await file.FlushAsync(token).ConfigureAwait(false);
-            if (file.Length != (total ?? exactBytes ?? file.Length)) throw new EndOfStreamException("Ответ источника оборвался.");
+            if (file.Length != (responseEnd ?? exactBytes ?? file.Length)) throw new EndOfStreamException("Ответ источника оборвался.");
+            return file.Length == (total ?? exactBytes ?? file.Length);
         }
         finally { response?.Dispose(); }
     }
@@ -142,6 +148,7 @@ internal static class ResumableDownload
         byte[] bytes = new byte[checked((int)file.Length)];
         await file.ReadExactlyAsync(bytes, token).ConfigureAwait(false);
         progress?.Report(new(item, TransferStage.Downloading, bytes.Length, bytes.Length));
+        token.ThrowIfCancellationRequested();
         ModuleFiles.MarkDeleted(file.SafeFileHandle);
         return bytes;
     }
