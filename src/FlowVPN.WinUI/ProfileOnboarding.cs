@@ -47,7 +47,7 @@ internal sealed partial class FluentWindow
         feedback.IsOpen = true;
         try
         {
-            var presets = await Task.Run(AppPresets.Discover, lifetime.Token);
+            var presets = await DiscoverPresets(lifetime.Token);
             if (windowClosed || dialogOpen)
                 return;
             if (settings.Sources.Count == 0)
@@ -191,7 +191,7 @@ internal sealed partial class FluentWindow
                         {
                             var selected = choices.Where(choice => choice.Button.IsChecked == true).Select(choice => choice.Suggestion.Id).ToArray();
                             string chosenSource = (source.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
-                            var freshPresets = await Task.Run(AppPresets.Discover, lifetime.Token);
+                            var freshPresets = await DiscoverPresets(lifetime.Token);
                             lifetime.Token.ThrowIfCancellationRequested();
                             if (windowClosed)
                                 return;

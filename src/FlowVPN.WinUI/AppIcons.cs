@@ -5,29 +5,32 @@ namespace FlowVPN;
 internal static class AppIcons
 {
     sealed record Request(CatalogApp App, CancellationToken Token, TaskCompletionSource<byte[]?> Completion);
-    static readonly BlockingCollection<Request> Queue = new();
-    static readonly ConcurrentDictionary<string, byte[]> Cache = new(StringComparer.OrdinalIgnoreCase);
-    static AppIcons()
+    static readonly Lazy<BlockingCollection<Request>> Queue = new(() =>
     {
-        var worker = new Thread(Work) { IsBackground = true, Name = "FlowVPN shell icons" };
+        var queue = new BlockingCollection<Request>();
+        var worker = new Thread(() => Work(queue)) { IsBackground = true, Name = "FlowVPN shell icons" };
         worker.SetApartmentState(ApartmentState.STA);
         worker.Start();
-    }
+        return queue;
+    });
+    static readonly ConcurrentDictionary<string, byte[]> Cache = new(StringComparer.OrdinalIgnoreCase);
+    internal static void ClearCache() => Cache.Clear();
     public static Task<byte[]?> Load(CatalogApp app, CancellationToken token = default)
     {
+        if (token.IsCancellationRequested) return Task.FromCanceled<byte[]?>(token);
         string key = app.IconPath + "\n" + app.Path;
         if (Cache.TryGetValue(key, out var cached))
             return Task.FromResult<byte[]?>(cached.Length > 0 ? cached : null);
         var completion = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        Queue.Add(new(app, token, completion));
+        Queue.Value.Add(new(app, token, completion));
         return completion.Task;
     }
-    static void Work()
+    static void Work(BlockingCollection<Request> queue)
     {
         int hr = CoInitializeEx(IntPtr.Zero, 2);
         try
         {
-            foreach (var request in Queue.GetConsumingEnumerable())
+            foreach (var request in queue.GetConsumingEnumerable())
             {
                 if (request.Token.IsCancellationRequested)
                 {
@@ -36,11 +39,22 @@ internal static class AppIcons
                 }
                 try
                 {
+                    string cacheKey = request.App.IconPath + "\n" + request.App.Path;
+                    if (Cache.TryGetValue(cacheKey, out var cached))
+                    {
+                        request.Completion.TrySetResult(cached.Length == 0 ? null : cached);
+                        continue;
+                    }
                     var bytes = ReadBrandImage(request.App.IconPath) ?? ReadShellIcon(request.App.IconPath) ?? ReadShellIcon(request.App.Path) ?? ReadAssociatedIcon(request.App.Path);
+                    if (request.Token.IsCancellationRequested)
+                    {
+                        request.Completion.TrySetCanceled(request.Token);
+                        continue;
+                    }
                     if (Cache.Count >= 1024)
                         foreach (string key in Cache.Keys.Take(128))
                             Cache.TryRemove(key, out _);
-                    Cache[request.App.IconPath + "\n" + request.App.Path] = bytes ?? [];
+                    Cache[cacheKey] = bytes ?? [];
                     request.Completion.TrySetResult(bytes);
                 }
                 catch { request.Completion.TrySetResult(null); }

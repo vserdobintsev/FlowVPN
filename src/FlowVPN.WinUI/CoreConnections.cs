@@ -27,9 +27,9 @@ internal sealed partial class FluentWindow
         string Bytes(long n) => n < 1024 ? n + " Б" : n < 1024 * 1024 ? (n / 1024d).ToString("N1") + " КБ" : (n / (1024d * 1024)).ToString("N1") + " МБ";
         void Fill()
         {
-            if (closed)
+            if (closed || inTray)
                 return;
-            var snapshot = Entry.VisualTest ? new CoreSnapshot("sing-box 1.14.4", 148000, 2340000,
+            var snapshot = Entry.VisualTest ? new CoreSnapshot("sing-box " + UpdateProtocol.ExpectedCoreVersion(), 148000, 2340000,
                 [new(Guid.Empty.ToString(), "example.com", @"C:\Apps\Browser\browser.exe", "vpn", 1024, 45000)], DateTimeOffset.Now) : engine.Snapshot;
             if (!Entry.VisualTest && profileId != engine.ActiveProfileId)
                 snapshot = null;

@@ -30,6 +30,9 @@ internal sealed partial class FluentWindow
         }
         catch (InvalidOperationException e) when (e.Message == "Подключение недоступно во время проверки сборки.") { blocked = true; }
         Check(blocked && !engine.Running && !engine.Busy, "UI verification cannot elevate or start a tunnel");
+        await CheckBaseConnectionWait(Check);
+        await CheckSharedPresetScan(Check);
+        await CheckPickerRendering(Check);
         using (CoreIntegrity.Acquire())
             passed.Add("Bundled core matches the pinned hashes");
         if (settings.BaseRulesEnabled)
@@ -63,5 +66,89 @@ internal sealed partial class FluentWindow
             TUNStarted = engine.Running,
             Tests = passed
         }, Store.JsonOptions));
+    }
+
+    async Task CheckSharedPresetScan(Action<bool, string> check)
+    {
+        var barrier = new TaskCompletionSource<List<DetectedPreset>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        presetScan = barrier.Task;
+        var first = DiscoverPresets(default);
+        using var cancel = new CancellationTokenSource();
+        var withdrawn = DiscoverPresets(cancel.Token);
+        cancel.Cancel();
+        bool canceled = false;
+        try { await withdrawn; } catch (OperationCanceledException) { canceled = true; }
+        check(canceled && !first.IsCompleted, "Closing a picker stops its wait without canceling another inventory consumer");
+        var second = DiscoverPresets(default);
+        barrier.SetResult(detectedPresets);
+        check(ReferenceEquals(await first, await second), "Concurrent catalog requests share the same detection result");
+    }
+
+    async Task CheckPickerRendering(Action<bool, string> check)
+    {
+        var search = new TextBox();
+        var delay = DispatcherQueue.CreateTimer();
+        var completed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int calls = 0;
+        HookPickerSearch(search, delay, () => { calls++; completed.TrySetResult(search.Text); }, default);
+        var app = new CatalogApp { Name = "Example", Path = @"C:\Apps\example.exe" };
+        var item = ProcessCard(new(app, ProcessCategory.Application, []), new ApplicationSelection(new VpnProfile()), () => { }, []);
+        var expander = (Expander)item.Content;
+        var panel = new StackPanel();
+        panel.Children.Add(search);
+        panel.Children.Add(item);
+        root.Children.Add(panel);
+        try
+        {
+            search.Text = "a";
+            search.Text = "ab";
+            search.Text = "abc";
+            string result = await completed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            check(result == "abc" && calls == 1, "A burst of picker input runs one filter with the final query");
+            check(expander.Content == null, "Collapsed process cards allocate no detail controls");
+            expander.IsExpanded = true;
+            var content = expander.Content;
+            expander.IsExpanded = false;
+            expander.IsExpanded = true;
+            check(content is StackPanel { Children.Count: > 0 } && ReferenceEquals(expander.Content, content),
+                "Process details are created on expansion and reused on reopening");
+        }
+        finally { delay.Stop(); root.Children.Remove(panel); }
+    }
+
+    async Task CheckBaseConnectionWait(Action<bool, string> check)
+    {
+        var timing = settings.BaseUpdateTiming;
+        bool enabled = settings.BaseRulesEnabled, automatic = settings.AutoUpdateRules;
+        try
+        {
+            settings.BaseRulesEnabled = settings.AutoUpdateRules = true;
+            settings.BaseUpdateTiming = BaseUpdateTiming.BeforeConnection;
+            UpdateBase();
+            check(C<ComboBox>("BaseUpdateTimingCombo").SelectedIndex == 1, "Settings display the saved preconnection policy");
+            preparingConnection = true;
+            UpdateState();
+            check(!C<Button>("ConnectButton").IsEnabled && trayToggle?.Enabled == false, "Connect commands are disabled during rule preparation");
+            await Connect(); // The duplicate request must return before reaching the release-test engine guard.
+            foreach (bool cancel in new[] { true, false })
+            {
+                var source = new TaskCompletionSource<BaseRefreshResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var running = baseRefresh.Run("refresh", () => source.Task);
+                var waiting = PrepareConnectionRules();
+                check(!waiting.IsCompleted, "Connection awaits the existing rule transfer");
+                source.SetResult(new(BaseDomainSelection.From(settings).RuleIdentity, Canceled: cancel));
+                await running;
+                check(await waiting == !cancel, cancel ? "Canceling the transfer prevents connection" : "A completed retry permits connection");
+            }
+        }
+        finally
+        {
+            preparingConnection = false;
+            settings.BaseUpdateTiming = timing;
+            settings.BaseRulesEnabled = enabled;
+            settings.AutoUpdateRules = automatic;
+            UpdateBase();
+            UpdateState();
+        }
     }
 }

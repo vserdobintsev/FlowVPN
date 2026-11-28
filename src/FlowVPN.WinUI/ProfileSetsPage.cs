@@ -49,6 +49,25 @@ internal sealed partial class FluentWindow
     }
 
     readonly ProfileSetsView sets = new();
+    bool setCardsReleased;
+
+    void ReleaseSetCards()
+    {
+        if (setCardsReleased) return;
+        setCardsReleased = true;
+        DisposeProfileSets();
+        sets.CardIcons = sets.MemberIcons = null;
+        sets.Cards.Children.Clear();
+        sets.Members.Children.Clear();
+        sets.Buttons.Clear();
+    }
+
+    void RestoreSetCards()
+    {
+        if (!setCardsReleased || inTray) return;
+        setCardsReleased = false;
+        if (sets.Loaded) BindProfileSets();
+    }
 
     void HookProfileSets()
     {
@@ -131,6 +150,7 @@ internal sealed partial class FluentWindow
 
     void ShowProfileSetsPage()
     {
+        RestoreSetCards();
         sets.Profiles.Content = settings.Sources.Count == 0 ? "Добавить подключение…" : "Создать профили…";
         AutomationProperties.SetName(sets.Profiles, settings.Sources.Count == 0 ? "Добавить подключение для создания профилей" : "Создать профили из готовых наборов");
         if (!sets.Loaded)
@@ -150,7 +170,7 @@ internal sealed partial class FluentWindow
         sets.Status.Content = new ProgressRing { IsActive = true, Width = 20, Height = 20 };
         try
         {
-            var fresh = await Task.Run(AppPresets.Discover, windowLifetime.Token);
+            var fresh = await DiscoverPresets(windowLifetime.Token);
             if (windowClosed) return;
             int selectedCount = sets.Selected.Count;
             detectedPresets = fresh;
@@ -195,6 +215,7 @@ internal sealed partial class FluentWindow
 
     void BuildProfileSetCards()
     {
+        if (setCardsReleased) return;
         sets.CardIcons?.Cancel();
         sets.CardIcons?.Dispose();
         sets.CardIcons = CancellationTokenSource.CreateLinkedTokenSource(windowLifetime.Token);
@@ -331,6 +352,7 @@ internal sealed partial class FluentWindow
 
     void ShowProfileSetMembers(IEnumerable<string> ids, string instruction)
     {
+        if (setCardsReleased) return;
         sets.MemberIcons?.Cancel();
         sets.MemberIcons?.Dispose();
         sets.MemberIcons = CancellationTokenSource.CreateLinkedTokenSource(windowLifetime.Token);

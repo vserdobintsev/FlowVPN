@@ -48,14 +48,7 @@ internal sealed partial class FluentWindow
     {
         trafficHooked = true;
         engine.TrafficChanged += TrafficChanged;
-        trafficTimer.Tick += (_, _) =>
-        {
-            if (windowClosed) return;
-            CaptureTraffic();
-            trafficHistory.Prune(TrafficNow.AddMinutes(-15));
-            UpdateTrafficPage();
-        };
-        trafficTimer.Start();
+        trafficTimer.Tick += (_, _) => UpdateTrafficPage();
         C<ComboBox>("TrafficRange").SelectionChanged += (_, _) => RenderTrafficChart();
         C<Button>("TrafficPause").Click += (_, _) =>
         {
@@ -104,6 +97,18 @@ internal sealed partial class FluentWindow
         pausedTraffic = observedTraffic = null;
         pausedConnections = renderedConnections = observedConnections = null;
         renderedTrafficChart = null;
+    }
+
+    void ReleaseTrafficVisuals()
+    {
+        trafficRows.Clear();
+        C<StackPanel>("TrafficGroups").Children.Clear();
+        renderedConnections = observedConnections = null;
+        renderedTrafficChart = null;
+        trafficPlotPoints = [];
+        foreach (string name in new[] { "TrafficDownloadLine", "TrafficDownloadArea", "TrafficUploadLine", "TrafficUploadArea" })
+            C<ShapePath>(name).Data = null;
+        HideTrafficCursor();
     }
 
     void TrafficChanged()
@@ -158,6 +163,7 @@ internal sealed partial class FluentWindow
             trafficHistory.Add(snapshot.Sequence, snapshot.SampledAt, snapshot.UploadedPerSecond, snapshot.DownloadedPerSecond);
         }
         else trafficHistory.Gap(TrafficNow);
+        trafficHistory.Prune(TrafficNow.AddMinutes(-15));
     }
 
     long TrafficAge(CoreTrafficSnapshot snapshot, bool totals = false)
@@ -184,7 +190,13 @@ internal sealed partial class FluentWindow
 
     void UpdateTrafficPage()
     {
-        if (!TrafficVisible) return;
+        if (!TrafficVisible)
+        {
+            trafficTimer.Stop();
+            return;
+        }
+        if (engine.Running && !trafficTimer.IsEnabled) trafficTimer.Start();
+        else if (!engine.Running) trafficTimer.Stop();
         CaptureTraffic();
         bool sameProfile = engine.Running && engine.ActiveProfileId == Profile?.Id;
         C<Border>("TrafficEmpty").Visibility = sameProfile ? Visibility.Collapsed : Visibility.Visible;
@@ -231,13 +243,13 @@ internal sealed partial class FluentWindow
         UpdateTrafficConnections();
     }
 
+    static readonly string[] trafficUnits = ["Б", "КиБ", "МиБ", "ГиБ", "ТиБ", "ПиБ", "ЭиБ"];
     static string TrafficBytes(double bytes)
     {
         if (!double.IsFinite(bytes) || bytes < 0) return "—";
-        string[] units = ["Б", "КиБ", "МиБ", "ГиБ", "ТиБ", "ПиБ", "ЭиБ"];
         int unit = 0;
-        while (bytes >= 1024 && unit < units.Length - 1) { bytes /= 1024; unit++; }
-        return bytes.ToString(unit == 0 ? "N0" : bytes >= 100 ? "N0" : "N1") + " " + units[unit];
+        while (bytes >= 1024 && unit < trafficUnits.Length - 1) { bytes /= 1024; unit++; }
+        return bytes.ToString(unit == 0 ? "N0" : bytes >= 100 ? "N0" : "N1") + " " + trafficUnits[unit];
     }
 
     void RenderTrafficChart()
@@ -255,7 +267,8 @@ internal sealed partial class FluentWindow
         trafficPlotEnd = end;
         trafficPlotStart = trafficPlotEnd.AddMinutes(-minutes);
         DateTimeOffset? hovered = trafficHoverIndex >= 0 && trafficHoverIndex < trafficPlotPoints.Length ? trafficPlotPoints[trafficHoverIndex].At : null;
-        trafficPlotPoints = (trafficPaused ? pausedTrafficPoints : trafficHistory.Copy()).Where(p => p.At >= trafficPlotStart && p.At <= trafficPlotEnd).ToArray();
+        trafficPlotPoints = trafficPaused ? TrafficHistory.Window(pausedTrafficPoints, trafficPlotStart, trafficPlotEnd) :
+            trafficHistory.Window(trafficPlotStart, trafficPlotEnd);
         double maximum = 1024;
         foreach (var point in trafficPlotPoints)
             if (point.Available) maximum = Math.Max(maximum, Math.Max(point.Uploaded!.Value, point.Downloaded!.Value));
@@ -319,9 +332,7 @@ internal sealed partial class FluentWindow
         if (width <= 0) return;
         double x = args.GetCurrentPoint(C<Grid>("TrafficPlot")).Position.X;
         DateTimeOffset target = trafficPlotStart + TimeSpan.FromTicks((long)((trafficPlotEnd - trafficPlotStart).Ticks * Math.Clamp(x / width, 0, 1)));
-        int nearest = 0;
-        for (int index = 1; index < trafficPlotPoints.Length; index++)
-            if ((trafficPlotPoints[index].At - target).Duration() < (trafficPlotPoints[nearest].At - target).Duration()) nearest = index;
+        int nearest = TrafficHistory.Nearest(trafficPlotPoints, target);
         if ((trafficPlotPoints[nearest].At - target).Duration() > TimeSpan.FromSeconds(3)) { HideTrafficCursor(); return; }
         ShowTrafficCursor(nearest);
     }

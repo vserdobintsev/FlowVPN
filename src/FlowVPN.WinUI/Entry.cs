@@ -6,6 +6,9 @@ namespace FlowVPN;
 internal static class Entry
 {
     public static bool Preview, VisualTest, ReleaseUiTest, VerificationFailed, Startup;
+#if !FLOWVPN_PACKAGE
+    internal static bool TrayPerformanceTest;
+#endif
     internal static void ConfigureRoot(string[] args)
     {
         int root = Array.IndexOf(args, "--root");
@@ -31,6 +34,7 @@ internal static class Entry
             throw new InvalidOperationException("Откройте FlowVPN без прав администратора. Интерфейс и настройки работают от вашей учётной записи; Windows запросит разрешение отдельно при подключении VPN.");
     }
     static Mutex? singleton;
+    internal static bool DeveloperUiOption(string value) => value is "--visual-test" or "--release-ui-test" or "--measure-tray" or "--preview";
     [STAThread]
     static int Main(string[] args)
     {
@@ -42,6 +46,10 @@ internal static class Entry
         bool updateTests = args.Contains("--update-self-test") || releaseTests;
         try
         {
+#if FLOWVPN_PACKAGE
+            if (args.Any(DeveloperUiOption))
+                throw new ArgumentException("Для проверки интерфейса запустите сборку разработчика с отдельным каталогом данных.");
+#endif
             ValidateUiPrivilege(Native.IsAdmin, updateTests || performance);
             if (args.Any(value => value is "--handoff-user-sid" or "--handoff-parent" or "--connect-selected"))
                 throw new ArgumentException("Перезапуск интерфейса с повышением прав больше не поддерживается. Откройте FlowVPN обычным способом.");
@@ -56,6 +64,12 @@ internal static class Entry
         {
             ConfigureRoot(args);
             VisualTest = args.Contains("--visual-test");
+#if !FLOWVPN_PACKAGE
+            TrayPerformanceTest = VisualTest && args.Contains("--measure-tray");
+            if (TrayPerformanceTest && (!args.Contains("--root") ||
+                Directory.Exists(Store.Root) && Directory.EnumerateFileSystemEntries(Store.Root).Any()))
+                throw new ArgumentException("Для измерений укажите новый пустой каталог через --root.");
+#endif
             ReleaseUiTest = args.Contains("--release-ui-test");
             Preview = args.Contains("--preview") || VisualTest || File.Exists(Path.Combine(Store.Root, "preview-only.flag"));
             bool refreshBase = args.Contains("--refresh-base");
@@ -80,7 +94,6 @@ internal static class Entry
                     return 0;
                 }
             }
-            InstalledAppLocations.Initialize();
             Store.Init();
             // Older releases generated a plaintext runtime file in user storage.
             // The broker never reads it; remove only this obsolete generated file.

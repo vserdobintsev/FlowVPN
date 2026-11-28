@@ -7,6 +7,52 @@ namespace FlowVPN;
 
 internal sealed partial class FluentWindow
 {
+    async Task CheckTrayRestoration()
+    {
+        var profile = Profile ?? throw new InvalidOperationException("Tray check requires a profile fixture");
+        var originalApps = profile.Apps;
+        int originalPage = page;
+        var list = C<ListView>("AppList");
+        Expander Card() => (Expander)((ListViewItem)list.Items.Single()).Content;
+        CheckBox Selection(Expander card) => ((Grid)card.Header).Children.OfType<CheckBox>().Single();
+        async Task WaitForVisibility(bool hidden)
+        {
+            for (int attempt = 0; attempt < 100 && inTray != hidden; attempt++)
+                await Task.Delay(30);
+            if (inTray != hidden) throw new InvalidOperationException("Tray visibility change was not observed");
+        }
+        try
+        {
+            profile.Apps = [AppRule.File(Path.Combine(Store.Root, "tray-fixture.exe"), "Tray fixture")];
+            SelectPage(0);
+            Selection(Card()).IsChecked = true;
+            Card().IsExpanded = true;
+            for (int cycle = 0; cycle < 2; cycle++)
+            {
+                AppWindow.Hide();
+                await WaitForVisibility(true);
+                if (cycle == 0) ReleaseTrayResources();
+                else RelieveMemoryPressure();
+                if (trafficTimer.IsEnabled || !engine.WindowHidden ||
+                    (cycle == 0 ? list.Items.Count != 1 || Card().Content != null : list.Items.Count != 0))
+                    throw new InvalidOperationException("Hidden window retained unnecessary details or drawing work");
+                Restore();
+                await WaitForVisibility(false);
+                var restored = Card();
+                if (page != 0 || Profile?.Id != profile.Id || engine.WindowHidden || !restored.IsExpanded ||
+                    Selection(restored).IsChecked != true || restored.Content is not StackPanel { Children.Count: 1 } ||
+                    selectedApplications.Count != 1)
+                    throw new InvalidOperationException("Tray restore lost profile, page or application card state");
+            }
+        }
+        finally
+        {
+            if (inTray) { Restore(); await WaitForVisibility(false); }
+            profile.Apps = originalApps;
+            SelectPage(originalPage);
+        }
+    }
+
     async Task CheckEmptyApplicationsLayout(double scale, string folder)
     {
         var profile = Profile ?? throw new InvalidOperationException("Application layout check requires a profile fixture");

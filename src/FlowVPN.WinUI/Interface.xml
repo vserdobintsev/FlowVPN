@@ -154,7 +154,8 @@
  <StackPanel x:Name="DomainSelectionActions" Orientation="Horizontal" Spacing="10"><Button x:Name="ApplyDomainCategories" Content="Применить" Style="{StaticResource AccentButtonStyle}" CornerRadius="8" IsEnabled="False" AutomationProperties.Name="Применить выбор доменных списков" ToolTipService.ToolTip="Подготовить и сохранить выбранные списки для всех профилей"/><Button x:Name="ResetDomainCategories" Content="Отменить изменения" CornerRadius="8" Visibility="Collapsed" AutomationProperties.Name="Отменить неприменённые изменения доменных списков"/></StackPanel>
  <Border BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0"/>
  <Button x:Name="UpdateRulesButton" Content="Обновить из репозитория" CornerRadius="8"/>
- <ToggleSwitch x:Name="AutoUpdateSwitch" Header="Автоматическое обновление" OnContent="Каждые 6 часов при активном VPN" OffContent="Обновлять вручную"/>
+ <ToggleSwitch x:Name="AutoUpdateSwitch" Header="Автоматическое обновление базы" OnContent="Включено" OffContent="Обновлять вручную"/>
+ <StackPanel x:Name="BaseUpdateTimingOptions" Spacing="6"><ComboBox x:Name="BaseUpdateTimingCombo" Header="Когда проверять обновления базы" HorizontalAlignment="Left" MaxWidth="420"><ComboBoxItem Content="После подключения к VPN"/><ComboBoxItem Content="Перед подключением к VPN"/><ComboBoxItem Content="При запуске FlowVPN"/></ComboBox><TextBlock x:Name="BaseUpdateTimingHint" Style="{StaticResource Muted}" TextWrapping="Wrap"/></StackPanel>
  <TextBlock Text="Проверенные списки сохраняются на этом ПК. Повторный выбор использует готовую копию, если источник не изменился. Дубликаты доменов объединяются автоматически." Style="{StaticResource Muted}"/>
  <InfoBar IsOpen="True" IsClosable="False" Severity="Informational" Message="IP-база остаётся общей. Выбор доменных списков действует для всех профилей. Новые правила применяются при следующем подключении."/>
 </StackPanel></ScrollViewer></Border>

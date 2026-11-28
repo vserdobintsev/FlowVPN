@@ -53,6 +53,15 @@ internal static class AuditChecks
             check(failed && Directory.Exists(blocked) && Directory.GetFiles(directory).Length == 1, "Failed atomic replacement cleans its own temporary file and preserves the destination");
         }
         finally { Directory.Delete(directory, true); }
+        CheckSettingsDuringTunnel(check);
+        using var oldSession = new CancellationTokenSource();
+        using var newSession = new CancellationTokenSource();
+        string? failure = null;
+        check(!VpnEngine.FailSession(newSession, oldSession.Token, "late", ref failure) && !newSession.IsCancellationRequested && failure == null,
+            "A delayed terminal heartbeat cannot cancel or mark a newer VPN session as failed");
+        check(VpnEngine.FailSession(newSession, newSession.Token, "lost", ref failure) && newSession.IsCancellationRequested && failure == "lost" &&
+            !VpnEngine.FailSession(newSession, newSession.Token, "second", ref failure) && failure == "lost",
+            "Only the current session is canceled and its initial failure reason survives duplicate callbacks");
         check(VpnConnectivity.Assess(true, true, true) == VpnHealth.Online, "A successful tunnel probe reports online");
         check(VpnConnectivity.Assess(true, true, false) == VpnHealth.Unreachable, "A living core with a failed probe does not report online");
         check(VpnConnectivity.Assess(false, true, false) == VpnHealth.NoNetwork, "Missing physical network has a separate state");
@@ -73,6 +82,102 @@ internal static class AuditChecks
         catch (OperationCanceledException) { cancelledProbe = true; }
         check(cancelledProbe, "Stopping a VPN session cancels its connectivity probe");
         check(RuleRepository.Describe(new System.Text.Json.Nodes.JsonObject { ["revision"] = "abc", ["fetched"] = "corrupt" }).Contains("неизвестно"), "Incomplete blocklist metadata does not break application startup");
+    }
+
+    static void CheckSettingsDuringTunnel(Action<bool, string> check)
+    {
+        string? originalDirectory = Store.DataDirectory;
+        string directory = Path.Combine(Store.Run, "settings-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            Store.DataDirectory = directory;
+            var profile = new VpnProfile { Domains = ["old.example"] };
+            var settings = new Settings { Profiles = [profile] };
+            byte[] previous = Native.Protect(JsonSerializer.SerializeToUtf8Bytes(settings, Store.JsonOptions));
+            string legacy = Path.Combine(directory, "settings.dat");
+            File.WriteAllBytes(legacy, previous);
+            Store.Init();
+            check(!File.Exists(legacy) && File.ReadAllBytes(Store.SettingsPath).SequenceEqual(previous) &&
+                Store.Load().Profiles.Single().Id == profile.Id, "Upgrade moves the existing encrypted settings without changing their contents");
+
+            using var lease = ModuleFiles.Open(Path.Combine(directory, "modules", "outline-transport", "fixture"), true);
+            using (var snapshot = Store.OpenSettings())
+            {
+                Store.SaveDomains(settings, profile, ["new.example"]);
+                byte[] bytes = new byte[checked((int)snapshot.Length)];
+                snapshot.ReadExactly(bytes);
+                check(bytes.SequenceEqual(previous) && Store.Load().Profiles.Single().Domains.SequenceEqual(["new.example"]),
+                    "Saving domains with the real module directory lease and an open reader preserves both snapshots");
+            }
+            UpdateTransport.BackupSettings("1.5.3.0");
+            string backup = Directory.GetFiles(Path.Combine(directory, "updates", "settings-backups"), "*.dat").Single();
+            check(File.ReadAllBytes(backup).SequenceEqual(File.ReadAllBytes(Store.SettingsPath)), "Update backup contains the current encrypted settings during an active module lease");
+            string backupFolder = Path.GetDirectoryName(backup)!;
+            string unrelated = Path.Combine(backupFolder, "my-settings.dat");
+            string abandoned = backup + ".tmp";
+            File.WriteAllBytes(unrelated, [13]);
+            File.WriteAllBytes(abandoned, [1]);
+            File.SetLastWriteTimeUtc(abandoned, DateTime.UtcNow.AddDays(-2));
+            File.SetLastWriteTimeUtc(unrelated, DateTime.UtcNow.AddDays(-2));
+            File.SetLastWriteTimeUtc(backup, DateTime.UtcNow.AddDays(-1));
+            using (var retained = File.OpenRead(backup))
+                for (int i = 0; i < 3; i++) UpdateTransport.BackupSettings("1.5.3.0");
+            UpdateTransport.BackupSettings("1.5.3.0");
+            check(File.Exists(unrelated) && !File.Exists(backup) && !File.Exists(abandoned) && Directory.GetFiles(backupFolder, "*.dat").Length == 4,
+                "Backup retention ignores unrelated DAT files, tolerates locked old backups and retries cleanup after release");
+            using (var blocked = new FileStream(Store.SettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                bool failed = false;
+                try { Store.SaveDomains(settings, profile, ["retry.example"]); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { failed = true; }
+                check(failed && profile.Domains.SequenceEqual(["new.example"]) && Store.Load().Profiles.Single().Domains.SequenceEqual(["new.example"]),
+                    "A failed domain save rolls back the profile and keeps the previous settings on disk");
+            }
+            Store.SaveDomains(settings, profile, ["retry.example"]);
+            check(Store.Load().Profiles.Single().Domains.SequenceEqual(["retry.example"]), "Retrying the domain save succeeds after an external lock is released");
+            CheckLibraryEdits(settings, profile, check);
+        }
+        finally
+        {
+            Store.DataDirectory = originalDirectory;
+            Directory.Delete(directory, true);
+        }
+    }
+
+    static void CheckLibraryEdits(Settings settings, VpnProfile profile, Action<bool, string> check)
+    {
+        var other = new VpnProfile();
+        var first = new VpnSource { Name = "First", ConnectionJson = "first" };
+        var second = new VpnSource { Name = "Second", ConnectionJson = "second" };
+        settings.Sources = [first, second];
+        settings.Profiles.Add(other);
+        settings.SelectedProfileId = profile.Id;
+        Store.Save(settings);
+        using (var reader = new FileStream(Store.SettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            void Fails(Action edit)
+            {
+                try { edit(); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return; }
+                throw new InvalidOperationException("Expected a refused settings write.");
+            }
+            Fails(() => SettingsEdits.DeleteProfile(settings, profile));
+            Fails(() => SettingsEdits.AddProfile(settings, new VpnProfile(), true));
+            Fails(() => SettingsEdits.DeleteSource(settings, first));
+            Fails(() => SettingsEdits.RenameSource(settings, second, "Changed"));
+            Fails(() => SettingsEdits.ImportSources(settings, [new() { ConnectionJson = "new" }]));
+            check(settings.Profiles.SequenceEqual([profile, other]) && settings.SelectedProfileId == profile.Id && !settings.ProfileOnboardingCompleted,
+                "Failed deletion or creation preserves profile order, selection and onboarding");
+            check(settings.Sources.SequenceEqual([first, second]) && second.Name == "Second",
+                "Failed source import, rename and delete preserve all original objects and names");
+            var repeated = SettingsEdits.ImportSources(settings, [new() { ConnectionJson = "second" }]);
+            check(repeated.Added == 0 && repeated.Duplicates == 1 && repeated.Selected == second, "A duplicate-only import succeeds without attempting a settings write");
+        }
+        SettingsEdits.DeleteProfile(settings, other);
+        var saved = Store.Load();
+        check(saved.Profiles.Single().Id == profile.Id && saved.Sources.Count == 2 && saved.Sources[1].Name == "Second",
+            "A later successful save cannot commit previously failed changes");
     }
 
     sealed class ProbeHandler : HttpMessageHandler
