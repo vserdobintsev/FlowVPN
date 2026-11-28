@@ -4,7 +4,32 @@
 
 Этот документ фиксирует исходные результаты статического анализа и правила их проверки. Он не является заключением независимого аудита. Состояние предупреждений меняется; актуальные результаты находятся в [Security → Code scanning](https://github.com/vserdobintsev/FlowVPN/security/code-scanning), доступ к общему списку требует соответствующих прав репозитория.
 
-## Последний подтверждённый этап
+## Аудит готового sing-box для Windows x64
+
+28 ноября 2026 года проверены файлы `sing-box.exe` из официальных выпусков 1.14.4 и 1.14.6. SHA-256 совпал с соответствующими версиями `engine.lock.json`. Для 1.14.6 совпал и хеш `libcronet.dll`. Уязвимости нативной DLL этот Go-анализатор не проверяет. [Выпуск 1.14.6](https://github.com/SagerNet/sing-box/releases/tag/v1.14.6)
+
+| Бинарник | Встроенный Go | Записи базы, совпавшие с версиями модулей |
+| --- | --- | --- |
+| sing-box 1.14.4 | 1.26.10 | 27 |
+| sing-box 1.14.6 | 1.26.11 | 24 |
+
+Из результатов ушли [GO-2026-6303](https://pkg.go.dev/vuln/GO-2026-6303), [GO-2026-6629](https://pkg.go.dev/vuln/GO-2026-6629) и [GO-2026-6859](https://pkg.go.dev/vuln/GO-2026-6859). Новых записей при сравнении двух бинарников на одном снимке базы не появилось.
+
+| Зависимость в 1.14.6 | Записи Go Vulnerability Database |
+| --- | --- |
+| `google.golang.org/grpc` 1.79.1 | [4762](https://pkg.go.dev/vuln/GO-2026-4762), [6061](https://pkg.go.dev/vuln/GO-2026-6061), [6348](https://pkg.go.dev/vuln/GO-2026-6348), [6441](https://pkg.go.dev/vuln/GO-2026-6441), [6443](https://pkg.go.dev/vuln/GO-2026-6443) |
+| `github.com/go-jose/go-jose/v4` 4.1.3 | [4945](https://pkg.go.dev/vuln/GO-2026-4945) |
+| `github.com/go-chi/chi/v5` 5.2.5 | [5774](https://pkg.go.dev/vuln/GO-2026-5774), [5775](https://pkg.go.dev/vuln/GO-2026-5775), [5777](https://pkg.go.dev/vuln/GO-2026-5777) |
+| `golang.org/x/crypto` 0.55.0 | [5932](https://pkg.go.dev/vuln/GO-2026-5932), [6354](https://pkg.go.dev/vuln/GO-2026-6354), [6355](https://pkg.go.dev/vuln/GO-2026-6355) |
+| `golang.org/x/mod` 0.38.0 | [6179](https://pkg.go.dev/vuln/GO-2026-6179), [6180](https://pkg.go.dev/vuln/GO-2026-6180) |
+| `github.com/insomniacslk/dhcp` (`5adc3eb26f91`) | [6237](https://pkg.go.dev/vuln/GO-2026-6237) |
+| `golang.org/x/net` 0.58.0 | [6603](https://pkg.go.dev/vuln/GO-2026-6603), [6610](https://pkg.go.dev/vuln/GO-2026-6610), [6611](https://pkg.go.dev/vuln/GO-2026-6611), [6612](https://pkg.go.dev/vuln/GO-2026-6612), [6617](https://pkg.go.dev/vuln/GO-2026-6617), [6860](https://pkg.go.dev/vuln/GO-2026-6860), [6866](https://pkg.go.dev/vuln/GO-2026-6866) |
+| `github.com/klauspost/compress` 1.19.1 | [6865](https://pkg.go.dev/vuln/GO-2026-6865) |
+| `github.com/andybalholm/brotli` 1.1.0 | [6888](https://pkg.go.dev/vuln/GO-2026-6888) |
+
+Для повторения проверки используйте `govulncheck` 1.10.0 с параметрами `-mode binary -json -db <file-URI каталога data/osv> <путь к sing-box.exe>`. Подсчитываются различные идентификаторы `finding.osv`. Режим `-mode extract` извлёк версии встроенных модулей, но не извлёк символы функций из обеих сборок. В этом случае анализатор перечисляет функции из базы по совпадению версий. Достижимость через настройки FlowVPN остаётся непроверенной. [Снимок официальной базы от 24 ноября](https://github.com/golang/vulndb/tree/d8a8b1ad05e834fdd40b66c80c618ec7a557ba53/data/osv) · [Алгоритм govulncheck 1.10.0](https://github.com/golang/vuln/blob/v1.10.0/internal/vulncheck/binary.go)
+
+## Ранее проведённые проверки
 
 На 7 ноября 2026 года полный CodeQL-анализ коммита [`ccfe7a4911d779d6c6b26b3b7df1f724351c710c`](https://github.com/vserdobintsev/FlowVPN/commit/ccfe7a4911d779d6c6b26b3b7df1f724351c710c) завершился успешно: **0 результатов для C# и 0 для Python**. [Запуск CodeQL 42322601096](https://github.com/vserdobintsev/FlowVPN/actions/runs/42322601096). Этот коммит исправляет создание временных каталогов в проверках кэша доменов и модулей: вместо предсказуемого общего пути используется атомарный `Directory.CreateTempSubdirectory`, а очистка ограничена возвращённым каталогом. Исправление закрывает границу владения тестовыми файлами; число предупреждений не равно числу подтверждённых способов эксплуатации.
 
