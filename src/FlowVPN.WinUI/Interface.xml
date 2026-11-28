@@ -96,7 +96,30 @@
     <ComboBox x:Name="ModeCombo" Grid.Row="1" HorizontalAlignment="Left" MaxWidth="560" CornerRadius="8"><ComboBoxItem Content="Только выбранные приложения → VPN"/><ComboBoxItem Content="Все, кроме выбранных → VPN"/><ComboBoxItem Content="Весь интернет → VPN"/></ComboBox>
     <TextBlock x:Name="ModeHint" Grid.Row="2" Style="{StaticResource Muted}" Text="Общая база действует поверх правил приложений. Локальная сеть — напрямую."/>
     <Grid Grid.Row="3" ColumnSpacing="10"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Button x:Name="AddApp" Content="＋ Добавить приложение" CornerRadius="8"/><Button x:Name="DomainsButton" Grid.Column="1" Content="Домены…" CornerRadius="8"/><Button x:Name="RemoveApps" Grid.Column="2" CornerRadius="8" IsEnabled="False" ToolTipService.ToolTip="Убрать выбранные приложения со всеми компонентами"><StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE74D;" FontSize="13"/><TextBlock Text="Убрать"/></StackPanel></Button></Grid>
-    <ListView x:Name="AppList" Grid.Row="4" SelectionMode="None" HorizontalContentAlignment="Stretch" Background="Transparent" BorderThickness="0" MinHeight="0" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+    <ListView x:Name="AppList" Grid.Row="4" SelectionMode="None" HorizontalContentAlignment="Stretch" Background="Transparent" BorderThickness="0" MinHeight="0" ScrollViewer.VerticalScrollBarVisibility="Auto">
+     <ListView.ItemContainerStyle><Style TargetType="ListViewItem">
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="0"/><Setter Property="Margin" Value="0,3"/>
+     </Style></ListView.ItemContainerStyle>
+     <ListView.Resources>
+     <ItemsPanelTemplate x:Key="AppCardEagerPanel"><StackPanel/></ItemsPanelTemplate>
+     <DataTemplate x:Key="AppCardTemplate">
+      <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+       <Expander.Header><Grid ColumnSpacing="12" MinHeight="42" HorizontalAlignment="Stretch">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="30"/><ColumnDefinition Width="36"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <CheckBox x:Name="AppCardSelect" MinWidth="0" Padding="0" VerticalAlignment="Center"/>
+        <Grid Grid.Column="1" Width="36" Height="36">
+         <FontIcon x:Name="AppCardGlyph" Glyph="&#xE71D;" FontSize="22" Opacity=".55"/>
+         <Image x:Name="AppCardIcon" Width="32" Height="32"/>
+        </Grid>
+        <StackPanel Grid.Column="2" Spacing="3" VerticalAlignment="Center">
+         <TextBlock x:Name="AppCardName" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+         <TextBlock x:Name="AppCardComponents" FontSize="12" Opacity=".65"/>
+        </StackPanel>
+       </Grid></Expander.Header>
+      </Expander>
+     </DataTemplate>
+     </ListView.Resources>
+    </ListView>
     <TextBlock x:Name="EmptyApps" Grid.Row="4" Text="В этом профиле пока нет приложений." Style="{StaticResource Muted}" Visibility="Collapsed" Margin="0,4,0,0" VerticalAlignment="Top"/>
    </Grid></ScrollViewer></Border>
 

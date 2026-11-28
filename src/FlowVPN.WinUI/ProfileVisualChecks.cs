@@ -13,7 +13,6 @@ internal sealed partial class FluentWindow
         var originalApps = profile.Apps;
         int originalPage = page;
         var list = C<ListView>("AppList");
-        Expander Card() => (Expander)((ListViewItem)list.Items.Single()).Content;
         CheckBox Selection(Expander card) => ((Grid)card.Header).Children.OfType<CheckBox>().Single();
         async Task WaitForVisibility(bool hidden)
         {
@@ -25,8 +24,9 @@ internal sealed partial class FluentWindow
         {
             profile.Apps = [AppRule.File(Path.Combine(Store.Root, "tray-fixture.exe"), "Tray fixture")];
             SelectPage(0);
-            Selection(Card()).IsChecked = true;
-            Card().IsExpanded = true;
+            var card = await WaitForApplicationCard(list);
+            Selection(card).IsChecked = true;
+            card.IsExpanded = true;
             for (int cycle = 0; cycle < 2; cycle++)
             {
                 AppWindow.Hide();
@@ -34,13 +34,13 @@ internal sealed partial class FluentWindow
                 if (cycle == 0) ReleaseTrayResources();
                 else RelieveMemoryPressure();
                 if (trafficTimer.IsEnabled || !engine.WindowHidden ||
-                    (cycle == 0 ? list.Items.Count != 1 || Card().Content != null : list.Items.Count != 0))
+                    (cycle == 0 ? list.Items.Count != 1 || card.Content != null : list.Items.Count != 0))
                     throw new InvalidOperationException("Hidden window retained unnecessary details or drawing work");
                 Restore();
                 await WaitForVisibility(false);
-                var restored = Card();
-                if (page != 0 || Profile?.Id != profile.Id || engine.WindowHidden || !restored.IsExpanded ||
-                    Selection(restored).IsChecked != true || restored.Content is not StackPanel { Children.Count: 1 } ||
+                card = await WaitForApplicationCard(list);
+                if (page != 0 || Profile?.Id != profile.Id || engine.WindowHidden || !card.IsExpanded ||
+                    Selection(card).IsChecked != true || card.Content is not StackPanel { Children.Count: 1 } ||
                     selectedApplications.Count != 1)
                     throw new InvalidOperationException("Tray restore lost profile, page or application card state");
             }
@@ -50,6 +50,96 @@ internal sealed partial class FluentWindow
             if (inTray) { Restore(); await WaitForVisibility(false); }
             profile.Apps = originalApps;
             SelectPage(originalPage);
+        }
+    }
+
+    async Task<Expander> WaitForApplicationCard(ListView list, int index = 0)
+    {
+        for (int attempt = 0; attempt < 100; attempt++)
+        {
+            root.UpdateLayout();
+            if (list.ContainerFromIndex(index) is ListViewItem item &&
+                (item.ContentTemplateRoot as Expander ?? item.Content as Expander ??
+                    VisualDescendants<Expander>(item).FirstOrDefault()) is { } card)
+                return card;
+            await Task.Delay(30);
+        }
+        throw new InvalidOperationException("Application card was not realized");
+    }
+
+    async Task CheckApplicationListModes(string folder)
+    {
+        var profile = Profile ?? throw new InvalidOperationException("Application list check requires a profile fixture");
+        var originalApps = profile.Apps;
+        int originalPage = page;
+        var list = C<ListView>("AppList");
+        const int anchorIndex = 4;
+        AppRule Rule(int index) => AppRule.File(Path.Combine(Store.Root, $"mode-fixture-{index}.exe"), $"Приложение {index}");
+        CheckBox Selection(Expander card) => ((Grid)card.Header).Children.OfType<CheckBox>().Single();
+        ScrollViewer Viewport() => ApplicationListViewport(list) ?? throw new InvalidOperationException("Application list has no viewport");
+        double Position(Expander card) => VisualBounds(card, Viewport()).Top;
+        var extra = Rule(MaxEagerApplicationGroups);
+        try
+        {
+            profile.Apps = Enumerable.Range(0, MaxEagerApplicationGroups).Select(Rule).ToList();
+            var anchor = profile.Apps[anchorIndex];
+            SelectPage(0);
+            await Task.Delay(180);
+            root.UpdateLayout();
+            var card = await WaitForApplicationCard(list, anchorIndex);
+            var viewport = Viewport();
+            double offset = Math.Clamp(viewport.VerticalOffset + Position(card) - 6, 0, viewport.ScrollableHeight);
+            bool scrolled = viewport.ChangeView(null, offset, null, true);
+            await Task.Delay(120);
+            Selection(card).IsChecked = true;
+            card.IsExpanded = true;
+            await Task.Delay(120);
+            root.UpdateLayout();
+            double anchorTop = Position(card);
+            if (list.ItemsSource != null || Viewport().VerticalOffset <= 1)
+                throw new InvalidOperationException($"The short list did not scroll in eager mode (items: {list.Items.Count}, " +
+                    $"virtualized: {list.ItemsSource != null}, requested: {offset}, accepted: {scrolled}, " +
+                    $"offset: {Viewport().VerticalOffset}, viewport: {Viewport().ViewportHeight}, extent: {Viewport().ExtentHeight}, anchor: {anchorTop})");
+
+            async Task CheckTransition(bool virtualized)
+            {
+                for (int attempt = 0; attempt < 100; attempt++)
+                {
+                    root.UpdateLayout();
+                    if ((list.ItemsSource != null) == virtualized &&
+                        list.ContainerFromIndex(anchorIndex) is ListViewItem item &&
+                        (item.ContentTemplateRoot as Expander ?? item.Content as Expander) is { } restored &&
+                        restored.XamlRoot != null && Math.Abs(Position(restored) - anchorTop) <= 1 &&
+                        restored.IsExpanded && Selection(restored).IsChecked == true &&
+                        restored.Content is StackPanel { Children.Count: 1 } &&
+                        selectedApplications.Count == 1 && C<Button>("RemoveApps").IsEnabled)
+                        return;
+                    await Task.Delay(30);
+                }
+                throw new InvalidOperationException($"Application list mode change lost the scroll anchor or selected row (virtualized: {virtualized})");
+            }
+
+            profile.Apps.Add(extra);
+            BindProfile();
+            await CheckTransition(virtualized: true);
+            profile.Apps.Remove(extra);
+            BindProfile();
+            await CheckTransition(virtualized: false);
+            RemoveApplications();
+            if (profile.Apps.Contains(anchor) || profile.Apps.Count != MaxEagerApplicationGroups - 1 ||
+                selectedApplications.Count != 0 || C<Button>("RemoveApps").IsEnabled)
+                throw new InvalidOperationException("Removing a selected application after a mode change affected the wrong rules");
+            File.WriteAllText(Path.Combine(folder, "application-list-mode-checks.json"), JsonSerializer.Serialize(new
+            {
+                EagerThrough = MaxEagerApplicationGroups, VirtualizedFrom = MaxEagerApplicationGroups + 1,
+                ScrollPreserved = true, SelectionPreserved = true, ExpansionPreserved = true, RemovedOnlySelected = true
+            }, Store.JsonOptions));
+        }
+        finally
+        {
+            profile.Apps = originalApps;
+            SelectPage(originalPage);
+            Store.Save(settings);
         }
     }
 
