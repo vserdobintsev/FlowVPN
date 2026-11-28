@@ -8,7 +8,7 @@ $file = Join-Path $repo 'src/FlowVPN.WinUI/Distribution/Import-FlowVPNSettings.p
 $tokens = $null; $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile($file, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw 'Import helper contains syntax errors.' }
-$required = @('Require-Kind','Check-Strings','Check-Boolean','Check-ObjectFields','Check-Transport','Check-ApplicationSets','Get-CanonicalDomainCategories','Get-DomainRuleKey','Get-DomainSelection','Check-DomainCacheMetadata','Check-Settings','Assert-LocalPath','Test-ReusableRuleCache')
+$required = @('Require-Kind','Check-Strings','Check-Boolean','Check-ObjectFields','Check-Transport','Check-ApplicationSets','Get-CanonicalDomainCategories','Get-DomainRuleKey','Get-DomainSelection','Get-DomainCacheSizeLimit','Check-DomainCacheMetadata','Check-Settings','Assert-LocalPath','Test-ReusableRuleCache')
 $functions = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $required }, $false))
 if ($functions.Count -ne $required.Count) { throw 'Missing validation functions.' }
 foreach ($function in $functions) { . ([scriptblock]::Create($function.Extent.Text)) }
@@ -171,7 +171,8 @@ $metadata = @{ schemaVersion=2; categories=@('github','youtube'); sourceSha256=(
 Check-DomainMetadataFixture 'Prepared cache metadata binds the exact effective membership and payload size' $metadata @('github','youtube') $true
 Check-DomainMetadataFixture 'Prepared cache membership mismatch is rejected' $metadata @('github') $false
 $metadata.categories=@('github','github'); Check-DomainMetadataFixture 'Duplicate prepared cache membership is rejected' $metadata @('github') $false
-$metadata.categories=@('github','youtube'); $metadata.size=32MB+1; Check-DomainMetadataFixture 'Oversized prepared cache is rejected' $metadata @('github','youtube') $false
+$metadata.categories=@('github','youtube'); $metadata.size=48MB; Check-DomainMetadataFixture 'Extended prepared cache up to 48 MiB can migrate' $metadata @('github','youtube') $true
+$metadata.size=48MB+1; Check-DomainMetadataFixture 'Oversized prepared cache is rejected' $metadata @('github','youtube') $false
 $metadata.size=123; $metadata.schemaVersion=1; Check-DomainMetadataFixture 'Unknown prepared cache schema is rejected' $metadata @('github','youtube') $false
 if ($IsWindows) {
     $fixture = [IO.Directory]::CreateTempSubdirectory('flowvpn-import-cache-')

@@ -51,7 +51,7 @@ internal static class BrokerPlanBuilder
 
             if (categories.Count > 0)
             {
-                var data = await ReadBounded(DomainRepository.RulePath(categories), MaxSourceBytes, token).ConfigureAwait(false);
+                var data = await ReadBounded(DomainRepository.RulePath(categories), DomainRepository.MaximumPreparedBytes, token).ConfigureAwait(false);
                 (plan.BaseDomains, coverage) = ReadDomainRules(data, token);
             }
         }

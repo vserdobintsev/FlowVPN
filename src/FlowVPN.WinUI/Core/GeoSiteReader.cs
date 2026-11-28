@@ -25,15 +25,34 @@ public static class GeoSiteReader
         return ReadMany(new WireReader(default, new StreamWindow(source, length), 0, length), selected, token);
     }
 
+    internal static int WriteRuleSet(Stream source, IReadOnlyCollection<string> selected, Stream output, int maximumBytes, CancellationToken token)
+    {
+        int length = CheckedLength(source.Length);
+        var terms = new DomainCoverage.PreparedTerms();
+        ReadEntries(new WireReader(default, new StreamWindow(source, length), 0, length), selected, terms.Add, token);
+        return terms.Write(output, maximumBytes, token);
+    }
+
     static int CheckedLength(long length) => length is >= 0 and <= 128 * 1024 * 1024 ? (int)length :
         throw new InvalidDataException("Каталог GeoSite больше ожидаемого размера.");
 
     static GeoSiteData ReadMany(WireReader root, IReadOnlyCollection<string> selected, CancellationToken token)
     {
-        var categories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var wanted = BaseDomainSelection.CanonicalCategories(selected).ToHashSet(StringComparer.Ordinal);
         var uniqueTerms = new HashSet<DomainTerm>();
         var terms = new List<DomainTerm>();
+        var categories = ReadEntries(root, selected, (kind, value) =>
+        {
+            var term = new DomainTerm(kind, value);
+            if (uniqueTerms.Add(term)) terms.Add(term);
+            return terms.Count;
+        }, token);
+        return new(categories, terms);
+    }
+
+    static string[] ReadEntries(WireReader root, IReadOnlyCollection<string> selected, Func<DomainTermKind, string, int> add, CancellationToken token)
+    {
+        var categories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var wanted = BaseDomainSelection.CanonicalCategories(selected).ToHashSet(StringComparer.Ordinal);
         while (!root.End)
         {
             token.ThrowIfCancellationRequested();
@@ -93,15 +112,13 @@ public static class GeoSiteReader
                 if (type is < 0 or > 3 || value.Length is 0 or > 16384)
                     throw new InvalidDataException("Неизвестный формат доменного правила GeoSite.");
                 if (type == (int)DomainTermKind.Exact || type == (int)DomainTermKind.Suffix) value = DomainCoverage.Normalize(value);
-                var term = new DomainTerm((DomainTermKind)type, value);
-                if (uniqueTerms.Add(term)) terms.Add(term);
-                if (terms.Count > 2000000)
+                if (add((DomainTermKind)type, value) > 2_000_000)
                     throw new InvalidDataException("Слишком много записей в категории GeoSite.");
             }
         }
         if (categories.Count == 0 || !wanted.IsSubsetOf(categories))
             throw new InvalidDataException("Выбранной категории нет в каталоге GeoSite.");
-        return new(categories.OrderBy(c => c, StringComparer.Ordinal).ToArray(), terms);
+        return categories.OrderBy(c => c, StringComparer.Ordinal).ToArray();
     }
 
     // Nested protobuf messages are offsets, including when a category name follows its domains.

@@ -60,7 +60,7 @@ public static class CoreCli
             if (configuration != null)
             {
                 // Serialize directly to the inherited pipe: connection secrets never need a temporary JSON file.
-                await System.Text.Json.JsonSerializer.SerializeAsync(process.StandardInput.BaseStream, configuration, Store.JsonOptions, deadline.Token).ConfigureAwait(false);
+                await System.Text.Json.JsonSerializer.SerializeAsync(process.StandardInput.BaseStream, configuration, cancellationToken: deadline.Token).ConfigureAwait(false);
                 await process.StandardInput.BaseStream.FlushAsync(deadline.Token).ConfigureAwait(false);
                 process.StandardInput.Close();
             }

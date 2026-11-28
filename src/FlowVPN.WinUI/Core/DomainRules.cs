@@ -7,6 +7,7 @@ namespace FlowVPN;
 // The editor and config generator share exactly the same suffix semantics, including label boundaries.
 public sealed class DomainCoverage
 {
+    internal const int MaximumKeywordLength = 1024, MaximumRegexLength = 4096;
     readonly HashSet<string> suffixes;
     readonly string[] keywords = [];
     public int Count { get; }
@@ -123,22 +124,95 @@ public sealed class DomainCoverage
     }
     public static JsonObject ToRuleSet(IReadOnlyList<DomainTerm> terms)
     {
-        var suffixes = Effective(terms.Where(t => t.Kind == DomainTermKind.Suffix).Select(t => t.Value), null);
-        var suffixCoverage = new DomainCoverage(suffixes);
-        var rule = new JsonObject();
-        void Add(string key, IEnumerable<string> values)
+        var prepared = new PreparedTerms();
+        foreach (var term in terms)
+            prepared.Add(term.Kind, term.Kind is DomainTermKind.Exact or DomainTermKind.Suffix ? Normalize(term.Value) : term.Value);
+        using var stream = new MemoryStream();
+        prepared.Write(stream, int.MaxValue, default);
+        stream.Position = 0;
+        return JsonNode.Parse(stream)!.AsObject();
+    }
+
+    // GeoSite has already normalized domain names. The sets are needed only
+    // until writing completes. The editor builds its index on demand.
+    internal sealed class PreparedTerms
+    {
+        readonly HashSet<string> suffix = new(StringComparer.OrdinalIgnoreCase), exact = new(StringComparer.Ordinal);
+        readonly HashSet<string> keyword = new(StringComparer.Ordinal), regex = new(StringComparer.Ordinal);
+
+        public int Add(DomainTermKind kind, string value)
         {
-            var distinct = values.Distinct(StringComparer.Ordinal).ToArray();
-            if (distinct.Length > 0)
-                rule[key] = new JsonArray(distinct.Select(v => JsonValue.Create(v)).ToArray());
+            if (kind is DomainTermKind.Keyword or DomainTermKind.Regex)
+            {
+                int maximum = kind == DomainTermKind.Keyword ? MaximumKeywordLength : MaximumRegexLength;
+                if (value.Length == 0 || value.Length > maximum || value.Any(char.IsControl))
+                    throw new InvalidDataException("Доменная категория содержит слишком длинное правило или управляющий символ.");
+            }
+            var target = kind switch
+            {
+                DomainTermKind.Exact => exact, DomainTermKind.Suffix => suffix,
+                DomainTermKind.Keyword => keyword, DomainTermKind.Regex => regex,
+                _ => throw new InvalidDataException("Неизвестный тип доменного правила.")
+            };
+            target.Add(value);
+            return suffix.Count + exact.Count + keyword.Count + regex.Count;
         }
-        Add("domain_suffix", suffixes);
-        Add("domain", terms.Where(t => t.Kind == DomainTermKind.Exact).Select(t => Normalize(t.Value)).Where(d => suffixCoverage.Match(d) == null));
-        Add("domain_keyword", terms.Where(t => t.Kind == DomainTermKind.Keyword).Select(t => t.Value));
-        Add("domain_regex", terms.Where(t => t.Kind == DomainTermKind.Regex).Select(t => t.Value));
-        if (rule.Count == 0)
-            throw new InvalidDataException("Категория не содержит доменных правил.");
-        return new JsonObject { ["version"] = 3, ["rules"] = new JsonArray(rule) };
+
+        public int Write(Stream output, int maximumBytes, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            suffix.RemoveWhere(value =>
+            {
+                token.ThrowIfCancellationRequested();
+                int dot = value.IndexOf('.');
+                return dot >= 0 && FindSuffix(value.AsSpan(dot + 1), suffix) != null;
+            });
+            exact.RemoveWhere(value =>
+            {
+                token.ThrowIfCancellationRequested();
+                return FindSuffix(value, suffix) != null;
+            });
+            int count = suffix.Count + exact.Count + keyword.Count + regex.Count;
+            if (count == 0) throw new InvalidDataException("Категория не содержит доменных правил.");
+            using var writer = new Utf8JsonWriter(output);
+            writer.WriteStartObject();
+            writer.WriteNumber("version", 3);
+            writer.WriteStartArray("rules");
+            writer.WriteStartObject();
+            WriteArray("domain_suffix", suffix);
+            WriteArray("domain", exact);
+            WriteArray("domain_keyword", keyword);
+            WriteArray("domain_regex", regex);
+            writer.WriteEndObject();
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+            CheckSize();
+            writer.Flush();
+            return count;
+
+            void WriteArray(string key, HashSet<string> values)
+            {
+                if (values.Count == 0) return;
+                writer.WriteStartArray(key);
+                foreach (string value in values)
+                {
+                    token.ThrowIfCancellationRequested();
+                    writer.WriteStringValue(value);
+                    if (writer.BytesPending >= 64 * 1024)
+                    {
+                        CheckSize();
+                        writer.Flush();
+                    }
+                }
+                writer.WriteEndArray();
+            }
+
+            void CheckSize()
+            {
+                if (writer.BytesCommitted + writer.BytesPending > maximumBytes)
+                    throw new InvalidDataException("Выбранные категории содержат слишком много доменных правил. Уменьшите их количество.");
+            }
+        }
     }
     static readonly (string Key, DomainTermKind Kind)[] RuleFields =
     [

@@ -8,7 +8,9 @@ namespace FlowVPN;
 public static class DomainRepository
 {
     public const string Repository = "https://github.com/runetfreedom/russia-blocked-geosite";
-    internal const int MaximumPreparedBytes = 32 * 1024 * 1024;
+    // The extended selection already reaches 33.3 MB in compact JSON. Allow growth
+    // while keeping room in the 64 MiB broker frame for the IP list and the plan.
+    internal const int MaximumPreparedBytes = 48 * 1024 * 1024;
     internal const int MaximumPreparedSelections = 8;
     const long MaximumCacheBytes = 256L * 1024 * 1024;
     const int SchemaVersion = 2;
@@ -170,19 +172,8 @@ public static class DomainRepository
             return false;
         }
         lock (cacheGate) ForgetCoverage(path);
-        var prepared = await Task.Run(() =>
-        {
-            var archive = GeoSiteReader.ReadMany(source, canonical, token);
-            token.ThrowIfCancellationRequested();
-            var json = DomainCoverage.ToRuleSet(archive.Selected);
-            byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(json, Store.JsonOptions);
-            if (bytes.Length > MaximumPreparedBytes) throw new InvalidDataException("Выбранные категории содержат слишком много доменных правил. Уменьшите их количество.");
-            return (Json: bytes, Coverage: DomainCoverage.FromRuleSet(json, token));
-        }, token).ConfigureAwait(false);
         string name = "preparing-" + Guid.NewGuid().ToString("N");
         string candidate = Path.Combine(rulesDirectory, name + ".json"), binary = Path.Combine(scratchDirectory, name + ".srs");
-        string hash = Convert.ToHexString(SHA256.HashData(prepared.Json));
-        bool changed = !await MatchesFile(path, prepared.Json.Length, hash, token).ConfigureAwait(false);
         if (!LocalPathPolicy.TryDirectory(rulesDirectory, out _, allowLocalLinks: false))
             throw new IOException("Каталог кэша доменных правил недоступен или является ссылкой.");
         // A process terminated between compilation and publication can leave a candidate behind.
@@ -200,14 +191,21 @@ public static class DomainRepository
             catch (Exception error) when (CacheError(error)) { }
         }
         bool removeCandidate = false;
+        string hash;
+        long length;
         try
         {
-            using (var output = new FileStream(candidate, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
+            int ruleCount;
+            using (var output = new FileStream(candidate, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 65536, true))
             {
                 removeCandidate = true;
-                await output.WriteAsync(prepared.Json, token).ConfigureAwait(false);
+                ruleCount = await Task.Run(() => GeoSiteReader.WriteRuleSet(source, canonical, output, MaximumPreparedBytes, token), token).ConfigureAwait(false);
                 output.Flush(true);
+                length = output.Length;
+                output.Position = 0;
+                hash = Convert.ToHexString(await SHA256.HashDataAsync(output, token).ConfigureAwait(false));
             }
+            bool changed = !await MatchesFile(path, length, hash, token).ConfigureAwait(false);
             using (var compilerInput = File.OpenRead(candidate))
             {
                 await CheckCandidate(compilerInput).ConfigureAwait(false);
@@ -219,31 +217,33 @@ public static class DomainRepository
             await CheckCandidate(verified).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             progress?.Report(new("Доменные правила", TransferStage.Applying));
-            Prune(rulesDirectory, path, prepared.Json.Length, protectedPath);
+            token.ThrowIfCancellationRequested();
+            Prune(rulesDirectory, path, length, protectedPath);
             if (changed)
             {
                 try { ModuleFiles.Rename(verified.SafeFileHandle, path); removeCandidate = false; }
                 catch (IOException error) when (error.InnerException is System.ComponentModel.Win32Exception { NativeErrorCode: 5 or 32 } && File.Exists(path))
                 {
                     // A reader sharing delete may require ReplaceFile. Keep the checked payload available.
-                    Store.Atomic(path, prepared.Json);
+                    verified.Position = 0;
+                    Store.Atomic(path, ReadBounded(verified, MaximumPreparedBytes));
                 }
             }
             Store.WriteJson(metadataPath, new JsonObject
             {
                 ["schemaVersion"] = SchemaVersion, ["repository"] = Repository,
                 ["categories"] = new JsonArray(canonical.Select(value => JsonValue.Create(value)).ToArray()),
-                ["sourceSha256"] = sourceHash, ["sha256"] = hash, ["size"] = prepared.Json.Length,
-                ["fetched"] = DateTimeOffset.UtcNow.ToString("O"), ["rules"] = prepared.Coverage.Count
+                ["sourceSha256"] = sourceHash, ["sha256"] = hash, ["size"] = length,
+                ["fetched"] = DateTimeOffset.UtcNow.ToString("O"), ["rules"] = ruleCount
             });
-            lock (cacheGate) RememberCoverage(path, prepared.Coverage, File.GetLastWriteTimeUtc(path), prepared.Json.Length);
+            lock (cacheGate) RememberAccess(path);
             return changed;
         }
         finally { if (removeCandidate) File.Delete(candidate); File.Delete(binary); }
 
         async Task CheckCandidate(FileStream stream)
         {
-            if (stream.Length != prepared.Json.Length || Convert.ToHexString(await SHA256.HashDataAsync(stream, token).ConfigureAwait(false)) != hash)
+            if (stream.Length != length || Convert.ToHexString(await SHA256.HashDataAsync(stream, token).ConfigureAwait(false)) != hash)
                 throw new InvalidDataException("Подготовленный файл доменных правил изменился во время проверки.");
         }
     }

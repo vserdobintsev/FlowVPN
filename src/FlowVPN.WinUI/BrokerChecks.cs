@@ -47,10 +47,20 @@ internal static class BrokerChecks
                         Kind = kind, ConnectionJson = kind == "Outline" ? outline.ConnectionJson : openvpn.ToJsonString(), Mode = mode,
                         ProcessPatterns = [AppRule.Folder(@"D:\Apps\Fixture").Pattern], Domains = ["example.org"], BaseEnabled = enabled,
                         IpCidrs = enabled ? ["192.0.2.0/24", "2001:db8::/32"] : [],
-                        BaseDomains = enabled ? new() { Domain = ["exact.example"], Suffix = ["suffix.example"], Keyword = ["fixture"], Regex = ["^test[0-9]+\\.example$"] } : null
+                        BaseDomains = enabled ? new() { Domain = ["Exact.Example."], Suffix = ["сайт.рф."], Keyword = ["fixture"], Regex = ["^test[0-9]+\\.example$"] } : null
                     };
                     using var api = new CoreControl(15876);
-                    var config = BrokerConfig.Build(plan, new("Fixture adapter", "127.0.0.1"), 15876, api, new());
+                    var link = new Uplink("Fixture adapter", "127.0.0.1");
+                    var access = new ProxyAccess();
+                    var config = BrokerConfig.Build(plan, link, 15876, api, access);
+                    byte[] expected = JsonSerializer.SerializeToUtf8Bytes(config);
+                    byte[] encoded = BrokerConfig.EncodeForCore(plan, link, 15876, api, access);
+                    try
+                    {
+                        Check(expected.AsSpan().SequenceEqual(encoded),
+                            $"Core UTF-8 matches the editable broker configuration byte for byte for {kind}/{mode}/base={enabled}");
+                    }
+                    finally { CryptographicOperations.ZeroMemory(expected); CryptographicOperations.ZeroMemory(encoded); }
                     Check(config["log"]!["output"] == null && config["route"]!["rule_set"]!.AsArray().All(r => r!["type"]!.ToString() == "inline" && r["path"] == null),
                         $"Broker {kind}/{mode}/base={enabled} has no privileged log or rule file paths");
                     await CheckStdin(config);

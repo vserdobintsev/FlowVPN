@@ -4,6 +4,7 @@ using System.IO.Pipes;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 
@@ -141,6 +142,17 @@ internal static class BrokerHost
 
     static string Short(string value, int length) => value.Length <= length ? value : value[..length];
 
+    internal static async Task WriteConfiguration(Process process, ReadOnlyMemory<byte> configuration, CancellationToken token)
+    {
+        try
+        {
+            var stdin = process.StandardInput.BaseStream;
+            await stdin.WriteAsync(configuration, token);
+            await stdin.FlushAsync(token);
+        }
+        finally { process.StandardInput.Close(); }
+    }
+
     sealed class Session : IAsyncDisposable
     {
         readonly LogBuffer logs = new();
@@ -177,8 +189,15 @@ internal static class BrokerHost
             }
             proxy = new ProxyAccess();
             control = new CoreControl(proxyPort);
-            string configuration = BrokerConfig.Build(plan, link, proxyPort, control, proxy).ToJsonString();
-            if (Encoding.UTF8.GetByteCount(configuration) > BrokerWire.MaxFrameBytes)
+            byte[] configuration = BrokerConfig.EncodeForCore(plan, link, proxyPort, control, proxy);
+            try { await StartCore(configuration, token); }
+            finally { CryptographicOperations.ZeroMemory(configuration); }
+            traffic = new CoreTrafficMonitor(control);
+        }
+
+        async Task StartCore(ReadOnlyMemory<byte> configuration, CancellationToken token)
+        {
+            if (configuration.Length > BrokerWire.MaxFrameBytes)
                 throw new InvalidDataException("Конфигурация VPN превышает допустимый размер.");
 
             using (var checkedCore = CoreIntegrity.Start(StartInfo("check", hiddenConsole: false)))
@@ -203,7 +222,6 @@ internal static class BrokerHost
             job = new CoreJob(core.Process);
             readers = [logs.Capture(core.Process.StandardOutput), logs.Capture(core.Process.StandardError)];
             await WriteConfiguration(core.Process, configuration, token);
-            traffic = new CoreTrafficMonitor(control);
         }
 
         static ProcessStartInfo StartInfo(string command, bool hiddenConsole)
@@ -217,16 +235,6 @@ internal static class BrokerHost
             foreach (string arg in new[] { "--disable-color", command, "-c", "stdin" })
                 start.ArgumentList.Add(arg);
             return start;
-        }
-
-        static async Task WriteConfiguration(Process process, string configuration, CancellationToken token)
-        {
-            try
-            {
-                await process.StandardInput.WriteAsync(configuration.AsMemory(), token);
-                await process.StandardInput.FlushAsync(token);
-            }
-            finally { process.StandardInput.Close(); }
         }
 
         public BrokerState LocalState(bool includeCredentials = false) => new()

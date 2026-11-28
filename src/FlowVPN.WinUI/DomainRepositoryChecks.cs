@@ -5,9 +5,17 @@ namespace FlowVPN;
 
 internal static class DomainRepositoryChecks
 {
+    sealed class CancelOnApply(CancellationTokenSource cancel) : IProgress<TransferProgress>
+    {
+        public void Report(TransferProgress value)
+        {
+            if (value.Stage == TransferStage.Applying) cancel.Cancel();
+        }
+    }
     public static async Task Run(Action<bool, string> check)
     {
         CheckWindowedArchive(check);
+        CheckCompactRules(check);
         var fixtureDirectory = Directory.CreateTempSubdirectory("FlowVPN-domain-cache-");
         string fixture = fixtureDirectory.FullName;
         string rules = Path.Combine(fixture, "rules"), run = Path.Combine(fixture, "run"), archive = Path.Combine(fixture, "geosite.dat");
@@ -50,14 +58,19 @@ internal static class DomainRepositoryChecks
             string a = PathFor("ru-blocked"), metaA = DomainRepository.MetaPath(rules, ["ru-blocked"]);
             check(File.GetLastWriteTimeUtc(a) == lastCandidateStamp && Directory.GetFiles(rules, "preparing-*").Length == 0,
                 "Successful publication preserves the compiled candidate's last-write timestamp");
-            var coverageA = DomainRepository.CurrentPath(a);
-            check(DomainRepository.Description(rules, ["ru-blocked"]).Contains("правила: 1"),
-                "The base settings page can display the prepared count without loading a coverage index");
+            using (File.Open(a, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                check(DomainRepository.Description(rules, ["ru-blocked"]).Contains("правила: 1"),
+                    "The base settings page displays the prepared count while the payload is locked");
+                bool needsRead = false;
+                try { DomainRepository.CurrentPath(a); } catch (IOException) { needsRead = true; }
+                check(needsRead, "Preparation and the settings summary leave the full coverage index unloaded");
+            }
             byte[] savedA = File.ReadAllBytes(a), savedMetadataA = File.ReadAllBytes(metaA);
             DateTime at = DateTime.UtcNow.AddDays(-2);
             File.SetLastWriteTimeUtc(a, at);
             File.SetLastWriteTimeUtc(metaA, at);
-            coverageA = DomainRepository.CurrentPath(a);
+            var coverageA = DomainRepository.CurrentPath(a);
             check(await Prepare(["youtube"]), "A second category prepares independently of the first");
             check(!await Prepare(["ru-blocked"]) && compilations == 2, "A to B to A reuses verified prepared rules without compiling again");
             check(File.GetLastWriteTimeUtc(a) == at && File.GetLastWriteTimeUtc(metaA) == at
@@ -151,6 +164,12 @@ internal static class DomainRepositoryChecks
                 (_, _, _) => { cancelled.Cancel(); return Task.CompletedTask; }, cancelled.Token), "Cancellation after compile prevents publication");
             check(File.ReadAllBytes(a).SequenceEqual(committed) && Directory.GetFiles(run).Length == 0 &&
                 Directory.GetFiles(rules, "preparing-*").Length == 0, "Cancelled preparation leaves the prior cache intact");
+            using var cancelApplying = new CancellationTokenSource();
+            await Reject(() => DomainRepository.Prepare(["ru-blocked"], archive, rules, run, Compile,
+                cancelApplying.Token, new CancelOnApply(cancelApplying)), "Cancellation at the Applying notification stops publication");
+            check(cancelApplying.IsCancellationRequested && File.ReadAllBytes(a).SequenceEqual(committed)
+                && File.ReadAllBytes(metaA).SequenceEqual(committedMeta) && Directory.GetFiles(rules, "preparing-*").Length == 0,
+                "Canceling at the last progress notification preserves both existing cache files");
             await File.WriteAllBytesAsync(archive, [255, 255, 255]);
             await Reject(() => Prepare(["ru-blocked"]), "A corrupted archive cannot reuse metadata from its previous identity");
             check(File.ReadAllBytes(a).SequenceEqual(committed), "Archive corruption preserves the last prepared rules");
@@ -190,6 +209,43 @@ internal static class DomainRepositoryChecks
     sealed class ShortReads(byte[] bytes) : MemoryStream(bytes)
     {
         public override int Read(Span<byte> destination) => base.Read(destination[..Math.Min(127, destination.Length)]);
+    }
+
+    static void CheckCompactRules(Action<bool, string> check)
+    {
+        var terms = new DomainCoverage.PreparedTerms();
+        terms.Add(DomainTermKind.Suffix, "child.parent.example");
+        terms.Add(DomainTermKind.Suffix, "other.parent.example");
+        terms.Add(DomainTermKind.Suffix, "parent.example");
+        terms.Add(DomainTermKind.Exact, "api.child.parent.example");
+        terms.Add(DomainTermKind.Exact, "api.other.example");
+        terms.Add(DomainTermKind.Keyword, "Other");
+        terms.Add(DomainTermKind.Regex, "^mail$");
+        using var output = new MemoryStream();
+        int count = terms.Write(output, 1024, default);
+        var bytes = output.ToArray();
+        var (rules, brokerIndex) = BrokerPlanBuilder.ReadDomainRules(bytes, default);
+        check(!bytes.Contains((byte)'\n') && rules.Suffix.SequenceEqual(new[] { "parent.example" })
+            && rules.Domain.SequenceEqual(new[] { "api.other.example" }) && rules.Keyword.SequenceEqual(new[] { "Other" })
+            && rules.Regex.SequenceEqual(new[] { "^mail$" }) && count == 4 && brokerIndex.Count == 4,
+            "Compact publication preserves route semantics, typed exact hosts and the same count as the broker");
+        bool tooLarge = false;
+        try { terms.Write(Stream.Null, bytes.Length - 1, default); }
+        catch (InvalidDataException) { tooLarge = true; }
+        check(tooLarge, "Streaming prepared domain output enforces its byte limit including the closing JSON tokens");
+        using var canceled = new CancellationTokenSource();
+        canceled.Cancel();
+        bool stopped = false;
+        try { terms.Write(Stream.Null, 1024, canceled.Token); }
+        catch (OperationCanceledException) { stopped = true; }
+        check(stopped, "Canceled compact publication does not emit a replacement rule set");
+        foreach (var (kind, value) in new[] { (DomainTermKind.Keyword, new string('x', 1025)),
+            (DomainTermKind.Regex, new string('x', 4097)), (DomainTermKind.Keyword, "line\nbreak") })
+        {
+            bool rejected = false;
+            try { terms.Add(kind, value); } catch (InvalidDataException) { rejected = true; }
+            check(rejected, "Preparation rejects expressions the broker cannot accept");
+        }
     }
 
     static void CheckWindowedArchive(Action<bool, string> check)

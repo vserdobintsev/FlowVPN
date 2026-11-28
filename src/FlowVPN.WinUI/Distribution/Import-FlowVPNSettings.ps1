@@ -211,6 +211,7 @@ function Get-DomainSelection($Settings) {
     if ($category -cne 'none') { $categories = Get-CanonicalDomainCategories ([string[]]@($additional + $category)) }
     return [pscustomobject]@{ BaseCategory = $category; AdditionalCategories = [string[]]$additional; Categories = [string[]]@($categories); RuleKey = Get-DomainRuleKey ([string[]]@($categories)) }
 }
+function Get-DomainCacheSizeLimit { 48MB }
 function Check-DomainCacheMetadata($Meta, [string[]]$Categories) {
     Require-Kind $Meta 'Object'
     Require-Kind $Meta['schemaVersion'] 'Number'
@@ -226,7 +227,7 @@ function Check-DomainCacheMetadata($Meta, [string[]]$Categories) {
     }
     Require-Kind $Meta['size'] 'Number'
     $size = 0L
-    if (![long]::TryParse($Meta['size'].ToString(), [ref]$size) -or $size -le 0 -or $size -gt 32MB) { throw 'Invalid prepared domain cache size.' }
+    if (![long]::TryParse($Meta['size'].ToString(), [ref]$size) -or $size -le 0 -or $size -gt (Get-DomainCacheSizeLimit)) { throw 'Invalid prepared domain cache size.' }
 }
 function Check-Settings($Settings) {
     Require-Kind $Settings 'Object'
@@ -326,14 +327,14 @@ function Add-SelectedDomainCache($Selection, [bool]$Required) {
     $metaName = "domain-cache-$($Selection.RuleKey).json"
     if (!(Test-Path -LiteralPath (Join-Path $rules $metaName) -PathType Leaf)) {
         if ($Selection.Categories.Count -eq 1) {
-            Add-CachePair $dataName "domains-$($Selection.Categories[0])-metadata.json" 32MB $Required $Selection.Categories[0]
+            Add-CachePair $dataName "domains-$($Selection.Categories[0])-metadata.json" (Get-DomainCacheSizeLimit) $Required $Selection.Categories[0]
         } elseif ($Required -or (Test-Path -LiteralPath (Join-Path $rules $dataName))) { throw 'The selected prepared domain union is missing its metadata.' }
         return
     }
     $metaBytes = Read-Limited (Join-Path $rules $metaName) 64KB
     $meta = Parse-Json $metaBytes
     Check-DomainCacheMetadata $meta $Selection.Categories
-    Add-CacheFile $dataName 32MB $meta['sha256'].ToString()
+    Add-CacheFile $dataName (Get-DomainCacheSizeLimit) $meta['sha256'].ToString()
     if ($meta['size'].ToString() -cne $plan[$dataName].Length.ToString()) { throw 'Prepared domain cache size mismatch.' }
     Add-CacheFile $metaName 64KB ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($metaBytes)))
 }

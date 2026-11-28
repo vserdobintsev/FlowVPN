@@ -12,6 +12,16 @@ internal static class BrokerTransportChecks
 {
     public static async Task Run(Action<bool, string> check)
     {
+        var checkInfo = new ProcessStartInfo { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, StandardInputEncoding = new UTF8Encoding(false) };
+        foreach (string arg in new[] { "check", "-c", "stdin" }) checkInfo.ArgumentList.Add(arg);
+        using (var checkedCore = CoreIntegrity.Start(checkInfo))
+        using (var job = new CoreJob(checkedCore.Process))
+        using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25)))
+        {
+            await BrokerHost.WriteConfiguration(checkedCore.Process, """{"outbounds":[{"type":"direct","tag":"прямой"}]}"""u8.ToArray(), deadline.Token);
+            await checkedCore.Process.WaitForExitAsync(deadline.Token);
+            check(checkedCore.Process.ExitCode == 0, "The pinned core accepts the UTF-8 configuration and EOF from the broker pipe");
+        }
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var token = timeout.Token;
         string nonce = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
