@@ -78,7 +78,7 @@ internal static class BrokerHost
         bool valid = request.Command switch
         {
             "start" => !alreadyStarted && request.Plan != null && request.ConnectionId == null,
-            "status" or "stop" => request.Plan == null && request.ConnectionId == null,
+            "status" or "heartbeat" or "stop" => request.Plan == null && request.ConnectionId == null,
             "traffic" => alreadyStarted && request.Plan == null && request.ConnectionId == null,
             "close" => alreadyStarted && request.Plan == null && Guid.TryParse(request.ConnectionId, out _),
             _ => false
@@ -116,9 +116,12 @@ internal static class BrokerHost
                         await session.Stop();
                         break;
                 }
-                reply = request.Command == "traffic"
-                    ? new() { Success = true, Traffic = session.Traffic() }
-                    : new() { Success = true, State = await session.State(operation.Token, request.Command == "start") };
+                reply = request.Command switch
+                {
+                    "traffic" => new() { Success = true, Traffic = session.Traffic() },
+                    "heartbeat" => new() { Success = true, State = session.LocalState() },
+                    _ => new() { Success = true, State = await session.State(operation.Token, request.Command == "start") }
+                };
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {

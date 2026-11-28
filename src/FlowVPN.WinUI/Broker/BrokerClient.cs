@@ -97,7 +97,8 @@ internal sealed class BrokerClient : IDisposable
         catch { Dispose(); throw; }
     }
 
-    public Task<BrokerState> State(CancellationToken token) => Exchange(new() { Command = "status" }, token);
+    public Task<BrokerState> State(CancellationToken token, bool includeConnections) =>
+        Exchange(new() { Command = includeConnections ? "status" : "heartbeat" }, token);
     public async Task<CoreTrafficSnapshot> Traffic(CancellationToken token) =>
         (await ExchangeReply(new() { Command = "traffic" }, token).ConfigureAwait(false)).Traffic!;
     public Task<BrokerState> CloseConnection(string id, CancellationToken token)

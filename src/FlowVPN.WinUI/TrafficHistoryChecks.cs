@@ -15,6 +15,25 @@ internal static class TrafficHistoryChecks
         var paused = history.Copy();
         for (int i = 3; i < 1200; i++) history.Add(i, time.AddSeconds(i + 1), i, i * 2);
         check(history.Count == TrafficHistory.Capacity && history.Copy()[0].At == time.AddSeconds(301) && history.Copy()[^1].At == time.AddSeconds(1200), "Traffic ring keeps the newest 900 ordered samples");
+        var expected = history.Copy();
+        foreach (var (from, through) in new[] { (0, 2), (300, 301), (885, 945), (1140, 1200), (1200, 5000), (1300, 1400), (1200, 1199) })
+        {
+            var first = time.AddSeconds(from);
+            var last = time.AddSeconds(through);
+            var reference = expected.Where(p => p.At >= first && p.At <= last);
+            check(history.Window(first, last).SequenceEqual(reference) && TrafficHistory.Window(expected, first, last).SequenceEqual(reference),
+                "Live and paused chart windows preserve inclusive boundaries across ring wrap: " + (from, through));
+        }
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 32; i++) GC.KeepAlive(history.Copy());
+        long fullBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 32; i++) GC.KeepAlive(history.Window(time.AddSeconds(1140), time.AddSeconds(1200)));
+        long windowBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        check(windowBytes < fullBytes / 8, $"One-minute chart allocates less than one eighth of a full ring copy ({windowBytes} vs {fullBytes} bytes per 32 renders)");
+        check(TrafficHistory.Nearest([], time) == -1 && TrafficHistory.Nearest(expected, time) == 0 &&
+            TrafficHistory.Nearest(expected, time.AddSeconds(2000)) == 899 && TrafficHistory.Nearest(expected, time.AddSeconds(450.5)) == 149 &&
+            TrafficHistory.Nearest(expected, time.AddSeconds(450.51)) == 150, "Binary cursor lookup clamps endpoints and keeps the earlier sample at equal distances");
         check(paused.Length == 3 && paused[0].At == time, "Paused chart copies remain unchanged while live sampling continues");
         history.Prune(time.AddSeconds(1199));
         check(history.Count == 2 && history.Copy()[0].At == time.AddSeconds(1199), "Time pruning removes expired samples even without incoming telemetry");

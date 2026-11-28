@@ -69,6 +69,7 @@ internal static class BrokerTransportChecks
         check(Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "execute" }, false)) &&
             Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "start", Plan = new() }, true)) &&
             Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "status", Plan = new() }, true)) &&
+            Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "heartbeat", ConnectionId = Guid.NewGuid().ToString() }, true)) &&
             Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "close", ConnectionId = "../../configs" }, true)) &&
             Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "stop", ConnectionId = Guid.NewGuid().ToString() }, true)),
             "Broker commands cannot restart, carry unexpected payloads or address arbitrary API paths");
@@ -105,6 +106,10 @@ internal static class BrokerTransportChecks
         var status = await BrokerWire.ReadAsync<BrokerReply>(server, token);
         check(status.Success && status.State is { Running: false, ProcessId: 0, ProxyPassword: "", Snapshot: null },
             "An idle broker returns bounded state without process handles or control secrets");
+        await BrokerWire.WriteAsync(server, new BrokerRequest { Command = "heartbeat" }, token);
+        var heartbeat = await BrokerWire.ReadAsync<BrokerReply>(server, token);
+        check(heartbeat.Success && heartbeat.State is { Running: false, ProxyPassword: "", Snapshot: null },
+            "The tray heartbeat reports process state without collecting connection details");
         await BrokerWire.WriteAsync(server, new BrokerRequest { Command = "stop" }, token);
         var stopped = await BrokerWire.ReadAsync<BrokerReply>(server, token);
         await session.WaitAsync(token);

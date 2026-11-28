@@ -82,15 +82,19 @@ public static class Native
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool QueryFullProcessImageName(IntPtr process, int flags, System.Text.StringBuilder path, ref int length);
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
-    public static string? ProcessPath(int id)
+    public static string? ProcessPath(int id) => ProcessPath(id, 512);
+    internal static string? ProcessPath(int id, int initialCapacity)
     {
         var h = OpenProcess(0x1000, false, (uint)id);
         if (h == IntPtr.Zero)
             return null;
         try
         {
-            var b = new System.Text.StringBuilder(32768);
+            var b = new System.Text.StringBuilder(initialCapacity);
             var n = b.Capacity;
+            if (QueryFullProcessImageName(h, 0, b, ref n)) return b.ToString();
+            if (Marshal.GetLastWin32Error() != 122) return null; // ERROR_INSUFFICIENT_BUFFER
+            n = b.EnsureCapacity(32768);
             return QueryFullProcessImageName(h, 0, b, ref n) ? b.ToString() : null;
         }
         finally { CloseHandle(h); }

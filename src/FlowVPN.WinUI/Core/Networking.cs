@@ -114,7 +114,8 @@ public static class RuleRepository
     public static bool Due()
     {
         var m = Metadata();
-        return !File.Exists(Path.Combine(Store.Rules, "ru-blocked.srs")) || m == null || !DateTimeOffset.TryParse(m["fetched"]?.ToString(), out var date) || DateTimeOffset.UtcNow - date > TimeSpan.FromHours(6);
+        return !File.Exists(Path.Combine(Store.Rules, "ru-blocked.srs")) || m == null ||
+            !DateTimeOffset.TryParse(m["fetched"]?.ToString(), out var date) || !BaseRefreshSchedule.Fresh(date, DateTimeOffset.UtcNow);
     }
     internal static async Task<bool> ValidCache(JsonObject metadata, CancellationToken token = default)
     {
@@ -217,6 +218,7 @@ public sealed class VpnEngine : IDisposable
     public int ProxyPort { get; private set; }
     public event Action? Changed;
     public event Action? TrafficChanged;
+    internal volatile bool WindowHidden;
     BrokerClient? broker;
     ModuleProcess? transportModule;
     CancellationTokenSource? session;
@@ -364,7 +366,7 @@ public sealed class VpnEngine : IDisposable
         finally { Busy = stopping; Changed?.Invoke(); gate.Release(); }
     }
 
-    async Task ApplyState(BrokerState state, string profileId, CancellationToken token)
+    async Task ApplyState(BrokerState state, string profileId, CancellationToken token, bool notify = true)
     {
         running = state.Running;
         Snapshot = state.Snapshot;
@@ -386,7 +388,7 @@ public sealed class VpnEngine : IDisposable
             }
             finally { logGate.Release(); }
         }
-        Changed?.Invoke();
+        if (notify) Changed?.Invoke();
     }
 
     async Task WatchState(BrokerClient current, string profileId, CancellationToken token)
@@ -396,12 +398,15 @@ public sealed class VpnEngine : IDisposable
             while (!token.IsCancellationRequested && ReferenceEquals(broker, current))
             {
                 await Task.Delay(TimeSpan.FromSeconds(4), token);
-                var state = await current.State(token);
+                bool includeConnections = !WindowHidden;
+                var state = await current.State(token, includeConnections);
                 if (token.IsCancellationRequested || !ReferenceEquals(broker, current)) return;
-                await ApplyState(state, profileId, token);
+                // Routine hidden heartbeats still drain logs. Disconnects and health
+                // transitions notify the tray through the normal lifetime paths.
+                await ApplyState(state, profileId, token, notify: includeConnections || !WindowHidden || !state.Running);
                 if (!state.Running)
                 {
-                    await EndSession(current, "Соединение завершилось. Проверьте журнал.");
+                    await EndSession(current, token, "Соединение завершилось. Проверьте журнал.");
                     return;
                 }
             }
@@ -413,7 +418,7 @@ public sealed class VpnEngine : IDisposable
             {
                 if (error is BrokerRejectedException { State: { } state })
                     await ApplyState(state, profileId, CancellationToken.None);
-                await EndSession(current, "Связь с процессом VPN потеряна: " + error.Message);
+                await EndSession(current, token, "Связь с процессом VPN потеряна: " + error.Message);
             }
         }
     }
@@ -449,11 +454,19 @@ public sealed class VpnEngine : IDisposable
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
-    async Task EndSession(BrokerClient current, string status)
+    internal static bool FailSession(CancellationTokenSource? active, CancellationToken observed, string status, ref string? failure)
     {
+        if (active == null || observed.IsCancellationRequested || active.Token != observed) return false;
+        failure = status;
+        active.Cancel();
+        return true;
+    }
+
+    async Task EndSession(BrokerClient current, CancellationToken observed, string status)
+    {
+        // Writing the previous heartbeat's logs can finish after a new tunnel is established.
+        if (!ReferenceEquals(broker, current) || !FailSession(session, observed, status, ref sessionFailure)) return;
         current.Dispose();
-        sessionFailure = status;
-        CancelSession();
         await gate.WaitAsync();
         try
         {
@@ -592,7 +605,7 @@ public sealed class VpnEngine : IDisposable
         {
             await module.WaitForExitAsync(token);
             if (!token.IsCancellationRequested && ReferenceEquals(transportModule, module))
-                await EndSession(current, "Модуль Outline завершился. Подключение остановлено.");
+                await EndSession(current, token, "Модуль Outline завершился. Подключение остановлено.");
         }
         catch (Exception error) when (error is OperationCanceledException or ObjectDisposedException or InvalidOperationException) { }
     }
