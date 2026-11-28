@@ -107,17 +107,22 @@ internal sealed partial class FluentWindow
         };
     }
 
-    async Task<bool> PrepareConnectionRules()
+    async Task<bool> PrepareConnectionRules(CancellationToken previousSession = default)
     {
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(windowLifetime.Token, previousSession);
+        var token = wait.Token;
         while (!windowClosed && settings.BaseRulesEnabled)
         {
+            token.ThrowIfCancellationRequested();
             var selection = BaseDomainSelection.From(settings);
             bool needsCheck = baseRefresh.NeedsCheck(settings, selection.RuleIdentity, BaseCheckDue);
             var active = baseRefresh.Active;
             bool missing = BaseRulePreparation.Missing(selection.Categories) != (false, false);
             if (!needsCheck && !missing && (active == null || (!BaseRefreshSchedule.OnStartup(settings) && !switchingCategory))) return true;
 
-            var result = await (active ?? RunBaseOperation(null, false, missingOnly: !needsCheck));
+            // Cancel only this connection's wait. A shared transfer can still serve the settings page.
+            var result = await (active ?? RunBaseOperation(null, false, missingOnly: !needsCheck)).WaitAsync(token);
+            token.ThrowIfCancellationRequested();
             if (windowClosed || result.Canceled) return false;
             if (result.RuleIdentity != selection.RuleIdentity || selection.RuleIdentity != BaseDomainSelection.From(settings).RuleIdentity) continue;
             if (result.Error == null)
@@ -126,7 +131,8 @@ internal sealed partial class FluentWindow
                 return true;
             }
 
-            bool canUseSaved = await BaseRulePreparation.ValidSavedRules(selection, windowLifetime.Token);
+            bool canUseSaved = await BaseRulePreparation.ValidSavedRules(selection, token);
+            token.ThrowIfCancellationRequested();
             if (windowClosed) return false;
             if (selection.RuleIdentity != BaseDomainSelection.From(settings).RuleIdentity) continue;
             Restore();
@@ -135,12 +141,12 @@ internal sealed partial class FluentWindow
             var choice = await Dialog("Не удалось обновить базу перед подключением", new TextBlock
             {
                 Text = result.Error + "\n\n" + hint, TextWrapping = TextWrapping.Wrap, MaxWidth = 440
-            }, "Повторить", configure: dialog => dialog.SecondaryButtonText = canUseSaved ? "Использовать сохранённую" : "");
-            if (choice == ContentDialogResult.None || windowClosed) return false;
+            }, "Повторить", configure: dialog => dialog.SecondaryButtonText = canUseSaved ? "Использовать сохранённую" : "", cancellation: token);
+            if (choice == ContentDialogResult.None || windowClosed || token.IsCancellationRequested) return false;
             if (choice == ContentDialogResult.Secondary && canUseSaved &&
-                await BaseRulePreparation.ValidSavedRules(selection, windowLifetime.Token) &&
+                await BaseRulePreparation.ValidSavedRules(selection, token) &&
                 selection.RuleIdentity == BaseDomainSelection.From(settings).RuleIdentity) return true;
         }
-        return !windowClosed;
+        return !windowClosed && !token.IsCancellationRequested;
     }
 }

@@ -82,7 +82,11 @@ internal static class BrokerTransportChecks
             Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "heartbeat", ConnectionId = Guid.NewGuid().ToString() }, true)) &&
             Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "close", ConnectionId = "../../configs" }, true)) &&
             Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "stop", ConnectionId = Guid.NewGuid().ToString() }, true)),
-            "Broker commands cannot restart, carry unexpected payloads or address arbitrary API paths");
+            "An active broker rejects a second start, unexpected payloads and invalid connection IDs");
+        check(Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "prepare-restart" }, false)) &&
+            Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "prepare-restart", Plan = new() }, true)) &&
+            Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "prepare-restart", ConnectionId = Guid.NewGuid().ToString() }, true)),
+            "Restart preparation requires an active tunnel and carries no plan or connection identifier");
 
         var logs = new BrokerHost.LogBuffer();
         using (var reader = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(new string('x', 65536)))))
@@ -133,6 +137,7 @@ internal static class BrokerTransportChecks
         Task disconnected = BrokerHost.RunSessionAsync(disconnectClient, token);
         disconnectServer.Dispose();
         check(await Rejected(() => disconnected.WaitAsync(token)), "Closing the UI channel terminates an idle broker session");
+        await BrokerRestartChecks.Run(check);
     }
 
     static MemoryStream Frame(string value, int? advertised = null)

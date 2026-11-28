@@ -6,16 +6,11 @@ using Windows.ApplicationModel.DataTransfer;
 namespace FlowVPN;
 
 internal sealed class DomainEditConnection(VpnProfile profile, Func<string?> activeProfile, Func<bool> available,
-    Func<Task> disconnect, Func<VpnProfile, Task> connect)
+    Func<VpnProfile, Task> reconnect)
 {
     public bool CanRestart => available() && activeProfile() == profile.Id;
 
-    public async Task Restart()
-    {
-        if (!CanRestart) return;
-        await disconnect();
-        if (available() && activeProfile() == null) await connect(profile);
-    }
+    public Task Restart() => CanRestart ? reconnect(profile) : Task.CompletedTask;
 }
 
 internal sealed partial class FluentWindow
@@ -31,8 +26,11 @@ internal sealed partial class FluentWindow
         var profile = Profile;
         if (profile == null || dialogOpen)
             return;
+        var editedSession = engine.SessionToken;
         await EditProfileDomains(profile, new(profile, () => engine.Running ? engine.ActiveProfileId : null,
-            () => !windowClosed && !Entry.Preview && !engine.Busy && !preparingConnection && !stagingUpdate && settings.Profiles.Contains(profile), Disconnect, Connect));
+            () => !windowClosed && !Entry.Preview && !engine.Busy && !preparingConnection && !stagingUpdate &&
+                !editedSession.IsCancellationRequested && settings.Profiles.Contains(profile),
+            edited => Connect(edited, reconnect: true)));
     }
 
     async Task EditProfileDomains(VpnProfile profile, DomainEditConnection connection)

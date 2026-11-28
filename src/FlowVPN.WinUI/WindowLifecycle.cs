@@ -224,7 +224,7 @@ internal sealed partial class FluentWindow
                 return;
             if (!inTray && page == 3)
                 UpdateLog();
-            if (!Entry.Preview && BaseRefreshSchedule.AfterConnection(settings) && engine.Running && !engine.Busy && baseRefresh.Active == null
+            if (!Entry.Preview && BaseRefreshSchedule.AfterConnection(settings) && engine.Running && !engine.Busy && !preparingConnection && baseRefresh.Active == null
                 && DateTime.Now > nextUpdate && BaseCheckDue())
             {
                 nextUpdate = DateTime.Now.AddMinutes(30);

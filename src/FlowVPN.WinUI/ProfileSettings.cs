@@ -136,7 +136,7 @@ internal sealed partial class FluentWindow
         C<ScrollViewer>("ProfileSettingsScroll").SizeChanged += (_, _) => LayoutProfileSettings();
         Hook("EditIdentityButton", EditProfileIcon);
         Hook("ProfileSitesButton", EditDomains);
-        Hook("ProfileReconnectButton", async () => { await Disconnect(); await Connect(); });
+        Hook("ProfileReconnectButton", () => Connect(reconnect: true));
         Hook("ProfileAppsButton", () => { SelectPage(0); return Task.CompletedTask; });
         Hook("DuplicateProfileButton", () => { if (Profile != null) DuplicateProfile(Profile); return Task.CompletedTask; });
         Hook("DeleteProfileButton", () => Profile == null ? Task.CompletedTask : DeleteProfile(Profile));

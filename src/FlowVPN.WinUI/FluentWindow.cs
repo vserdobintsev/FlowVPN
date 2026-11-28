@@ -80,7 +80,7 @@ internal sealed partial class FluentWindow : Window
         Hook("ThemeButton", () => { Theme(); return Task.CompletedTask; });
         Hook("BaseBadge", () => { SelectPage(1); return Task.CompletedTask; });
         Hook("ConnectButton", async () => { if (engine.Running || engine.Busy) await Disconnect(); else await Connect(); });
-        Hook("ApplyButton", async () => { await Disconnect(); await Connect(); });
+        Hook("ApplyButton", () => Connect(reconnect: true));
         C<NavigationView>("SectionNavigation").SelectionChanged += (_, e) => { if (e.SelectedItem is NavigationViewItem item) SelectPage(int.Parse((string)item.Tag)); };
         Hook("AddApp", () => { AppMenu(); return Task.CompletedTask; });
         Hook("RemoveApps", () => { RemoveApplications(); return Task.CompletedTask; });
@@ -301,25 +301,28 @@ internal sealed partial class FluentWindow : Window
         UpdateProfileDots();
         C<Button>("CoreConnectionsButton").IsEnabled = Entry.VisualTest || (!Entry.Preview && engine.Running && engine.ActiveProfileId == Profile?.Id);
         bool busy = engine.Busy || preparingConnection;
-        C<Button>("ProfileReconnectButton").IsEnabled = !Entry.Preview && engine.Running && !busy;
+        bool hasSource = Profile is { } selected && settings.Sources.Any(source => source.Id == selected.SourceId);
+        bool canReconnect = !Entry.Preview && engine.Running && !busy && hasSource;
+        C<Button>("ProfileReconnectButton").IsEnabled = canReconnect;
         C<Button>("ProfileReconnectButton").Visibility = engine.Running ? Visibility.Visible : Visibility.Collapsed;
         C<TextBlock>("StatusText").Text = Entry.Preview ? "Предпросмотр" : busy ? "Подключение…" : engine.Running ? (engine.Healthy ? "Подключено" : "Нет связи") : "Отключено";
-        C<TextBlock>("StatusDetail").Text = Entry.Preview ? "Проверка интерфейса · VPN не запускается" : engine.Running ? "Профиль: " + engine.ActiveProfile + "  ·  " + engine.Status.Replace("Подключено  •  ", "") : preparingConnection && !engine.Busy ? "Подготовка общей базы…" : busy ? engine.Status : engine.Status == "Отключено" ? "Подключение запускается вручную" : engine.Status;
+        C<TextBlock>("StatusDetail").Text = Entry.Preview ? "Проверка интерфейса · VPN не запускается" : preparingConnection && !engine.Busy ? "Подготовка общей базы…" : busy ? engine.Status : engine.Running ? "Профиль: " + engine.ActiveProfile + "  ·  " + engine.Status.Replace("Подключено  •  ", "") : engine.Status == "Отключено" ? "Подключение запускается вручную" : engine.Status;
         C<Microsoft.UI.Xaml.Shapes.Ellipse>("StatusDot").Fill = engine.Healthy ? Color(0, 145, 125) : engine.Running ? Color(210, 135, 35) : Color(130, 145, 163);
         C<ProgressRing>("BusyRing").IsActive = busy;
         C<ProgressRing>("BusyRing").Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
-        C<Button>("ConnectButton").IsEnabled = !Entry.Preview && (engine.Running || !busy && Profile is { } selected && settings.Sources.Any(source => source.Id == selected.SourceId));
+        C<Button>("ConnectButton").IsEnabled = !Entry.Preview && (engine.Running || !busy && hasSource);
         C<TextBlock>("ConnectText").Text = engine.Running ? "Отключить" : busy ? "Подождите…" : "Подключить";
-        C<Button>("ApplyButton").IsEnabled = !Entry.Preview && engine.Running && !busy;
+        C<Button>("ApplyButton").IsEnabled = canReconnect;
         C<Button>("ApplyButton").Visibility = engine.Running ? Visibility.Visible : Visibility.Collapsed;
         SetTrayState();
         UpdateTrafficPage();
     }
-    async Task Connect(VpnProfile? profile = null)
+    async Task Connect(VpnProfile? profile = null, bool reconnect = false)
     {
         profile ??= Profile;
-        if (Entry.Preview || profile == null || windowClosed || preparingConnection || engine.Busy || engine.Running)
+        if (Entry.Preview || profile == null || windowClosed || preparingConnection || engine.Busy || engine.Running != reconnect)
             return;
+        var previousSession = reconnect ? engine.SessionToken : CancellationToken.None;
         if (Entry.ReleaseUiTest)
             throw new InvalidOperationException("Подключение недоступно во время проверки сборки.");
         if (stagingUpdate)
@@ -328,26 +331,24 @@ internal sealed partial class FluentWindow : Window
         try
         {
             UpdateState();
-            if (!await PrepareConnectionRules() || !settings.Profiles.Contains(profile) || stagingUpdate)
-                return;
+            try { if (!await PrepareConnectionRules(previousSession)) return; }
+            catch (OperationCanceledException) when (previousSession.IsCancellationRequested) { return; }
+            if (windowClosed || previousSession.IsCancellationRequested || !settings.Profiles.Contains(profile) || stagingUpdate) return;
             while (true)
             {
                 try
                 {
-                    await engine.Connect(settings, profile, async (capability, token) =>
-                    {
-                        token.ThrowIfCancellationRequested();
-                        bool available = await EnsureModuleAvailableAsync(capability);
-                        token.ThrowIfCancellationRequested();
-                        return available;
-                    });
+                    bool connected = await engine.Connect(settings, profile, EnsureModuleAvailableAsync, reconnect);
+                    if (!connected) return;
                     break;
                 }
                 catch (DownloadInterruptedException error)
                 {
-                    if (windowClosed || await Dialog("Загрузка прервалась", new TextBlock { Text = error.Message, TextWrapping = TextWrapping.Wrap, MaxWidth = 440 }, "Повторить") != ContentDialogResult.Primary)
+                    if (windowClosed || previousSession.IsCancellationRequested ||
+                        await Dialog("Загрузка прервалась", new TextBlock { Text = error.Message, TextWrapping = TextWrapping.Wrap, MaxWidth = 440 },
+                            "Повторить", cancellation: previousSession) != ContentDialogResult.Primary)
                         return;
-                    if (windowClosed || !settings.Profiles.Contains(profile)) return;
+                    if (windowClosed || previousSession.IsCancellationRequested || stagingUpdate || !settings.Profiles.Contains(profile)) return;
                 }
             }
         }
@@ -456,9 +457,10 @@ internal sealed partial class FluentWindow : Window
         var result = await Dialog(title, stack, "Сохранить");
         return result == ContentDialogResult.Primary ? (input is PasswordBox p ? p.Password : ((TextBox)input).Text).Trim() : null;
     }
-    async Task<ContentDialogResult> Dialog(string title, object content, string primary = "OK", bool cancel = true, Action<ContentDialog>? configure = null)
+    async Task<ContentDialogResult> Dialog(string title, object content, string primary = "OK", bool cancel = true,
+        Action<ContentDialog>? configure = null, CancellationToken cancellation = default)
     {
-        if (dialogOpen)
+        if (dialogOpen || cancellation.IsCancellationRequested)
             return ContentDialogResult.None;
         dialogOpen = true;
         try
@@ -466,7 +468,12 @@ internal sealed partial class FluentWindow : Window
             var dialog = new ContentDialog { XamlRoot = root.XamlRoot, RequestedTheme = root.ActualTheme, Title = title, Content = content, PrimaryButtonText = primary, CloseButtonText = cancel ? "Отмена" : "", DefaultButton = ContentDialogButton.Primary };
             configure?.Invoke(dialog);
             ReviewDialog(dialog);
-            return await dialog.ShowAsync();
+            var showing = dialog.ShowAsync().AsTask();
+            using var dismiss = cancellation.Register(() => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!windowClosed && !showing.IsCompleted) dialog.Hide();
+            }));
+            return await showing;
         }
         finally { dialogOpen = false; }
     }

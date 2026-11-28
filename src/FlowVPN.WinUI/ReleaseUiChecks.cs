@@ -30,7 +30,10 @@ internal sealed partial class FluentWindow
         }
         catch (InvalidOperationException e) when (e.Message == "Подключение недоступно во время проверки сборки.") { blocked = true; }
         Check(blocked && !engine.Running && !engine.Busy, "UI verification cannot elevate or start a tunnel");
+        await Connect(reconnect: true);
+        Check(!engine.Running && !engine.Busy, "Reconnect without an active session does not fall back to elevation");
         await CheckBaseConnectionWait(Check);
+        await CheckModuleConnectionWait(Check);
         await CheckSharedPresetScan(Check);
         await CheckPickerRendering(Check);
         using (CoreIntegrity.Acquire())
@@ -66,6 +69,32 @@ internal sealed partial class FluentWindow
             TUNStarted = engine.Running,
             Tests = passed
         }, Store.JsonOptions));
+    }
+
+    async Task CheckModuleConnectionWait(Action<bool, string> check)
+    {
+        using var session = new CancellationTokenSource();
+        var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var prompt = Dialog("Проверка переподключения", new TextBlock { Text = "Проверка отмены запроса модуля." },
+            configure: dialog => dialog.Opened += (_, _) => opened.TrySetResult(), cancellation: session.Token);
+        try { await opened.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
+        finally { session.Cancel(); }
+        check(await prompt.WaitAsync(TimeSpan.FromSeconds(5)) == ContentDialogResult.None && !dialogOpen,
+            "Disconnect dismisses a session-bound prompt and releases the dialog for subsequent actions");
+
+        var installation = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        moduleInstallTask = installation.Task;
+        moduleTransferId = moduleManager.FindByCapability(ModuleTransport.OutlineCapability)!.Id;
+        try
+        {
+            using var waitingSession = new CancellationTokenSource();
+            var waiting = EnsureModuleAvailableAsync(ModuleTransport.OutlineCapability, waitingSession.Token);
+            waitingSession.Cancel();
+            bool canceled = false;
+            try { await waiting.WaitAsync(TimeSpan.FromSeconds(5)); } catch (OperationCanceledException) { canceled = true; }
+            check(canceled && !installation.Task.IsCompleted, "Disconnect releases the connection waiting for a module while its transfer continues");
+        }
+        finally { installation.TrySetResult(true); moduleInstallTask = null; moduleTransferId = null; }
     }
 
     async Task CheckSharedPresetScan(Action<bool, string> check)
@@ -130,6 +159,18 @@ internal sealed partial class FluentWindow
             UpdateState();
             check(!C<Button>("ConnectButton").IsEnabled && trayToggle?.Enabled == false, "Connect commands are disabled during rule preparation");
             await Connect(); // The duplicate request must return before reaching the release-test engine guard.
+            using (var oldSession = new CancellationTokenSource())
+            {
+                var transfer = new TaskCompletionSource<BaseRefreshResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var shared = baseRefresh.Run("refresh", () => transfer.Task);
+                var waiting = PrepareConnectionRules(oldSession.Token);
+                oldSession.Cancel();
+                bool canceled = false;
+                try { await waiting; } catch (OperationCanceledException) { canceled = true; }
+                check(canceled && !shared.IsCompleted, "Disconnect cancels a queued restart without aborting a shared rule transfer");
+                transfer.SetResult(new(BaseDomainSelection.From(settings).RuleIdentity, Canceled: true));
+                await shared;
+            }
             foreach (bool cancel in new[] { true, false })
             {
                 var source = new TaskCompletionSource<BaseRefreshResult>(TaskCreationOptions.RunContinuationsAsynchronously);

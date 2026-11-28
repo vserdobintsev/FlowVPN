@@ -9,51 +9,41 @@ internal static class DomainRuleChecks
         var edited = new VpnProfile();
         string? active = null;
         bool available = true;
-        int stops = 0;
-        var starts = new List<VpnProfile>();
-        var stopped = new TaskCompletionSource();
-        Task Stop() { stops++; return stopped.Task; }
-        var connection = new DomainEditConnection(edited, () => active, () => available, Stop,
-            profile => { starts.Add(profile); return Task.CompletedTask; });
+        using var editedSession = new CancellationTokenSource();
+        var restarts = new List<VpnProfile>();
+        var response = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var connection = new DomainEditConnection(edited, () => active, () => available && !editedSession.IsCancellationRequested,
+            profile => { restarts.Add(profile); return response.Task; });
 
         check(!connection.CanRestart, "An idle tunnel offers a plain domain save");
         active = "another";
         await connection.Restart();
-        check(!connection.CanRestart && stops == 0, "Saving another profile cannot stop the active tunnel");
+        check(!connection.CanRestart && restarts.Count == 0, "Saving another profile cannot restart the active tunnel");
         active = edited.Id;
         check(connection.CanRestart, "An active editable profile offers save with restart");
         active = null;
         await connection.Restart();
-        check(stops == 0 && starts.Count == 0, "Losing the connection while editing leaves the tunnel stopped");
+        check(restarts.Count == 0, "Losing the connection while editing leaves the tunnel stopped");
 
         active = edited.Id;
         Task restart = connection.Restart();
-        check(stops == 1 && starts.Count == 0 && !restart.IsCompleted, "Restart waits for the active tunnel to stop");
-        active = null;
-        stopped.SetResult();
+        check(restarts.Count == 1 && ReferenceEquals(restarts[0], edited) && !restart.IsCompleted,
+            "The domain editor asks once to reapply exactly the saved profile and waits for the result");
+        response.SetResult();
         await restart;
-        check(starts.Count == 1 && ReferenceEquals(starts[0], edited), "Exactly the saved profile restarts after a successful stop");
-
-        foreach (bool switchedProfile in new[] { true, false })
-        {
-            active = edited.Id;
-            available = true;
-            stopped = new();
-            restart = connection.Restart();
-            active = switchedProfile ? "another" : null;
-            available = switchedProfile;
-            stopped.SetResult();
-            await restart;
-            check(starts.Count == 1, switchedProfile ? "A different tunnel established during stop is preserved" : "Closing the window or removing the profile during stop cancels the restart");
-        }
-        active = edited.Id;
+        available = false;
+        await connection.Restart();
+        check(restarts.Count == 1, "The editor cannot restart a busy connection or a removed profile");
         available = true;
-        stopped = new();
+        response = new(TaskCreationOptions.RunContinuationsAsynchronously);
         restart = connection.Restart();
-        stopped.SetException(new IOException("Synthetic stop failure"));
+        response.SetException(new IOException("Synthetic restart failure"));
         bool failed = false;
         try { await restart; } catch (IOException) { failed = true; }
-        check(failed && starts.Count == 1, "A failed stop propagates the error without starting a second tunnel");
+        check(failed && restarts.Count == 2, "A restart error reaches the editor without a fallback new connection");
+        editedSession.Cancel();
+        await connection.Restart();
+        check(!connection.CanRestart && restarts.Count == 2, "Closing and reopening the same profile invalidates an older editor's restart");
     }
 
     public static void Run(Action<bool, string> check)

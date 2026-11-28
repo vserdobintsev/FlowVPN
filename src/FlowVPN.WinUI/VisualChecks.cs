@@ -233,8 +233,7 @@ internal sealed partial class FluentWindow
         {
             visualDialogName = "domains-active";
             await EditProfileDomains(domainProfile, new(domainProfile, () => domainProfile.Id, () => true,
-                () => throw new InvalidOperationException("Visual checks cannot stop a tunnel."),
-                _ => throw new InvalidOperationException("Visual checks cannot start a tunnel.")));
+                _ => throw new InvalidOperationException("Visual checks cannot restart a tunnel.")));
         }
         await CheckCategoryPicker();
         visualDialogName = "running-applications";

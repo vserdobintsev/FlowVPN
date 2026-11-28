@@ -312,13 +312,17 @@ internal sealed partial class FluentWindow
         }
     }
 
-    async Task<bool> EnsureModuleAvailableAsync(string capability)
+    async Task<bool> EnsureModuleAvailableAsync(string capability, CancellationToken cancellation = default)
     {
         var definition = moduleManager.FindByCapability(capability);
         if (definition == null || windowClosed) return false;
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellation, windowLifetime.Token);
+        var token = request.Token;
+        token.ThrowIfCancellationRequested();
         if (moduleInstallTask is { IsCompleted: false } pending)
-            return moduleTransferId == definition.Id && await pending;
-        var status = await moduleManager.GetStatusAsync(definition.Id, windowLifetime.Token);
+            return moduleTransferId == definition.Id && await pending.WaitAsync(token);
+        var status = await moduleManager.GetStatusAsync(definition.Id, token);
+        token.ThrowIfCancellationRequested();
         if (windowClosed) return false;
         if (ModuleReady(status)) return true;
         // Import forms use InstallModuleAsync and their own inline status; never stack ContentDialogs.
@@ -332,9 +336,10 @@ internal sealed partial class FluentWindow
         {
             dialog.IsPrimaryButtonEnabled = definition.CanDownload && status.State != ModuleState.Unavailable;
             dialog.DefaultButton = dialog.IsPrimaryButtonEnabled ? ContentDialogButton.Primary : ContentDialogButton.Close;
-        });
+        }, cancellation: token).WaitAsync(token);
         // Close the prompt before starting: progress, cancellation and retry remain reachable in the global panel.
-        return response == ContentDialogResult.Primary && !windowClosed && await InstallModuleAsync(definition.Id);
+        token.ThrowIfCancellationRequested();
+        return response == ContentDialogResult.Primary && !windowClosed && await InstallModuleAsync(definition.Id).WaitAsync(token);
     }
 
     void DisposeModules()
