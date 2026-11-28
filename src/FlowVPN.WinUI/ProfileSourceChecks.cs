@@ -107,6 +107,9 @@ internal sealed partial class FluentWindow
                 await Task.Delay(40);
             check(!dialogOpen && restored(), message);
         }
+        check(ProfileSaveError(new IOException("private path", unchecked((int)0x80070020))).Contains("Файл настроек сейчас занят", StringComparison.Ordinal)
+            && ProfileSaveError(new UnauthorizedAccessException("private path")).Contains("Нет доступа", StringComparison.Ordinal),
+            "Profile write conflicts and access failures have localized instructions without filesystem paths");
         try
         {
             settings.Profiles.Add(other);

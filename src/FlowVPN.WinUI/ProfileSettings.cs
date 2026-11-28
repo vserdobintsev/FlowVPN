@@ -57,11 +57,20 @@ internal sealed partial class FluentWindow
             {
                 if (windowClosed) return;
                 SelectPage(page);
-                await Message(error.Message, "Не удалось сохранить настройки профиля");
+                await Message(ProfileSaveError(error), "Не удалось сохранить настройки профиля");
             });
             return false;
         }
     }
+
+    static string ProfileSaveError(Exception error) => error switch
+    {
+        IOException when (error.HResult & 0xffff) is 32 or 33 => "Файл настроек сейчас занят. Повторите попытку чуть позже.",
+        IOException when (error.HResult & 0xffff) is 39 or 112 => "На диске нет места для записи настроек. Освободите место и повторите попытку.",
+        UnauthorizedAccessException => "Нет доступа к файлу настроек. Проверьте права на запись.",
+        IOException => "Не удалось записать файл настроек. Проверьте доступ к папке приложения и повторите попытку.",
+        _ => error.Message
+    };
 
     void SelectProfile(VpnProfile profile, int destination = 0)
     {
@@ -210,7 +219,7 @@ internal sealed partial class FluentWindow
             {
                 if (windowClosed) return;
                 BindProfileSourceSelection(Profile);
-                await Message(saveError.Message, "Не удалось сохранить подключение");
+                await Message(ProfileSaveError(saveError), "Не удалось сохранить подключение");
             });
             return;
         }

@@ -155,11 +155,13 @@ internal sealed partial class FluentWindow
         bool installing = status.State == ModuleState.Installing || moduleTransferActive && moduleTransferId == card.Definition.Id;
         if (status.State != ModuleState.Installing) card.StableState = status.State;
         bool installed = card.StableState is ModuleState.Installed or ModuleState.InUse;
-        card.State.Text = card.StableState is { } stable ? ModuleStateName(stable) : "Проверяем…";
-        card.Hint.Text = card.StableState is { } known ? ModuleStateHint(known) : "";
+        var visibleState = installing ? ModuleState.Installing : card.StableState;
+        card.State.Text = visibleState is { } state ? ModuleStateName(state) : "Проверяем…";
+        card.Hint.Text = !installing && card.StableState is { } known ? ModuleStateHint(known) : "";
+        card.Hint.Visibility = card.Hint.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         card.Install.Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
         card.Install.Content = card.StableState == ModuleState.Corrupt ? "Восстановить" : "Установить";
-        card.Install.IsEnabled = !moduleTransferActive && moduleRemovalId == null && status.State != ModuleState.Unavailable && card.Definition.CanDownload;
+        card.Install.IsEnabled = !installing && !moduleTransferActive && moduleRemovalId == null && status.State != ModuleState.Unavailable && card.Definition.CanDownload;
         card.Remove.Visibility = installed || card.StableState == ModuleState.Corrupt ? Visibility.Visible : Visibility.Collapsed;
         card.Remove.IsEnabled = status.State != ModuleState.InUse && !moduleTransferActive && moduleRemovalId == null;
         card.Busy.IsActive = installing || moduleRemovalId == card.Definition.Id;
