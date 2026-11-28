@@ -36,9 +36,9 @@ function Assert-LocalPath([string]$Path) {
     }
     return $full
 }
-function Read-Limited([string]$Path, [long]$Maximum) {
+function Read-Limited([string]$Path, [long]$Maximum, [IO.FileShare]$Share = [IO.FileShare]::Read) {
     $null = Assert-LocalPath $Path
-    $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, $Share)
     try {
         if ($stream.Length -le 0 -or $stream.Length -gt $Maximum) { throw 'An import file exceeds its size limit or is empty.' }
         $bytes = [byte[]]::new([int]$stream.Length)
@@ -235,12 +235,12 @@ function Check-Settings($Settings) {
     Check-Boolean $object @('BaseRulesEnabled', 'AutoUpdateRules', 'StartInTray', 'ProfileOnboardingCompleted')
     $null = Get-DomainSelection $Settings
     Check-ApplicationSets $object
-    foreach ($name in @('Version', 'Appearance')) {
+    foreach ($name in @('Version', 'Appearance', 'BaseUpdateTiming')) {
         if ($object.ContainsKey($name)) {
             Require-Kind $object[$name] 'Number'
             $integer = 0
             if (![int]::TryParse($object[$name].ToString(), [ref]$integer)) { throw 'Invalid numeric setting.' }
-            if (($name -eq 'Version' -and $integer -lt 1) -or ($name -eq 'Appearance' -and $integer -notin @(0,1,2))) { throw 'Unsupported settings version or appearance.' }
+            if (($name -eq 'Version' -and $integer -lt 1) -or ($name -in @('Appearance', 'BaseUpdateTiming') -and $integer -notin @(0,1,2))) { throw "Unsupported setting: $name." }
         }
     }
     foreach ($collection in @('Sources', 'Profiles')) {
@@ -337,6 +337,28 @@ function Add-SelectedDomainCache($Selection, [bool]$Required) {
     if ($meta['size'].ToString() -cne $plan[$dataName].Length.ToString()) { throw 'Prepared domain cache size mismatch.' }
     Add-CacheFile $metaName 64KB ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($metaBytes)))
 }
+function Test-ReusableRuleCache([string]$Path, [Collections.IDictionary]$Expected) {
+    $null = Assert-LocalPath $Path
+    if (!(Test-Path -LiteralPath $Path)) { return $false }
+    $count = 0
+    foreach ($file in [IO.DirectoryInfo]::new($Path).EnumerateFileSystemInfos()) {
+        $count++
+        $null = Assert-LocalPath $file.FullName
+        $entry = $Expected[$file.Name]
+        if ($count -gt $Expected.Count -or $file -isnot [IO.FileInfo] -or $null -eq $entry) {
+            throw 'The destination rule cache differs from the import. No existing files were changed.'
+        }
+        $stream = [IO.File]::Open($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        try {
+            if ($stream.Length -ne $entry.Length -or [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) -cne $entry.Hash) {
+                throw 'The destination rule cache differs from the import. No existing files were changed.'
+            }
+        } finally { $stream.Dispose() }
+    }
+    if (!$count) { return $false }
+    if ($count -ne $Expected.Count) { throw 'The destination rule cache is incomplete. No existing files were changed.' }
+    return $true
+}
 function Set-PrivateDirectory([string]$Path) {
     $null = Assert-LocalPath $Path
     $null = [IO.Directory]::CreateDirectory($Path)
@@ -351,7 +373,9 @@ function Set-PrivateDirectory([string]$Path) {
 
 try {
     $source = Assert-LocalPath (Resolve-Path -LiteralPath $SourceData).ProviderPath
-    try { $clear = [Security.Cryptography.ProtectedData]::Unprotect((Read-Limited (Join-Path $source 'settings.dat') ($limit + 64KB)), $null, [Security.Cryptography.DataProtectionScope]::CurrentUser) }
+    $sourceSettings = Join-Path $source 'settings/settings.dat'
+    if (!(Test-Path -LiteralPath $sourceSettings)) { $sourceSettings = Join-Path $source 'settings.dat' }
+    try { $clear = [Security.Cryptography.ProtectedData]::Unprotect((Read-Limited $sourceSettings ($limit + 64KB) ([IO.FileShare]::Read -bor [IO.FileShare]::Delete)), $null, [Security.Cryptography.DataProtectionScope]::CurrentUser) }
     catch { throw 'Cannot decrypt source settings for the current Windows user, or the source file is invalid.' }
     if ($clear.Length -gt $limit) { throw 'Decrypted settings exceed 8 MiB.' }
     $settings = Parse-Json $clear
@@ -412,8 +436,8 @@ try {
     if (!$destination.StartsWith($prefix + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'The destination is outside the package data directory.' }
     $settingsPath = Join-Path $destination 'settings.dat'
     $rulesTarget = Join-Path $destination 'rules'
-    if (Test-Path -LiteralPath $settingsPath) { throw 'Destination settings already exist. Import never overwrites settings.' }
-    if ((Test-Path -LiteralPath $rulesTarget) -and @(Get-ChildItem -LiteralPath $rulesTarget -Force).Count) { throw 'Destination rule cache already exists. Import never overwrites cache files.' }
+    $currentSettingsPath = Join-Path $destination 'settings/settings.dat'
+    if ((Test-Path -LiteralPath $settingsPath) -or (Test-Path -LiteralPath $currentSettingsPath)) { throw 'Destination settings already exist. Import never overwrites settings.' }
     if (!$PSCmdlet.ShouldProcess("Installed $PackageName settings", 'Import validated settings and rule caches')) { return }
     # Shares the app's single-instance gate, preventing startup during the commit.
     $created = $false
@@ -426,32 +450,41 @@ try {
     Set-PrivateDirectory $stage
     $stageRules = Join-Path $stage 'rules'
     Set-PrivateDirectory $stageRules
-    foreach ($entry in $plan.GetEnumerator()) {
-        $target = Join-Path $stageRules $entry.Key
-        [IO.File]::Copy($entry.Value.Path, $target, $false)
-        if ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -cne $entry.Value.Hash) { throw 'A cache file changed during import.' }
+    $reuseRules = Test-ReusableRuleCache $rulesTarget $plan
+    if (!$reuseRules) {
+        foreach ($entry in $plan.GetEnumerator()) {
+            $target = Join-Path $stageRules $entry.Key
+            [IO.File]::Copy($entry.Value.Path, $target, $false)
+            if ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -cne $entry.Value.Hash) { throw 'A cache file changed during import.' }
+        }
     }
     $stageSettings = Join-Path $stage 'settings.dat'
     $stream = [IO.File]::Open($stageSettings, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
     try { $stream.Write($protected, 0, $protected.Length); $stream.Flush($true) } finally { $stream.Dispose() }
     if (Get-Process -Name 'FlowVPN' -ErrorAction SilentlyContinue) { throw 'FlowVPN started during import. Close it and try again.' }
-    if (Test-Path -LiteralPath $settingsPath) { throw 'Destination settings appeared during import; nothing will be overwritten.' }
-    if (Test-Path -LiteralPath $rulesTarget) { [IO.Directory]::Delete($rulesTarget, $false) }
-    [IO.Directory]::Move($stageRules, $rulesTarget)
+    if ((Test-Path -LiteralPath $settingsPath) -or (Test-Path -LiteralPath $currentSettingsPath)) { throw 'Destination settings appeared during import; nothing will be overwritten.' }
+    if (!$reuseRules) {
+        if (Test-Path -LiteralPath $rulesTarget) { [IO.Directory]::Delete($rulesTarget, $false) }
+        [IO.Directory]::Move($stageRules, $rulesTarget)
+    }
     $rulesCommitted = $true
+    # Older installations read this location. Newer ones migrate it on first launch.
     [IO.File]::Move($stageSettings, $settingsPath, $false)
     $settingsCommitted = $true
     [pscustomobject]@{ Imported = $true; PackageName = $PackageName; Profiles = $settings['Profiles'].AsArray().Count; Sources = $settings['Sources'].AsArray().Count; CacheFiles = $plan.Count }
 } finally {
-    if ($null -ne $migrationGate) { $migrationGate.ReleaseMutex(); $migrationGate.Dispose() }
-    if ($null -ne $clear) { [Array]::Clear($clear, 0, $clear.Length) }
-    if ($null -ne $protected) { [Array]::Clear($protected, 0, $protected.Length) }
-    if ($stage -and (Test-Path -LiteralPath $stage)) {
-        $safeStage = Assert-LocalPath $stage
-        if (!$safeStage.StartsWith($destination + '\.import-', [StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe import staging path.' }
-        Remove-Item -LiteralPath $safeStage -Recurse -Force
-    }
-    if ($rulesCommitted -and !$settingsCommitted) {
-        Write-Warning 'Settings were not imported. Validated rule caches remain in the package data directory.'
+    try {
+        if ($null -ne $clear) { [Array]::Clear($clear, 0, $clear.Length) }
+        if ($null -ne $protected) { [Array]::Clear($protected, 0, $protected.Length) }
+        if ($stage -and (Test-Path -LiteralPath $stage)) {
+            $safeStage = Assert-LocalPath $stage
+            if (!$safeStage.StartsWith($destination + '\.import-', [StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe import staging path.' }
+            Remove-Item -LiteralPath $safeStage -Recurse -Force
+        }
+        if ($rulesCommitted -and !$settingsCommitted) {
+            Write-Warning 'Settings were not imported. Retry with the same source to reuse the validated rule cache.'
+        }
+    } finally {
+        if ($null -ne $migrationGate) { $migrationGate.ReleaseMutex(); $migrationGate.Dispose() }
     }
 }

@@ -16,11 +16,20 @@ public static class GeoSiteReader
     public static GeoSiteData Read(ReadOnlySpan<byte> bytes, string? selected = null, CancellationToken token = default) =>
         ReadMany(bytes, selected == null ? [] : [selected], token);
 
-    public static GeoSiteData ReadMany(ReadOnlySpan<byte> bytes, IReadOnlyCollection<string> selected, CancellationToken token = default)
+    public static GeoSiteData ReadMany(ReadOnlySpan<byte> bytes, IReadOnlyCollection<string> selected, CancellationToken token = default) =>
+        ReadMany(new WireReader(bytes, null, 0, CheckedLength(bytes.Length)), selected, token);
+
+    internal static GeoSiteData ReadMany(Stream source, IReadOnlyCollection<string> selected, CancellationToken token = default)
     {
-        if (bytes.Length > 128 * 1024 * 1024)
-            throw new InvalidDataException("Каталог GeoSite больше ожидаемого размера.");
-        var root = new WireReader(bytes);
+        int length = CheckedLength(source.Length);
+        return ReadMany(new WireReader(default, new StreamWindow(source, length), 0, length), selected, token);
+    }
+
+    static int CheckedLength(long length) => length is >= 0 and <= 128 * 1024 * 1024 ? (int)length :
+        throw new InvalidDataException("Каталог GeoSite больше ожидаемого размера.");
+
+    static GeoSiteData ReadMany(WireReader root, IReadOnlyCollection<string> selected, CancellationToken token)
+    {
         var categories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var wanted = BaseDomainSelection.CanonicalCategories(selected).ToHashSet(StringComparer.Ordinal);
         var uniqueTerms = new HashSet<DomainTerm>();
@@ -34,8 +43,8 @@ public static class GeoSiteReader
                 root.Skip(tag);
                 continue;
             }
-            var entryBytes = root.Bytes();
-            var entry = new WireReader(entryBytes);
+            var category = root.Message();
+            var entry = category;
             string id = "";
             while (!entry.End)
             {
@@ -43,7 +52,7 @@ public static class GeoSiteReader
                 tag = entry.Tag();
                 if (tag == 10)
                 {
-                    id = DomainRepository.CategoryId(Utf8.GetString(entry.Bytes()).ToLowerInvariant());
+                    id = DomainRepository.CategoryId(entry.Text(101).ToLowerInvariant());
                     break;
                 }
                 else
@@ -57,7 +66,7 @@ public static class GeoSiteReader
                 throw new InvalidDataException("Слишком много категорий GeoSite.");
             if (!wanted.Contains(id))
                 continue;
-            entry = new WireReader(entryBytes);
+            entry = category;
             while (!entry.End)
             {
                 token.ThrowIfCancellationRequested();
@@ -67,16 +76,17 @@ public static class GeoSiteReader
                     entry.Skip(tag);
                     continue;
                 }
-                var domain = new WireReader(entry.Bytes());
+                var domain = entry.Message();
                 int type = 0;
                 string value = "";
                 while (!domain.End)
                 {
+                    token.ThrowIfCancellationRequested();
                     tag = domain.Tag();
                     if (tag == 8)
                         type = checked((int)domain.Number());
                     else if (tag == 18)
-                        value = Utf8.GetString(domain.Bytes());
+                        value = domain.Text(16384);
                     else
                         domain.Skip(tag);
                 }
@@ -94,19 +104,42 @@ public static class GeoSiteReader
         return new(categories.OrderBy(c => c, StringComparer.Ordinal).ToArray(), terms);
     }
 
-    ref struct WireReader(ReadOnlySpan<byte> data)
+    // Nested protobuf messages are offsets, including when a category name follows its domains.
+    // Only a scalar string or a byte of a varint must be contiguous in the managed window.
+    sealed class StreamWindow(Stream source, int length)
+    {
+        readonly byte[] buffer = new byte[64 * 1024];
+        int start, valid;
+        public ReadOnlySpan<byte> Slice(int position, int count)
+        {
+            if (position < start || position + count > start + valid)
+            {
+                source.Position = position;
+                start = position;
+                valid = Math.Min(buffer.Length, length - position);
+                source.ReadExactly(buffer.AsSpan(0, valid));
+            }
+            return buffer.AsSpan(position - start, count);
+        }
+    }
+
+    ref struct WireReader(ReadOnlySpan<byte> data, StreamWindow? window, int start, int end)
     {
         readonly ReadOnlySpan<byte> data = data;
-        int position = 0;
-        public bool End => position == data.Length;
+        readonly StreamWindow? window = window;
+        readonly int end = end;
+        int position = start;
+        public bool End => position == end;
+        ReadOnlySpan<byte> Slice(int offset, int count) =>
+            window == null ? data.Slice(offset, count) : window.Slice(offset, count);
         public ulong Number()
         {
             ulong value = 0;
             for (int shift = 0; shift < 64; shift += 7)
             {
-                if (position >= data.Length)
+                if (position >= end)
                     throw new InvalidDataException("Оборванный файл GeoSite.");
-                byte next = data[position++];
+                byte next = window == null ? data[position++] : window.Slice(position++, 1)[0];
                 if (shift == 63 && (next & 0xfe) != 0)
                     throw new InvalidDataException("Некорректное число GeoSite.");
                 value |= (ulong)(next & 127) << shift;
@@ -122,14 +155,21 @@ public static class GeoSiteReader
                 throw new InvalidDataException("Некорректное поле GeoSite.");
             return tag;
         }
-        public ReadOnlySpan<byte> Bytes()
+        public WireReader Message()
         {
             int length = checked((int)Number());
-            if (length > data.Length - position)
-                throw new InvalidDataException("Оборванный блок GeoSite.");
-            var result = data.Slice(position, length);
-            position += length;
-            return result;
+            int start = position;
+            Advance(length);
+            return new(data, window, start, position);
+        }
+        public string Text(int maxCharacters)
+        {
+            var field = Message();
+            int length = field.end - field.position;
+            // UTF-8 uses at most three bytes per UTF-16 code unit. Limit allocation before decoding.
+            if (length > maxCharacters * 3)
+                throw new InvalidDataException("Слишком длинная строка в каталоге GeoSite.");
+            return Utf8.GetString(Slice(field.position, length));
         }
         public void Skip(uint tag)
         {
@@ -142,7 +182,7 @@ public static class GeoSiteReader
                     Advance(8);
                     break;
                 case 2:
-                    Bytes();
+                    Advance(checked((int)Number()));
                     break;
                 case 5:
                     Advance(4);
@@ -153,7 +193,7 @@ public static class GeoSiteReader
         }
         void Advance(int count)
         {
-            if (count > data.Length - position)
+            if (count > end - position)
                 throw new InvalidDataException("Оборванный файл GeoSite.");
             position += count;
         }

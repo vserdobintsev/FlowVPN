@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace FlowVPN;
@@ -7,14 +8,29 @@ namespace FlowVPN;
 public sealed class DomainCoverage
 {
     readonly HashSet<string> suffixes;
-    readonly HashSet<string> exact = new(StringComparer.OrdinalIgnoreCase);
     readonly string[] keywords = [];
-    readonly string[] expressions = [];
-    public int Count => suffixes.Count + exact.Count + keywords.Length + expressions.Length;
-    public DomainCoverage(IEnumerable<string> domains) => suffixes = domains.Select(Normalize).ToHashSet(StringComparer.OrdinalIgnoreCase);
-    public DomainCoverage(IReadOnlyList<DomainTerm> terms, CancellationToken token = default)
+    public int Count { get; }
+    // Takes ownership of validated, normalized suffixes and immutable broker keywords.
+    internal DomainCoverage(HashSet<string> suffixes, string[] keywords, int otherCount)
+    {
+        this.suffixes = suffixes;
+        this.keywords = keywords;
+        Count = suffixes.Count + keywords.Length + otherCount;
+    }
+    public DomainCoverage(IEnumerable<string> domains)
+    {
+        suffixes = domains.Select(Normalize).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        Count = suffixes.Count;
+    }
+    public DomainCoverage(IReadOnlyList<DomainTerm> terms, CancellationToken token = default) :
+        this(terms.Select(term => (term.Kind, term.Value)), token) { }
+
+    DomainCoverage(IEnumerable<(DomainTermKind Kind, string Value)> terms, CancellationToken token)
     {
         suffixes = new(StringComparer.OrdinalIgnoreCase);
+        // Exact hosts and regexes contribute to Count but cannot prove coverage
+        // of a user-entered host and all of its subdomains.
+        var exact = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var uniqueKeywords = new HashSet<string>(StringComparer.Ordinal);
         var uniqueExpressions = new HashSet<string>(StringComparer.Ordinal);
         foreach (var term in terms)
@@ -29,7 +45,7 @@ public sealed class DomainCoverage
             }
         }
         keywords = uniqueKeywords.ToArray();
-        expressions = uniqueExpressions.ToArray();
+        Count = suffixes.Count + exact.Count + keywords.Length + uniqueExpressions.Count;
     }
     public static string Normalize(string domain)
     {
@@ -124,25 +140,60 @@ public sealed class DomainCoverage
             throw new InvalidDataException("Категория не содержит доменных правил.");
         return new JsonObject { ["version"] = 3, ["rules"] = new JsonArray(rule) };
     }
+    static readonly (string Key, DomainTermKind Kind)[] RuleFields =
+    [
+        ("domain_suffix", DomainTermKind.Suffix), ("domain", DomainTermKind.Exact),
+        ("domain_keyword", DomainTermKind.Keyword), ("domain_regex", DomainTermKind.Regex)
+    ];
+
+    static DomainCoverage ReadTerms(IEnumerable<(DomainTermKind, string)> terms, CancellationToken token)
+    {
+        var coverage = new DomainCoverage(terms, token);
+        return coverage.Count == 0 ? throw new InvalidDataException("Пустая доменная база.") : coverage;
+    }
+
     public static DomainCoverage FromRuleSet(JsonNode? json, CancellationToken token = default)
     {
         token.ThrowIfCancellationRequested();
-        var terms = new List<DomainTerm>();
         if (json?["rules"] is not JsonArray rules)
             throw new InvalidDataException("Некорректная доменная база.");
-        foreach (var rule in rules.OfType<JsonObject>())
+        return ReadTerms(Terms(), token);
+
+        IEnumerable<(DomainTermKind, string)> Terms()
         {
-            token.ThrowIfCancellationRequested();
-            foreach (var pair in new[] { ("domain_suffix", DomainTermKind.Suffix), ("domain", DomainTermKind.Exact), ("domain_keyword", DomainTermKind.Keyword), ("domain_regex", DomainTermKind.Regex) })
-                if (rule[pair.Item1] is JsonArray values)
-                    foreach (var value in values)
-                    {
-                        token.ThrowIfCancellationRequested();
-                        terms.Add(new(pair.Item2, value!.GetValue<string>()));
-                    }
+            foreach (var rule in rules.OfType<JsonObject>())
+            {
+                token.ThrowIfCancellationRequested();
+                foreach (var (key, kind) in RuleFields)
+                    if (rule[key] is JsonArray values)
+                        foreach (var value in values)
+                            yield return (kind, value?.GetValue<string>() ?? throw new InvalidDataException("Пустое доменное правило."));
+            }
         }
-        if (terms.Count == 0)
-            throw new InvalidDataException("Пустая доменная база.");
-        return new DomainCoverage(terms, token);
+    }
+
+    internal static DomainCoverage FromUtf8(ReadOnlyMemory<byte> json, CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        using var document = JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false });
+        if (document.RootElement.ValueKind != JsonValueKind.Object ||
+            !document.RootElement.TryGetProperty("rules", out var rules) || rules.ValueKind != JsonValueKind.Array)
+            throw new InvalidDataException("Некорректная доменная база.");
+        return ReadTerms(Terms(), token);
+
+        IEnumerable<(DomainTermKind, string)> Terms()
+        {
+            foreach (var rule in rules.EnumerateArray())
+            {
+                token.ThrowIfCancellationRequested();
+                if (rule.ValueKind != JsonValueKind.Object) continue;
+                foreach (var (key, kind) in RuleFields)
+                {
+                    if (!rule.TryGetProperty(key, out var values) || values.ValueKind != JsonValueKind.Array) continue;
+                    foreach (var value in values.EnumerateArray())
+                        yield return (kind, value.GetString() ?? throw new InvalidDataException("Пустое доменное правило."));
+                }
+            }
+        }
     }
 }

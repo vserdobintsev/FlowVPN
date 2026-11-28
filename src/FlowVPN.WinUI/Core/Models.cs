@@ -57,6 +57,7 @@ public sealed class Settings
     public List<string> AdditionalDomainCategories { get; set; } = [];
     public bool BaseRulesEnabled { get; set; } = true;
     public bool AutoUpdateRules { get; set; } = true;
+    public BaseUpdateTiming BaseUpdateTiming { get; set; } = BaseUpdateTiming.AfterConnection;
     public bool StartInTray { get; set; } = true;
     public int Appearance { get; set; } = 0;
     public string SelectedProfileId { get; set; } = "";
@@ -96,6 +97,7 @@ public static class Store
     public static string Bin => System.IO.Path.Combine(CoreDirectory, "sing-box.exe");
     public static string Rules => System.IO.Path.Combine(Data, "rules");
     public static string Run => System.IO.Path.Combine(Data, "run");
+    internal static string SettingsPath => System.IO.Path.Combine(Data, "settings", "settings.dat");
     public static string ProfileLogs(string id) => System.IO.Path.Combine(Data, "logs", "profiles", Hash(id));
     public static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     public static void Init()
@@ -109,18 +111,44 @@ public static class Store
         foreach (var s in new[] { sid, new SecurityIdentifier("S-1-5-18"), new SecurityIdentifier("S-1-5-32-544") })
             acl.AddAccessRule(new FileSystemAccessRule(s, FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
         new DirectoryInfo(Data).SetAccessControl(acl);
+        // The module lease pins Data against renames while a tunnel is active.
+        // Give settings a writable immediate parent outside that directory chain.
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(SettingsPath)!);
+        string previous = System.IO.Path.Combine(Data, "settings.dat");
+        if (File.Exists(previous) && !File.Exists(SettingsPath))
+        {
+            try { File.Move(previous, SettingsPath); }
+            catch (IOException) when (File.Exists(SettingsPath)) { } // Concurrent initialization.
+        }
         Directory.CreateDirectory(Rules);
         Directory.CreateDirectory(Run);
         Directory.CreateDirectory(System.IO.Path.Combine(Data, "logs"));
     }
     public static Settings Load()
     {
-        var f = System.IO.Path.Combine(Data, "settings.dat");
-        Settings settings = File.Exists(f) ? JsonSerializer.Deserialize<Settings>(Native.Unprotect(File.ReadAllBytes(f))) ?? throw new Exception("Не удалось прочитать настройки.") : new();
+        Settings settings = new();
+        try
+        {
+            using var stream = OpenSettings();
+            byte[] bytes = new byte[checked((int)stream.Length)];
+            stream.ReadExactly(bytes);
+            settings = JsonSerializer.Deserialize<Settings>(Native.Unprotect(bytes))
+                ?? throw new InvalidDataException("Не удалось прочитать настройки.");
+        }
+        catch (FileNotFoundException) { }
+        if (!Enum.IsDefined(settings.BaseUpdateTiming)) settings.BaseUpdateTiming = BaseUpdateTiming.AfterConnection;
         BaseDomainSelection.From(settings).ApplyTo(settings);
         return settings;
     }
-    public static void Save(Settings s) => Atomic(System.IO.Path.Combine(Data, "settings.dat"), Native.Protect(JsonSerializer.SerializeToUtf8Bytes(s, JsonOptions)));
+    internal static FileStream OpenSettings() => new(SettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+    public static void Save(Settings s) => Atomic(SettingsPath, Native.Protect(JsonSerializer.SerializeToUtf8Bytes(s, JsonOptions)));
+    internal static void SaveDomains(Settings settings, VpnProfile profile, List<string> domains)
+    {
+        var original = profile.Domains;
+        profile.Domains = domains;
+        try { Save(settings); }
+        catch { profile.Domains = original; throw; }
+    }
     public static void Atomic(string path, byte[] bytes)
     {
         string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -131,7 +159,13 @@ public static class Store
                 stream.Write(bytes);
                 stream.Flush(true);
             }
-            File.Move(tmp, path, true);
+            try { File.Move(tmp, path, true); }
+            catch (UnauthorizedAccessException) when (File.Exists(path))
+            {
+                // MoveFileEx denies replacing an open destination even when its reader shares delete.
+                // ReplaceFile can publish a new snapshot while that reader finishes the previous one.
+                File.Replace(tmp, path, null);
+            }
         }
         finally { if (File.Exists(tmp)) File.Delete(tmp); }
     }

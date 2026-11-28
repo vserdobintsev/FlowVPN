@@ -8,11 +8,11 @@ $file = Join-Path $repo 'src/FlowVPN.WinUI/Distribution/Import-FlowVPNSettings.p
 $tokens = $null; $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile($file, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw 'Import helper contains syntax errors.' }
-$required = @('Require-Kind','Check-Strings','Check-Boolean','Check-ObjectFields','Check-Transport','Check-ApplicationSets','Get-CanonicalDomainCategories','Get-DomainRuleKey','Get-DomainSelection','Check-DomainCacheMetadata','Check-Settings')
+$required = @('Require-Kind','Check-Strings','Check-Boolean','Check-ObjectFields','Check-Transport','Check-ApplicationSets','Get-CanonicalDomainCategories','Get-DomainRuleKey','Get-DomainSelection','Check-DomainCacheMetadata','Check-Settings','Assert-LocalPath','Test-ReusableRuleCache')
 $functions = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $required }, $false))
 if ($functions.Count -ne $required.Count) { throw 'Missing validation functions.' }
 foreach ($function in $functions) { . ([scriptblock]::Create($function.Extent.Text)) }
-# Only pure validation definitions are loaded. The import workflow and user directories are never invoked.
+# Validation runs on synthetic settings and a fresh cache fixture only.
 $tests = [Collections.Generic.List[string]]::new()
 function New-Set {
     @{ Id = [guid]::NewGuid().ToString('N'); Name = 'Переносимый набор'; Icon = 'network'; PresetIds = @('alpha','future-app') }
@@ -173,4 +173,22 @@ Check-DomainMetadataFixture 'Prepared cache membership mismatch is rejected' $me
 $metadata.categories=@('github','github'); Check-DomainMetadataFixture 'Duplicate prepared cache membership is rejected' $metadata @('github') $false
 $metadata.categories=@('github','youtube'); $metadata.size=32MB+1; Check-DomainMetadataFixture 'Oversized prepared cache is rejected' $metadata @('github','youtube') $false
 $metadata.size=123; $metadata.schemaVersion=1; Check-DomainMetadataFixture 'Unknown prepared cache schema is rejected' $metadata @('github','youtube') $false
+if ($IsWindows) {
+    $fixture = [IO.Directory]::CreateTempSubdirectory('flowvpn-import-cache-')
+    try {
+        $path = Join-Path $fixture.FullName 'fixture.dat'
+        $plan = @{}
+        if (Test-ReusableRuleCache $fixture.FullName $plan) { throw 'An empty target must use staged rules.' }
+        $tests.Add('An empty destination accepts a staged rule cache')
+        [IO.File]::WriteAllBytes($path, [byte[]](1,2,3))
+        $plan['fixture.dat'] = @{Length=3; Hash=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash}
+        if (!(Test-ReusableRuleCache $fixture.FullName $plan)) { throw 'An exact cache must allow an interrupted import to resume.' }
+        $tests.Add('A repeated import reuses only the identical complete rule cache')
+        [IO.File]::WriteAllBytes($path, [byte[]](3,2,1))
+        $rejected = $false
+        try { $null = Test-ReusableRuleCache $fixture.FullName $plan } catch { $rejected = $true }
+        if (!$rejected -or [IO.File]::ReadAllBytes($path)[0] -ne 3) { throw 'A modified cache must be rejected and preserved.' }
+        $tests.Add('A same-size modified cache cannot be replaced on retry')
+    } finally { $fixture.Delete($true) }
+}
 [pscustomobject]@{ Passed = $tests.Count; UsesUserData = $false; ExecutesImportWorkflow = $false; Tests = $tests }

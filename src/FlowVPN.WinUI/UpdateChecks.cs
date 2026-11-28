@@ -134,6 +134,24 @@ internal static class UpdateChecks
         release = Describe(package);
         Validate(package, release);
         passed.Add("Package metadata matches feed; OS signature check remains separate");
+        var cache = Directory.CreateDirectory(Path.Combine(Store.Data, "updates"));
+        string cached = Path.Combine(cache.FullName, release.Sha256 + ".msix");
+        string abandoned = Path.Combine(cache.FullName, Convert.ToHexString(RandomNumberGenerator.GetBytes(32)) + ".msix.partial");
+        string unrelated = Path.Combine(cache.FullName, Guid.NewGuid().ToString("N") + ".msix.partial");
+        try
+        {
+            File.WriteAllBytes(cached, package);
+            File.WriteAllBytes(abandoned, [1]);
+            File.WriteAllBytes(unrelated, [2]);
+            File.SetLastWriteTimeUtc(abandoned, DateTime.UtcNow.AddDays(-2));
+            File.SetLastWriteTimeUtc(unrelated, DateTime.UtcNow.AddDays(-2));
+            using var handler = new RedirectHandler();
+            using var client = new HttpClient(handler);
+            string result = await UpdateTransport.Download(client, release, null, CancellationToken.None);
+            Check(result == cached && handler.Requests == 0 && !File.Exists(abandoned) && File.Exists(unrelated),
+                "Reusing a verified MSIX clears abandoned package staging files and preserves unrelated files");
+        }
+        finally { File.Delete(cached); File.Delete(abandoned); File.Delete(unrelated); }
         var changed = package.ToArray();
         changed[^1] ^= 1;
         Reject(() => Validate(changed, release), "Changed download rejected by SHA-256");

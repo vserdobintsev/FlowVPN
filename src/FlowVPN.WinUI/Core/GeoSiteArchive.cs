@@ -24,7 +24,7 @@ public static class GeoSiteArchive
         catch (IOException) { }
         catch (JsonException) { }
         bool validCache = old != null && await ValidCache(old, token);
-        if (!force && validCache && DateTimeOffset.TryParse(old!["fetched"]?.ToString(), out var at) && DateTimeOffset.UtcNow - at < TimeSpan.FromHours(6))
+        if (!force && validCache && DateTimeOffset.TryParse(old!["fetched"]?.ToString(), out var at) && BaseRefreshSchedule.Fresh(at, DateTimeOffset.UtcNow))
             return;
         if (!client.DefaultRequestHeaders.UserAgent.Any())
             client.DefaultRequestHeaders.UserAgent.ParseAdd("FlowVPN/1.4");
