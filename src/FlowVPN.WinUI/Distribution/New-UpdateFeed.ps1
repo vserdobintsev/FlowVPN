@@ -40,8 +40,8 @@ try {
  if($PublicCertificate) {
    if($Channel -ne 'stable' -or $AllowDevelopmentCertificate){throw 'Pinned public certificates are supported only for stable release packages'}
    $pin=(Get-FileHash -LiteralPath $PublicCertificate -Algorithm SHA256).Hash
-   $verification=& (Join-Path $PSScriptRoot 'Install-FlowVPN.ps1') -PackagePath $PackagePath -CertificatePath $PublicCertificate -ExpectedCertificateSha256 $pin -ValidateOnly
-   if(!$verification.PinnedCertificateMatched -or !$verification.PayloadIntegrityVerified){throw 'The package does not match the explicitly pinned public certificate'}
+   $signerPin = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($cms.SignerInfos[0].Certificate.RawData))
+   if ($signerPin -ne $pin) { throw 'The package signer does not match the pinned release certificate' }
  } elseif(!$AllowDevelopmentCertificate) {
    $chain=[Security.Cryptography.X509Certificates.X509Chain]::new()
    try{if(!$chain.Build($cms.SignerInfos[0].Certificate)){throw 'Signer is not trusted by this build machine'}}finally{$chain.Dispose()}
