@@ -84,6 +84,9 @@ internal static class BrokerConfig
             dnsRules.Add(new JsonObject { ["process_path_regex"] = A(patterns), ["server"] = plan.Mode == "exclude" && !plan.BaseEnabled ? "dns-direct" : "dns-vpn" });
         var rules = new JsonArray
         {
+            // Resolve SOCKS destinations through the tunnel before an endpoint needs a destination IP.
+            // The VPN server's own bootstrap DNS remains bound to the physical uplink.
+            new JsonObject { ["inbound"] = A(["manager"]), ["auth_user"] = A([ProxyAccess.AgentUser]), ["domain_regex"] = A([".+"]), ["action"] = "resolve", ["server"] = "dns-vpn" },
             new JsonObject { ["inbound"] = A(["manager"]), ["action"] = "route", ["outbound"] = "vpn" },
             new JsonObject { ["action"] = "sniff" },
             new JsonObject { ["protocol"] = "dns", ["action"] = "hijack-dns" }

@@ -94,7 +94,11 @@ internal static class DomainRuleChecks
         }, new("test", "127.0.0.1"), 12346, control, new ProxyAccess());
         var config = Build();
         var users = config["inbounds"]![1]!["users"]!.AsArray();
-        check(users.Count == 1 && users[0]!["password"]!.GetValue<string>().Length == 64, "Every generated manager inbound requires a cryptographically random session password");
+        check(users.Count == 2 && users.All(u => u!["password"]!.GetValue<string>().Length == 64) &&
+            users[0]!["password"]!.ToString() != users[1]!["password"]!.ToString(), "Manager and agent SOCKS credentials are distinct and session-bound");
+        var agentDns = config["route"]!["rules"]![0]!;
+        check(agentDns["auth_user"]![0]!.ToString() == ProxyAccess.AgentUser && agentDns["server"]!.ToString() == "dns-vpn",
+            "Agent DNS uses the tunnel without changing resolution for existing manager clients");
         var routeDomains = config["route"]!["rules"]!.AsArray().OfType<JsonObject>().Single(r => r["domain_suffix"] != null)["domain_suffix"]!.AsArray();
         check(routeDomains.Count == 1 && routeDomains[0]!.ToString() == "example.com", "The actual sing-box config contains no duplicate or covered profile domains");
         profile.Mode = "exclude";

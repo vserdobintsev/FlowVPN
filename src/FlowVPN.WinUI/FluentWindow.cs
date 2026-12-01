@@ -16,6 +16,7 @@ namespace FlowVPN;
 internal sealed partial class FluentWindow : Window
 {
     const double WorkspaceContentWidth = 1056;
+    const double MaxSidebarWidth = 360;
     readonly Grid root;
     readonly Settings settings;
     readonly VpnEngine engine = new();
@@ -37,6 +38,9 @@ internal sealed partial class FluentWindow : Window
     {
         motion = new Motion(DispatcherQueue);
         Title = "FlowVPN";
+#if FLOWVPN_AGENT_DEV
+        if (Entry.AgentLab) Title = "FlowVPN · Лаборатория";
+#endif
         settings = Store.Load();
         using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("FlowVPN.Interface.xml") ?? throw new Exception("Interface resource missing");
         using var reader = new StreamReader(stream);
@@ -129,6 +133,7 @@ internal sealed partial class FluentWindow : Window
         HookAbout();
         HookProfileSets();
         HookModules();
+        HookAgent();
         HookTraffic();
         DecorateButtons();
         BindAll();
@@ -372,10 +377,13 @@ internal sealed partial class FluentWindow : Window
     {
         if (root.ActualWidth <= 0)
             return;
-        compact = root.ActualWidth < 1050;
+        double shortcutSpace = AgentShortcutSpace;
+        double workspace = root.ActualWidth - LayoutAgentPane() - shortcutSpace;
+        compact = workspace < 1050;
         // Give the navigation the space that would otherwise become a gap beside
         // the capped workspace, without narrowing forms in a normal-sized window.
-        double sidebarWidth = compact ? 80 : Math.Clamp(root.ActualWidth - WorkspaceContentWidth, 248, 360);
+        double pageWidth = AgentOverviewLayout ? OverviewPageWidth : WorkspaceContentWidth;
+        double sidebarWidth = compact ? 80 : Math.Clamp(workspace - pageWidth, 248, MaxSidebarWidth);
         var sidebar = C<ColumnDefinition>("SidebarColumn");
         if (Math.Abs(sidebar.Width.Value - sidebarWidth) > .5)
             sidebar.Width = new GridLength(sidebarWidth);
@@ -389,11 +397,12 @@ internal sealed partial class FluentWindow : Window
             viewportHeight = Math.Max(0, root.ActualHeight - (statusPanel.Visibility == Visibility.Visible ? statusPanel.ActualHeight + statusPanel.Margin.Top + statusPanel.Margin.Bottom : 0));
         var mainArea = C<Grid>("MainArea");
         // The viewport can still report its previous size during a resize event.
-        double viewportWidth = Math.Max(0, root.ActualWidth - sidebarWidth);
+        double viewportWidth = Math.Max(0, workspace - sidebarWidth);
         double contentWidth = Math.Min(WorkspaceContentWidth, viewportWidth);
         mainArea.HorizontalAlignment = HorizontalAlignment.Left;
-        if (double.IsNaN(mainArea.Width) || Math.Abs(mainArea.Width - contentWidth) > .5)
-            mainArea.Width = contentWidth;
+        double pageWidthWithShortcut = contentWidth + shortcutSpace;
+        if (double.IsNaN(mainArea.Width) || Math.Abs(mainArea.Width - pageWidthWithShortcut) > .5)
+            mainArea.Width = pageWidthWithShortcut;
         double statusWidth = Math.Max(0, contentWidth - 2 * contentInset);
         if (double.IsNaN(statusPanel.Width) || Math.Abs(statusPanel.Width - statusWidth) > .5)
             statusPanel.Width = statusWidth;
@@ -420,12 +429,13 @@ internal sealed partial class FluentWindow : Window
             pair.Normal.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
             pair.Compact.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
         }
-        mainArea.Padding = new Thickness(contentInset, 20, contentInset, 14);
+        mainArea.Padding = new Thickness(contentInset, 20, contentInset + shortcutSpace, 14);
+        ArrangeAgentShortcut(shortcutSpace, contentInset);
         C<ListView>("AppList").MaxHeight = Math.Max(120, viewportHeight - 470);
         C<ListView>("SourceList").MaxHeight = Math.Max(130, viewportHeight - 450);
         C<TextBox>("LogText").Height = Math.Max(220, viewportHeight - 480);
         C<StackPanel>("SourceCommands").Orientation = contentWidth - 2 * contentInset < 700 ? Orientation.Vertical : Orientation.Horizontal;
-        C<TextBlock>("ProfileHeading").FontSize = root.ActualWidth < 900 ? 22 : 27;
+        C<TextBlock>("ProfileHeading").FontSize = workspace < 900 ? 22 : 27;
         LayoutProfileSettings();
         LayoutSettingsContent();
         UpdateThemeButton();
@@ -458,7 +468,7 @@ internal sealed partial class FluentWindow : Window
         return result == ContentDialogResult.Primary ? (input is PasswordBox p ? p.Password : ((TextBox)input).Text).Trim() : null;
     }
     async Task<ContentDialogResult> Dialog(string title, object content, string primary = "OK", bool cancel = true,
-        Action<ContentDialog>? configure = null, CancellationToken cancellation = default)
+        Action<ContentDialog>? configure = null, CancellationToken cancellation = default, bool fromAgentChat = false)
     {
         if (dialogOpen || cancellation.IsCancellationRequested)
             return ContentDialogResult.None;
@@ -468,7 +478,7 @@ internal sealed partial class FluentWindow : Window
             var dialog = new ContentDialog { XamlRoot = root.XamlRoot, RequestedTheme = root.ActualTheme, Title = title, Content = content, PrimaryButtonText = primary, CloseButtonText = cancel ? "Отмена" : "", DefaultButton = ContentDialogButton.Primary };
             configure?.Invoke(dialog);
             ReviewDialog(dialog);
-            var showing = dialog.ShowAsync().AsTask();
+            var showing = fromAgentChat ? ShowAgentModal(dialog, cancellation) : dialog.ShowAsync().AsTask();
             using var dismiss = cancellation.Register(() => DispatcherQueue.TryEnqueue(() =>
             {
                 if (!windowClosed && !showing.IsCompleted) dialog.Hide();
@@ -477,17 +487,18 @@ internal sealed partial class FluentWindow : Window
         }
         finally { dialogOpen = false; }
     }
-    async Task Message(string text, string title = "FlowVPN")
+    async Task Message(string text, string title = "FlowVPN", bool fromAgentChat = false)
     {
-        await Dialog(title, new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, MaxWidth = 500 }, "Понятно", false);
+        await Dialog(title, new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, MaxWidth = 500 }, "Понятно", false, fromAgentChat: fromAgentChat);
     }
-    MenuFlyout Menu(params (string Text, Func<Task> Action)[] actions)
+    MenuFlyout Menu(params (string Text, Func<Task> Action)[] actions) => Menu(false, actions);
+    MenuFlyout Menu(bool fromAgentChat, params (string Text, Func<Task> Action)[] actions)
     {
         var menu = new MenuFlyout();
         foreach (var action in actions)
         {
             var item = new MenuFlyoutItem { Text = action.Text, Icon = new FontIcon { Glyph = ActionGlyph(action.Text), FontSize = 16 } };
-            item.Click += async (_, _) => { try { await action.Action(); } catch (Exception e) { await Message(e.Message); } };
+            item.Click += async (_, _) => { try { await action.Action(); } catch (Exception e) { await Message(e.Message, fromAgentChat: fromAgentChat); } };
             menu.Items.Add(item);
         }
         return menu;

@@ -90,12 +90,14 @@ try {
     if ($manifest.Package.Identity.Name -ne $identity) { throw 'Package identity does not match the expected mode' }
     $build = Read-AssemblyBuildInfo $zip.GetEntry('FlowVPN.dll')
     if ($build.Mode -ne $ExpectedMode) { throw 'Compiled application mode does not match the package' }
+    $agentBoundary = & (Join-Path $PSScriptRoot '../../../tools/Test-AgentBuildBoundary.ps1') -PackagePath $PackagePath
     $version = [version]$manifest.Package.Identity.Version
     if ($build.Version -ne $version -or ($ExpectedVersion -and $version -ne $ExpectedVersion)) { throw 'Package and assembly versions disagree' }
     $capabilities = @($manifest.Package.Capabilities.ChildNodes | ForEach-Object { $_.GetAttribute('Name') })
     if ('runFullTrust' -notin $capabilities -or ('allowElevation' -in $capabilities) -ne ($ExpectedMode -eq 'Release')) { throw 'Unexpected package capabilities' }
     if ($zip.GetEntry('preview-only.flag')) { throw 'A portable preview marker must not be included in MSIX' }
     if (!$zip.GetEntry('coreclr.dll')) { throw 'Self-contained .NET runtime is missing' }
+    if (!$zip.GetEntry('Markdig.dll') -or !$zip.GetEntry('licenses/Markdig.txt')) { throw 'The chat Markdown renderer or its license is missing' }
     $runtimeConfig = [Text.Encoding]::UTF8.GetString((Read-ZipBytes $zip.GetEntry('FlowVPN.runtimeconfig.json'))) | ConvertFrom-Json
     if ($runtimeConfig.runtimeOptions.configProperties.'System.StartupHookProvider.IsSupported' -ne $false) { throw 'Managed startup hooks must be disabled before the application entry point' }
     $lock = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\engine.lock.json') -Raw | ConvertFrom-Json
@@ -122,6 +124,7 @@ try {
         PrivateFileScanNote = 'Checks file-name patterns, not the semantic content of every file.'
         HasDotNetRuntime = $true
         ManagedStartupHooksDisabled = $true
+        AgentBuildBoundaryVerified = $agentBoundary.AgentBuildBoundaryVerified
         BundledEngineLockVerified = $true
         CoreVersion = $lock.Version
         Identity = $manifest.Package.Identity.Name

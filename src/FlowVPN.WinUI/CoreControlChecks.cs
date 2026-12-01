@@ -98,6 +98,7 @@ internal static class CoreControlChecks
             var proxy = new CoreProxy(proxyPort, new NetworkCredential(proxyAccess.Username, proxyAccess.Password), peer);
             using var traffic = BoundedHttp.Client(TimeSpan.FromSeconds(10), proxy);
             int targetPort = ((IPEndPoint)target.LocalEndpoint).Port;
+            await CheckAgentProxy(proxy, proxyAccess, peer, targetPort, proxyPort, target, timeout.Token, Check);
             var transfer = traffic.GetStringAsync($"http://127.0.0.1:{targetPort}/test", timeout.Token);
             using var accepted = await target.AcceptTcpClientAsync(timeout.Token);
             var requestBuffer = new byte[1];
@@ -166,5 +167,36 @@ internal static class CoreControlChecks
             UsesTun = false,
             ExternalTraffic = false
         }, Store.JsonOptions));
+    }
+
+    static async Task CheckAgentProxy(CoreProxy proxy, ProxyAccess access, CoreTcpPeer peer, int targetPort,
+        int proxyPort, TcpListener target, CancellationToken token, Action<bool, string> check)
+    {
+        var uri = new Uri($"http://127.0.0.1:{targetPort}/agent");
+        using var handler = proxy.CreateAgentHandler();
+        var route = handler.Proxy!;
+        var user = (NetworkCredential)route.Credentials!;
+        check(!route.IsBypassed(uri) && route.GetProxy(uri)?.Port == proxyPort &&
+            user.UserName == ProxyAccess.AgentUser && user.Password != access.Password,
+            "Agent requests use a dedicated SOCKS identity and never bypass the tunnel for loopback");
+
+        using var client = new HttpClient(handler, disposeHandler: false);
+        var pending = client.GetStringAsync(uri, token);
+        using (var accepted = await target.AcceptTcpClientAsync(token))
+        {
+            var stream = accepted.GetStream();
+            using var reader = new StreamReader(stream, leaveOpen: true);
+            check(await reader.ReadLineAsync(token) == "GET /agent HTTP/1.1", "The pinned agent SOCKS route reaches the loopback fixture");
+            while (await reader.ReadLineAsync(token) is { Length: > 0 }) { }
+            await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"u8.ToArray(), token);
+        }
+        check(await pending == "ok", "The local agent route accepts the provider response");
+
+        var stale = new CoreProxy(proxyPort, new NetworkCredential(access.Username, access.Password), peer with { CreatedAt = peer.CreatedAt - 1 });
+        using var retired = new HttpClient(stale.CreateAgentHandler());
+        bool rejected = false;
+        try { using var response = await retired.GetAsync(uri, token); }
+        catch (HttpRequestException error) when (error.InnerException is IOException) { rejected = true; }
+        check(rejected, "An agent client bound to another core generation fails before the SOCKS handshake");
     }
 }

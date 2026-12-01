@@ -35,7 +35,13 @@ internal sealed partial class FluentWindow
         await CheckBaseConnectionWait(Check);
         await CheckModuleConnectionWait(Check);
         await CheckSharedPresetScan(Check);
+#if FLOWVPN_AGENT_DEV
+        await CheckAgentChat(Check);
+#endif
         await CheckPickerRendering(Check);
+#if FLOWVPN_AGENT_DEV
+        await CheckAgentSettingsDialogs(Check);
+#endif
         using (CoreIntegrity.Acquire())
             passed.Add("Bundled core matches the pinned hashes");
         if (settings.BaseRulesEnabled)

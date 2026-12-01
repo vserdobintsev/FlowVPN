@@ -46,6 +46,9 @@ internal sealed partial class FluentWindow
             if (cached.Image != null) await ShowDeveloperAvatar(cached.Image, token);
             // Automated UI fixtures must remain deterministic and must not contact GitHub.
             if (Entry.VisualTest || Entry.ReleaseUiTest) return;
+#if FLOWVPN_AGENT_DEV
+            if (Entry.AgentLab) return;
+#endif
             var updated = await cache.RefreshAsync(cached, token);
             if (updated != null) await ShowDeveloperAvatar(updated, token);
         }

@@ -1,0 +1,140 @@
+<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Background="Transparent">
+  <Border.Resources>
+    <Style x:Key="MessageBubble" TargetType="Border">
+      <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}"/>
+      <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="14,14,4,14"/>
+      <Setter Property="Padding" Value="12,9"/>
+      <Setter Property="HorizontalAlignment" Value="Right"/>
+      <Setter Property="Margin" Value="30,0,0,0"/>
+    </Style>
+    <Style x:Key="SmallCommand" TargetType="Button">
+      <Setter Property="MinWidth" Value="32"/><Setter Property="Height" Value="32"/>
+      <Setter Property="Padding" Value="6"/><Setter Property="CornerRadius" Value="8"/>
+      <Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/>
+    </Style>
+    <Style x:Key="Author" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+      <Setter Property="FontSize" Value="12"/><Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+    <Style x:Key="Starter" TargetType="Button">
+      <Setter Property="HorizontalAlignment" Value="Stretch"/><Setter Property="HorizontalContentAlignment" Value="Left"/>
+      <Setter Property="Padding" Value="12,10"/><Setter Property="CornerRadius" Value="10"/>
+    </Style>
+    <Style x:Key="ActiveChatTab" TargetType="Grid"><Setter Property="Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}"/></Style>
+    <Style x:Key="ChatDialog" TargetType="ContentDialog" BasedOn="{StaticResource DefaultContentDialogStyle}">
+      <Setter Property="CornerRadius" Value="10"/>
+      <Setter Property="Background" Value="{ThemeResource SolidBackgroundFillColorSecondaryBrush}"/>
+      <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
+      <Setter Property="TitleTemplate"><Setter.Value><DataTemplate><TextBlock Text="{Binding}" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"/></DataTemplate></Setter.Value></Setter>
+    </Style>
+  </Border.Resources>
+  <Grid>
+  <Border x:Name="AgentPaneChrome" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"
+          Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
+          BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="1,0,0,0"/>
+  <Grid x:Name="AgentPaneLayout" RowSpacing="8" Margin="1,0,0,0" Padding="16,14,16,12">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+    <Grid x:Name="AgentPaneHeader" ColumnSpacing="4" Padding="0,0,0,12" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <Border Width="32" Height="32" CornerRadius="10" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+        <FontIcon Glyph="&#xE8BD;" FontSize="18" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+      </Border>
+      <TextBlock x:Name="OverviewTitle" Grid.Column="1" Margin="5,0,0,0" Text="Агент FlowVPN" FontSize="17" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+      <Button x:Name="LibraryCommand" Grid.Column="2" Style="{StaticResource SmallCommand}" AutomationProperties.Name="Все чаты" ToolTipService.ToolTip="Все чаты"><FontIcon Glyph="&#xE81C;" FontSize="15"/></Button>
+      <Button x:Name="Fresh" Grid.Column="3" Style="{StaticResource SmallCommand}" AutomationProperties.Name="Новый чат" ToolTipService.ToolTip="Новый чат"><FontIcon Glyph="&#xE710;" FontSize="15"/></Button>
+      <Button x:Name="CompactCommand" Grid.Column="4" Style="{StaticResource SmallCommand}" AutomationProperties.Name="Свернуть чат до обзора" ToolTipService.ToolTip="Свернуть чат до обзора"><FontIcon Glyph="&#xE70E;" FontSize="13"/></Button>
+    </Grid>
+    <ScrollViewer x:Name="AgentOverview" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+      <StackPanel x:Name="OverviewBody" Spacing="9" Padding="0,0,0,4">
+        <TextBlock x:Name="OverviewModel" FontSize="14" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="2" FontWeight="SemiBold" Visibility="Collapsed"/>
+        <TextBlock x:Name="OverviewCount" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+        <StackPanel x:Name="OverviewRecentGroup" Spacing="5">
+          <TextBlock x:Name="RecentHeading" Text="Недавние чаты" FontSize="14" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2"/>
+          <StackPanel x:Name="RecentChats" Spacing="2"/>
+        </StackPanel>
+        <Button x:Name="ExpandOverview" Style="{StaticResource Starter}" HorizontalContentAlignment="Center" AutomationProperties.Name="Открыть чат с агентом" ToolTipService.ToolTip="Открыть чат с агентом">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <FontIcon x:Name="OverviewEntryIcon" Glyph="&#xE8BD;" FontSize="19" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Visibility="Collapsed"/>
+            <TextBlock x:Name="OverviewEntryLabel" Text="Открыть чат" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Button>
+      </StackPanel>
+    </ScrollViewer>
+    <Grid x:Name="ChatLibrary" Grid.Row="1" RowSpacing="10" Visibility="Collapsed">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+      <Grid ColumnSpacing="8">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <Button x:Name="BackToChat" Style="{StaticResource SmallCommand}" AutomationProperties.Name="Вернуться к чату" ToolTipService.ToolTip="Вернуться к чату"><FontIcon Glyph="&#xE72B;" FontSize="14"/></Button>
+        <TextBlock Grid.Column="1" Text="Все чаты" FontSize="21" FontWeight="SemiBold" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level2"/>
+      </Grid>
+      <StackPanel Grid.Row="1" Spacing="8">
+        <TextBox x:Name="FindChat" PlaceholderText="Найти по названию" AutomationProperties.Name="Найти чат"/>
+        <TextBlock x:Name="ChatStorageNotice" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+      </StackPanel>
+      <ListView x:Name="SavedChats" Grid.Row="2" SelectionMode="None" IsItemClickEnabled="False" HorizontalContentAlignment="Stretch" AutomationProperties.Name="Сохранённые чаты">
+        <ListView.ItemTemplate><DataTemplate><Grid/></DataTemplate></ListView.ItemTemplate>
+        <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="Padding" Value="0"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="IsTabStop" Value="False"/></Style></ListView.ItemContainerStyle>
+      </ListView>
+      <TextBlock x:Name="LibraryEmpty" Grid.Row="2" Margin="0,16" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+    </Grid>
+    <Grid x:Name="ChatWorkspace" Grid.Row="1" RowSpacing="8">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Grid x:Name="TabStripSurface" MinHeight="32" Background="Transparent" IsDoubleTapEnabled="True">
+      <ScrollViewer x:Name="TabScroller" HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" ZoomMode="Disabled">
+        <StackPanel x:Name="ChatTabs" MinHeight="32" Background="Transparent" IsDoubleTapEnabled="True" Orientation="Horizontal" Spacing="4" Padding="0,0,0,2"/>
+      </ScrollViewer>
+    </Grid>
+    <Grid Grid.Row="1">
+      <ScrollViewer x:Name="TranscriptScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+        <StackPanel x:Name="Transcript" Spacing="18" Padding="0,6,4,10"/>
+      </ScrollViewer>
+      <StackPanel x:Name="StartHere" Spacing="8" VerticalAlignment="Center" HorizontalAlignment="Stretch" MaxWidth="350" Padding="4">
+        <TextBlock Text="Что проверить?" FontSize="23" FontWeight="SemiBold" Margin="0,0,0,8" AutomationProperties.HeadingLevel="Level2"/>
+        <Button x:Name="SuggestRules" Style="{StaticResource Starter}"><StackPanel Orientation="Horizontal" Spacing="9"><FontIcon Glyph="&#xE8FD;" FontSize="16"/><TextBlock Text="Маршруты приложений"/></StackPanel></Button>
+        <Button x:Name="SuggestTraffic" Style="{StaticResource Starter}"><StackPanel Orientation="Horizontal" Spacing="9"><FontIcon Glyph="&#xE9D9;" FontSize="16"/><TextBlock Text="Статистика трафика"/></StackPanel></Button>
+      </StackPanel>
+    </Grid>
+    <StackPanel Grid.Row="2" Spacing="6">
+      <ScrollViewer MaxHeight="82" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Pending" Spacing="4"/></ScrollViewer>
+      <Border x:Name="Feedback" Padding="10,8" CornerRadius="10" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" Visibility="Collapsed">
+        <StackPanel Spacing="7">
+          <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <FontIcon x:Name="NoticeIcon" Glyph="&#xE946;" FontSize="14" VerticalAlignment="Top" Margin="0,2,0,0" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+            <ProgressRing x:Name="Activity" Width="15" Height="15" VerticalAlignment="Top" Visibility="Collapsed" IsActive="False"/>
+            <TextBlock x:Name="Status" Grid.Column="1" FontSize="13" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+          </Grid>
+          <StackPanel x:Name="Recovery" Orientation="Horizontal" Spacing="6"/>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+    <StackPanel Grid.Row="3" Spacing="6">
+      <Button x:Name="Model" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" CornerRadius="8" Padding="9,6" AutomationProperties.Name="Выбрать подключение и модель">
+        <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <FontIcon Glyph="&#xE950;" FontSize="14"/><TextBlock x:Name="ModelName" Grid.Column="1" FontSize="13" TextTrimming="CharacterEllipsis"/>
+          <FontIcon Grid.Column="2" Glyph="&#xE70D;" FontSize="11"/>
+        </Grid>
+      </Button>
+      <HyperlinkButton x:Name="Plan" Padding="4,0" FontSize="12" Content="План ChatGPT · Управление лимитами" Visibility="Collapsed"/>
+      <ContentControl x:Name="AgentConsentHost" IsTabStop="False" HorizontalContentAlignment="Stretch" Visibility="Collapsed"/>
+      <Border x:Name="ComposerSurface" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="12" Padding="8">
+        <StackPanel Spacing="6">
+          <ScrollViewer MaxHeight="85" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Attachments" Spacing="4"/></ScrollViewer>
+          <TextBox x:Name="Input" MinHeight="46" MaxHeight="98" BorderThickness="0" Background="Transparent" MaxLength="16000" AcceptsReturn="True" TextWrapping="Wrap" PlaceholderText="Сообщение агенту" AutomationProperties.Name="Сообщение агенту"/>
+          <Grid ColumnSpacing="4"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Button x:Name="Attach" Style="{StaticResource SmallCommand}" AutomationProperties.Name="Прикрепить файл" ToolTipService.ToolTip="Прикрепить файл"><FontIcon Glyph="&#xE723;" FontSize="16"/></Button>
+            <Button x:Name="AgentPermissions" Grid.Column="1" Style="{StaticResource SmallCommand}" AutomationProperties.Name="Разрешения агента"/>
+            <Button x:Name="Enqueue" Grid.Column="2" HorizontalAlignment="Right" Content="В очередь" CornerRadius="8" Visibility="Collapsed"/>
+            <Button x:Name="Send" Grid.Column="3" Content="Отправить" CornerRadius="8" Style="{StaticResource AccentButtonStyle}"/>
+          </Grid>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+    </Grid>
+  </Grid>
+  </Grid>
+</Border>
