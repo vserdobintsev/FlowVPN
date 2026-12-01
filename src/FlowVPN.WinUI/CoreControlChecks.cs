@@ -38,6 +38,7 @@ internal static class CoreControlChecks
         CoreIntegrity? verifiedCore = null;
         CoreJob? job = null;
         CoreTrafficMonitor? monitor = null;
+        CoreTcpPeer? sessionPeer = null;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         try
         {
@@ -52,6 +53,20 @@ internal static class CoreControlChecks
             job = new CoreJob(process);
             var stderr = process.StandardError.ReadToEndAsync();
             var stdout = process.StandardOutput.ReadToEndAsync();
+            var peer = CoreTcpPeer.FromProcess(process);
+            sessionPeer = peer;
+            await peer.WaitForListeners(process, api.Port, proxyPort, timeout.Token);
+            bool unboundRefused = false;
+            try { await api.Snapshot(timeout.Token); }
+            catch (HttpRequestException ex) when (ex.InnerException is IOException) { unboundRefused = true; }
+            Check(unboundRefused, "Management requests require an explicitly bound child");
+            var mismatchedGeneration = peer with { CreatedAt = peer.CreatedAt - 1 };
+            bool staleRefused = false;
+            try { using var unused = await mismatchedGeneration.Connect(new DnsEndPoint("127.0.0.1", proxyPort), proxyPort, timeout.Token); }
+            catch (IOException) { staleRefused = true; }
+            Check(staleRefused, "A matching PID with a different process creation time is rejected");
+            api.Bind(peer);
+            Check(true, "Both loopback listeners belong to the verified child before any secret is sent");
             CoreSnapshot? snapshot = null;
             while (snapshot == null)
             {
@@ -80,7 +95,8 @@ internal static class CoreControlChecks
             byte[] negotiation = new byte[2];
             await unauthenticatedProxy.GetStream().ReadExactlyAsync(negotiation, timeout.Token);
             Check(negotiation.SequenceEqual(new byte[] { 5, 255 }), "Loopback SOCKS5 proxy rejects anonymous authentication before accepting a destination");
-            using var traffic = new HttpClient(new HttpClientHandler { UseProxy = true, Proxy = proxyAccess.At(proxyPort) });
+            var proxy = new CoreProxy(proxyPort, new NetworkCredential(proxyAccess.Username, proxyAccess.Password), peer);
+            using var traffic = BoundedHttp.Client(TimeSpan.FromSeconds(10), proxy);
             int targetPort = ((IPEndPoint)target.LocalEndpoint).Port;
             var transfer = traffic.GetStringAsync($"http://127.0.0.1:{targetPort}/test", timeout.Token);
             using var accepted = await target.AcceptTcpClientAsync(timeout.Token);
@@ -139,6 +155,10 @@ internal static class CoreControlChecks
             }
             File.Delete(file);
         }
+        bool exitedRefused = false;
+        try { using var unused = await sessionPeer!.Connect(new DnsEndPoint("127.0.0.1", proxyPort), proxyPort, timeout.Token); }
+        catch (IOException) { exitedRefused = true; }
+        Check(exitedRefused, "The completed session cannot create a new authenticated connection");
         Store.Atomic(Path.Combine(Store.Data, "core-api-checks.json"), JsonSerializer.SerializeToUtf8Bytes(new
         {
             Passed = passed.Count,

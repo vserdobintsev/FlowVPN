@@ -10,6 +10,21 @@ namespace FlowVPN;
 public record Uplink(string Name, string Dns);
 public static class ConfigBuilder
 {
+    internal const string TunnelInterfaceName = "FlowVPN";
+    internal static void CheckForConflictingTunnel()
+    {
+        foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (adapter.OperationalStatus != OperationalStatus.Up) continue;
+            bool usesOurInterface = adapter.Name.Equals(TunnelInterfaceName, StringComparison.OrdinalIgnoreCase);
+            bool activeVpn = System.Text.RegularExpressions.Regex.IsMatch(adapter.Name + " " + adapter.Description,
+                "TAP|DCO|OpenVPN|Outline|WireGuard", System.Text.RegularExpressions.RegexOptions.IgnoreCase) &&
+                adapter.GetIPProperties().UnicastAddresses.Any(a => a.Address.AddressFamily == AddressFamily.InterNetwork &&
+                    !a.Address.ToString().StartsWith("169.254.", StringComparison.Ordinal));
+            if (usesOurInterface || activeVpn)
+                throw new InvalidOperationException("Обнаружен другой активный VPN-адаптер. Отключите его перед подключением.");
+        }
+    }
     public static Uplink Detect()
     {
         var all = NetworkInterface.GetAllNetworkInterfaces().Where(n => n.OperationalStatus == OperationalStatus.Up && (n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 || n.NetworkInterfaceType == NetworkInterfaceType.Ethernet)).Where(n => !System.Text.RegularExpressions.Regex.IsMatch(n.Name + " " + n.Description, "TAP|TUN|DCO|VPN|Virtual|Hyper-V|VMware|WireGuard|Outline", System.Text.RegularExpressions.RegexOptions.IgnoreCase)).ToList();
@@ -87,6 +102,9 @@ public static class CoreCli
 }
 public static class RuleRepository
 {
+    static readonly SemaphoreSlim UpdateGate = new(1, 1);
+    internal static string CachePath => Path.Combine(Store.Rules, "ru-blocked.srs");
+    const string AdmissionVersion = "geoip-broker-v1";
     public const string Repository = "https://github.com/runetfreedom/russia-blocked-geoip";
     const string Api = "https://api.github.com/repos/runetfreedom/russia-blocked-geoip/commits/release";
     public static string MetaPath => Path.Combine(Store.Rules, "metadata.json");
@@ -94,7 +112,8 @@ public static class RuleRepository
     {
         try
         {
-            return JsonNode.Parse(File.ReadAllText(MetaPath))?.AsObject();
+            using var stream = new FileStream(MetaPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            return stream.Length is > 0 and <= 65536 ? JsonNode.Parse(stream)?.AsObject() : null;
         }
         catch { return null; }
     }
@@ -114,62 +133,47 @@ public static class RuleRepository
     public static bool Due()
     {
         var m = Metadata();
-        return !File.Exists(Path.Combine(Store.Rules, "ru-blocked.srs")) || m == null ||
+        return !File.Exists(CachePath) || m == null ||
             !DateTimeOffset.TryParse(m["fetched"]?.ToString(), out var date) || !BaseRefreshSchedule.Fresh(date, DateTimeOffset.UtcNow);
     }
     internal static async Task<bool> ValidCache(JsonObject metadata, CancellationToken token = default)
     {
         try
         {
-            await using var file = new FileStream(Path.Combine(Store.Rules, "ru-blocked.srs"), FileMode.Open, FileAccess.Read, FileShare.Read, 65536, true);
-            return file.Length is > 0 and <= 16 * 1024 * 1024 &&
-                Convert.ToHexString(await SHA256.HashDataAsync(file, token)).Equals(metadata["sha256"]?.ToString(), StringComparison.OrdinalIgnoreCase);
+            await using var file = new FileStream(CachePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 65536, true);
+            if (file.Length is <= 0 or > GeoIpRules.MaxBinaryBytes ||
+                !Convert.ToHexString(await SHA256.HashDataAsync(file, token)).Equals(metadata["sha256"]?.ToString(), StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (metadata["admission"]?.ToString() != AdmissionVersion)
+            {
+                // A matching legacy hash proves integrity, but older versions used different
+                // acceptance limits. Validate the exact same open snapshot before reusing it.
+                file.Position = 0;
+                byte[] binary = GC.AllocateUninitializedArray<byte>((int)file.Length);
+                await file.ReadExactlyAsync(binary, token);
+                _ = await GeoIpRules.Prepare(binary, token);
+            }
+            return true;
         }
         catch (IOException) { return false; }
-    }
-    internal static string[] ParseIpRules(JsonArray rules, CancellationToken token = default)
-    {
-        const int maxTerms = 2_000_000;
-        if (rules.Count is 0 or > maxTerms)
-            throw new InvalidDataException("Пустая или слишком большая таблица IP-подсетей.");
-        var cidrs = new List<string>();
-        foreach (var rule in rules)
-        {
-            token.ThrowIfCancellationRequested();
-            if (rule is not JsonObject fields || fields.Count != 1 || !fields.TryGetPropertyValue("ip_cidr", out var value))
-                throw new InvalidDataException("Некорректная таблица IP-подсетей: разрешено только поле ip_cidr.");
-            // sing-box decompiles a single CIDR as a string and multiple CIDRs as an array.
-            if (value is JsonArray { Count: > 0 } values)
-            {
-                if ((long)cidrs.Count + values.Count > maxTerms)
-                    throw new InvalidDataException("Таблица IP-подсетей превышает допустимое число правил.");
-                foreach (var item in values)
-                    Add(item);
-            }
-            else if (value is JsonValue)
-                Add(value);
-            else
-                throw new InvalidDataException("Некорректное значение ip_cidr: ожидается строка или непустой массив строк.");
-        }
-        return cidrs.ToArray();
-
-        void Add(JsonNode? value)
-        {
-            token.ThrowIfCancellationRequested();
-            if (cidrs.Count >= maxTerms || value is not JsonValue item || !item.TryGetValue<string>(out var text) ||
-                text.Length is 0 or > 64 || !IPNetwork.TryParse(text, out _))
-                throw new InvalidDataException("Некорректная IP-подсеть или превышен допустимый размер таблицы.");
-            cidrs.Add(text);
-        }
+        catch (InvalidDataException) { return false; }
     }
     public static async Task<bool> Update(HttpClient client, CancellationToken cancellationToken = default, IProgress<TransferProgress>? progress = null)
+    {
+        await UpdateGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try { return await UpdateCore(client, cancellationToken, progress).ConfigureAwait(false); }
+        finally { UpdateGate.Release(); }
+    }
+
+    internal static async Task<bool> UpdateCore(HttpClient client, CancellationToken cancellationToken, IProgress<TransferProgress>? progress,
+        int decodedLimit = GeoIpRules.MaxDecodedBytes)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(45));
         var token = deadline.Token;
         if (!client.DefaultRequestHeaders.UserAgent.Any())
             client.DefaultRequestHeaders.UserAgent.ParseAdd("FlowVPN/1.4");
-        var commit = JsonNode.Parse(await BoundedHttp.Download(client, Api, 1024 * 1024, token, progress, "Версия IP-базы"));
+        var commit = JsonNode.Parse(await BoundedHttp.DownloadRule(client, Api, 1024 * 1024, token, progress, "Версия IP-базы"));
         string revision = commit?["sha"]?.ToString() ?? throw new Exception("GitHub не вернул ревизию списка.");
         if (!System.Text.RegularExpressions.Regex.IsMatch(revision, @"\A[0-9a-f]{40}\z"))
             throw new Exception("Некорректная ревизия GitHub.");
@@ -178,33 +182,58 @@ public static class RuleRepository
         if (metadata?["revision"]?.ToString() == revision && await ValidCache(metadata, token))
         {
             metadata["fetched"] = DateTimeOffset.UtcNow.ToString("O");
+            metadata["admission"] = AdmissionVersion;
+            token.ThrowIfCancellationRequested();
             Store.WriteJson(MetaPath, metadata);
             return false;
         }
         string url = $"https://raw.githubusercontent.com/runetfreedom/russia-blocked-geoip/{revision}/srs/ru-blocked.srs";
-        var data = await BoundedHttp.Download(client, url, 16 * 1024 * 1024, token, progress, "IP-база");
+        var data = await BoundedHttp.DownloadRule(client, url, GeoIpRules.MaxBinaryBytes, token, progress, "IP-база");
         progress?.Report(new("IP-база", TransferStage.Verifying));
-        string candidate = Path.Combine(Store.Run, "geoip-" + Guid.NewGuid().ToString("N") + ".srs"), decoded = candidate + ".json";
+        _ = await GeoIpRules.Prepare(data, token, decodedLimit).ConfigureAwait(false);
+        var next = new JsonObject
+        {
+            ["repository"] = Repository, ["url"] = url, ["revision"] = revision, ["fetched"] = DateTimeOffset.UtcNow.ToString("O"),
+            ["bytes"] = data.Length, ["sha256"] = Convert.ToHexString(SHA256.HashData(data)), ["admission"] = AdmissionVersion
+        };
+        token.ThrowIfCancellationRequested();
+        progress?.Report(new("IP-база", TransferStage.Applying));
+        Publish(data, next, token);
+        return true;
+    }
+
+    static void Publish(byte[] data, JsonObject next, CancellationToken token)
+    {
+        string staged = CachePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        string backup = staged + ".bak";
+        string stagedMetadata = staged + ".json";
         try
         {
-            await File.WriteAllBytesAsync(candidate, data, token);
-            await CoreCli.Run(token, "rule-set", "decompile", candidate, "-o", decoded);
-            var parsed = JsonNode.Parse(await File.ReadAllTextAsync(decoded, token));
-            if (parsed is not JsonObject root || root.Any(p => p.Key is not ("version" or "rules")) || root["rules"] is not JsonArray array)
-                throw new Exception("Получен пустой список.");
-            _ = ParseIpRules(array, token);
+            Store.Atomic(staged, data);
+            Store.WriteJson(stagedMetadata, next);
             token.ThrowIfCancellationRequested();
-            progress?.Report(new("IP-база", TransferStage.Applying));
-            Store.Atomic(Path.Combine(Store.Rules, "ru-blocked.srs"), data);
-            Store.WriteJson(MetaPath, new JsonObject { ["repository"] = Repository, ["url"] = url, ["revision"] = revision, ["fetched"] = DateTimeOffset.UtcNow.ToString("O"), ["bytes"] = data.Length, ["sha256"] = Convert.ToHexString(SHA256.HashData(data)) });
-            return true;
+            bool replacing = File.Exists(CachePath);
+            if (replacing) File.Replace(staged, CachePath, backup);
+            else File.Move(staged, CachePath);
+            try
+            {
+                if (File.Exists(MetaPath)) File.Replace(stagedMetadata, MetaPath, null);
+                else File.Move(stagedMetadata, MetaPath);
+            }
+            catch
+            {
+                if (replacing) File.Replace(backup, CachePath, null);
+                else File.Delete(CachePath);
+                throw;
+            }
+            File.Delete(backup);
         }
-        finally { File.Delete(candidate); File.Delete(decoded); }
+        finally { File.Delete(staged); File.Delete(stagedMetadata); }
     }
 }
 public sealed class VpnEngine : IDisposable
 {
-    public IWebProxy? Proxy { get; private set; }
+    internal CoreProxy? Proxy { get; private set; }
     public CoreSnapshot? Snapshot { get; private set; }
     public CoreTrafficSnapshot? Traffic => traffic;
     public string ControlError { get; private set; } = "";
@@ -242,9 +271,10 @@ public sealed class VpnEngine : IDisposable
     void Set(string message) { status = message; Changed?.Invoke(); }
     public HttpClient Client()
     {
-        if (!Running)
+        var proxy = Proxy;
+        if (!Running || proxy == null)
             throw new InvalidOperationException("Сначала подключите VPN, чтобы обновить список через него.");
-        return BoundedHttp.Client(TimeSpan.FromSeconds(35), Proxy);
+        return BoundedHttp.Client(TimeSpan.FromSeconds(35), proxy);
     }
 
     public async Task<bool> Connect(Settings settings, VpnProfile profile, Func<string, CancellationToken, Task<bool>>? prepareModule = null,
@@ -275,7 +305,7 @@ public sealed class VpnEngine : IDisposable
             BrokerClient.EnsureSupported();
             // On reconnect the current tunnel is expected. The broker repeats the
             // conflict and binary checks after confirming the old core's exit.
-            if (!reconnect) CheckForConflictingTunnel();
+            if (!reconnect) ConfigBuilder.CheckForConflictingTunnel();
             var prepared = await PrepareTunnel(settings, profile, prepareModule, token);
             if (prepared == null)
             {
@@ -328,16 +358,14 @@ public sealed class VpnEngine : IDisposable
                     state = await current.Start(plan, token);
                 }
                 token.ThrowIfCancellationRequested();
-                if (!state.Running || state.ProxyPort is < 1 or > 65535 || string.IsNullOrWhiteSpace(state.ProxyUsername) ||
+                if (!state.Running || state.ProcessId <= 0 || state.ProcessCreatedAt <= 0 || state.ProxyPort is < 1 or > 65535 || string.IsNullOrWhiteSpace(state.ProxyUsername) ||
                     state.ProxyUsername.Length > 128 || !BrokerWire.IsNonce(state.ProxyPassword) || string.IsNullOrWhiteSpace(state.InterfaceName))
                     throw new InvalidDataException("Процесс VPN не сообщил действующее подключение.");
                 ActiveProfile = profile.Name;
                 ActiveProfileId = profile.Id;
                 ProxyPort = state.ProxyPort;
-                Proxy = new WebProxy($"socks5://127.0.0.1:{state.ProxyPort}")
-                {
-                    Credentials = new NetworkCredential(state.ProxyUsername, state.ProxyPassword)
-                };
+                Proxy = new CoreProxy(state.ProxyPort, new NetworkCredential(state.ProxyUsername, state.ProxyPassword),
+                    new CoreTcpPeer(state.ProcessId, state.ProcessCreatedAt));
                 UpdateSnapshot(state);
                 // Keep the new broker responsive even if flushing the old log or reaping its transport stalls.
                 _ = WatchState(current, profile.Id, token);
@@ -450,22 +478,6 @@ public sealed class VpnEngine : IDisposable
             throw;
         }
         finally { preparationStatus = null; }
-    }
-
-    static void CheckForConflictingTunnel()
-    {
-        var existingCore = Process.GetProcessesByName("sing-box");
-        try
-        {
-            if (existingCore.Length > 0)
-                throw new InvalidOperationException("Уже работает sing-box. Остановите другой туннель перед подключением.");
-        }
-        finally { foreach (var other in existingCore) other.Dispose(); }
-        bool activeVpn = NetworkInterface.GetAllNetworkInterfaces().Any(n => n.OperationalStatus == OperationalStatus.Up &&
-            System.Text.RegularExpressions.Regex.IsMatch(n.Name + " " + n.Description, "TAP|DCO|OpenVPN|Outline|WireGuard", System.Text.RegularExpressions.RegexOptions.IgnoreCase) &&
-            n.GetIPProperties().UnicastAddresses.Any(a => a.Address.AddressFamily == AddressFamily.InterNetwork && !a.Address.ToString().StartsWith("169.254.")));
-        if (activeVpn)
-            throw new InvalidOperationException("Обнаружен другой активный VPN-адаптер. Отключите OpenVPN Connect / Outline перед запуском.");
     }
 
     void UpdateSnapshot(BrokerState state)

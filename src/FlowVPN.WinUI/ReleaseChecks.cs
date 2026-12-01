@@ -40,7 +40,7 @@ internal static class ReleaseChecks
             }.ToJsonString()
         };
         var outline = new VpnSource { Name = "Fixture", Kind = "Outline", ConnectionJson = new JsonObject { ["type"] = "shadowsocks", ["tag"] = "vpn", ["server"] = "127.0.0.1", ["server_port"] = 23456, ["method"] = "chacha20-ietf-poly1305", ["password"] = "compatibility-test-only", ["domain_resolver"] = "dns-direct" }.ToJsonString() };
-        string ruleJson = Path.Combine(Store.Run, "fixture-rules.json"), decodedRules = Path.Combine(Store.Run, "fixture-rules-decoded.json"), ruleSrs = Path.Combine(Store.Rules, "ru-blocked.srs"), domainRules = DomainRepository.RulePath("ru-blocked"), config = Path.Combine(Store.Run, "compatibility.json");
+        string ruleJson = Path.Combine(Store.Run, "fixture-rules.json"), ruleSrs = RuleRepository.CachePath, domainRules = DomainRepository.RulePath("ru-blocked"), config = Path.Combine(Store.Run, "compatibility.json");
         if (File.Exists(ruleSrs) || File.Exists(domainRules))
             throw new InvalidOperationException("Release checks require a fresh isolated --root; an existing rule set must not be replaced.");
         var passed = new List<string>();
@@ -80,14 +80,13 @@ internal static class ReleaseChecks
             {
                 Store.WriteJson(ruleJson, new JsonObject { ["version"] = 3, ["rules"] = new JsonArray(new JsonObject { ["ip_cidr"] = new JsonArray(networks.Select(value => JsonValue.Create(value)).ToArray()) }) });
                 await CoreCli.Run("rule-set", "compile", "--output", ruleSrs, ruleJson);
-                await CoreCli.Run("rule-set", "decompile", ruleSrs, "-o", decodedRules);
-                var decoded = JsonNode.Parse(await File.ReadAllTextAsync(decodedRules))!["rules"]!.AsArray();
-                Check(RuleRepository.ParseIpRules(decoded).SequenceEqual(networks), "Pinned engine CIDR decompilation preserves " + string.Join(", ", networks));
+                string[] decoded = await GeoIpRules.Prepare(await File.ReadAllBytesAsync(ruleSrs), default);
+                Check(decoded.SequenceEqual(networks), "Pinned engine CIDR decompilation preserves " + string.Join(", ", networks));
             }
             foreach (string invalidRule in new[] { "{\"ip_cidr\":\"192.0.2.0/24\",\"domain\":\"example.com\"}", "{\"ip_cidr\":[]}", "{\"ip_cidr\":42}", "{\"ip_cidr\":[\"not-a-network\"]}" })
             {
                 bool rejected = false;
-                try { RuleRepository.ParseIpRules(new JsonArray(JsonNode.Parse(invalidRule))); }
+                try { GeoIpRules.Parse(System.Text.Encoding.UTF8.GetBytes("{\"rules\":[" + invalidRule + "]}"), default); }
                 catch (InvalidDataException) { rejected = true; }
                 Check(rejected, "IP rule parser rejects unsupported or invalid input " + invalidRule);
             }
@@ -106,6 +105,7 @@ internal static class ReleaseChecks
                     }
             var cacheMetadata = new JsonObject { ["sha256"] = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(ruleSrs))) };
             Check(await RuleRepository.ValidCache(cacheMetadata), "Unchanged GeoIP cache matches its saved hash");
+            await GeoIpAdmissionChecks.Run(Check);
             var alteredRuleSet = File.ReadAllBytes(ruleSrs);
             alteredRuleSet[^1] ^= 1;
             File.WriteAllBytes(ruleSrs, alteredRuleSet);
@@ -168,6 +168,6 @@ internal static class ReleaseChecks
                 Tests = passed
             }, Store.JsonOptions));
         }
-        finally { foreach (string path in new[] { ruleJson, decodedRules, ruleSrs, domainRules, config }) if (File.Exists(path)) File.Delete(path); }
+        finally { foreach (string path in new[] { ruleJson, ruleSrs, domainRules, config }) if (File.Exists(path)) File.Delete(path); }
     }
 }

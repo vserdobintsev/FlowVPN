@@ -1,0 +1,86 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+
+namespace FlowVPN;
+
+internal static class GeoIpAdmissionChecks
+{
+    sealed class Feed(byte[] binary) : HttpMessageHandler
+    {
+        public string Revision { get; set; } = new('a', 40);
+        public byte[] Binary { get; set; } = binary;
+        public int Downloads { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            var response = new HttpResponseMessage(HttpStatusCode.OK);
+            if (request.RequestUri?.Host == "api.github.com")
+                response.Content = new StringContent(new JsonObject { ["sha"] = Revision }.ToJsonString(), Encoding.UTF8, "application/json");
+            else if (request.RequestUri?.AbsolutePath.EndsWith("/srs/ru-blocked.srs", StringComparison.Ordinal) == true)
+            {
+                Downloads++;
+                response.Content = new ByteArrayContent(Binary);
+            }
+            else throw new InvalidOperationException("Unexpected GeoIP fixture request");
+            return Task.FromResult(response);
+        }
+    }
+
+    // Called from the isolated release-check root with a working one-CIDR fixture.
+    internal static async Task Run(Action<bool, string> check)
+    {
+        byte[] good = await File.ReadAllBytesAsync(RuleRepository.CachePath);
+        var original = File.Exists(RuleRepository.MetaPath) ? await File.ReadAllBytesAsync(RuleRepository.MetaPath) : null;
+        string source = Path.Combine(Store.Run, "admission-" + Guid.NewGuid().ToString("N") + ".json");
+        string compiled = source + ".srs";
+        var feed = new Feed(good);
+        using var client = new HttpClient(feed);
+        try
+        {
+            Store.WriteJson(RuleRepository.MetaPath, new JsonObject
+            {
+                ["revision"] = feed.Revision, ["sha256"] = Convert.ToHexString(SHA256.HashData(good))
+            });
+            check(!await RuleRepository.Update(client) && feed.Downloads == 0 && RuleRepository.Metadata()?["admission"] != null,
+                "A compatible legacy GeoIP cache is validated and reused without downloading the asset");
+            byte[] prior = await File.ReadAllBytesAsync(RuleRepository.MetaPath);
+            feed.Revision = new('b', 40);
+            await File.WriteAllTextAsync(source, """{"version":3,"rules":[{"ip_cidr":"198.51.100.0/24"}]}""");
+            await CoreCli.Run("rule-set", "compile", source, "-o", compiled);
+            feed.Binary = await File.ReadAllBytesAsync(compiled);
+            check(!good.SequenceEqual(feed.Binary), "GeoIP update fixture differs from the installed snapshot");
+            bool rejected = false;
+            try { await RuleRepository.UpdateCore(client, default, null, decodedLimit: 8); }
+            catch (InvalidDataException) { rejected = true; }
+            check(rejected && feed.Downloads == 1 &&
+                (await File.ReadAllBytesAsync(RuleRepository.MetaPath)).SequenceEqual(prior) &&
+                (await File.ReadAllBytesAsync(RuleRepository.CachePath)).SequenceEqual(good) &&
+                !Directory.EnumerateFiles(Store.Run, "geoip-*.json").Any(),
+                "Refresh rejects a candidate over the decoded-size budget before replacing the working cache or metadata");
+            bool blocked = false;
+            using (var lockMetadata = new FileStream(RuleRepository.MetaPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                try { await RuleRepository.Update(client); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { blocked = true; }
+            }
+            check(blocked && (await File.ReadAllBytesAsync(RuleRepository.CachePath)).SequenceEqual(good) &&
+                (await File.ReadAllBytesAsync(RuleRepository.MetaPath)).SequenceEqual(prior),
+                "Failure to publish GeoIP metadata restores the working rule bytes");
+            check(await RuleRepository.Update(client) && RuleRepository.Metadata()?["revision"]?.ToString() == feed.Revision &&
+                await RuleRepository.ValidCache(RuleRepository.Metadata()!) &&
+                (await File.ReadAllBytesAsync(RuleRepository.CachePath)).SequenceEqual(feed.Binary),
+                "A candidate within the normal limits is published and can be reused");
+        }
+        finally
+        {
+            File.Delete(source);
+            File.Delete(compiled);
+            Store.Atomic(RuleRepository.CachePath, good);
+            if (original == null) File.Delete(RuleRepository.MetaPath);
+            else Store.Atomic(RuleRepository.MetaPath, original);
+        }
+    }
+}

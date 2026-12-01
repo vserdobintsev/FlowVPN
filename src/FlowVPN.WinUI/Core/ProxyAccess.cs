@@ -11,5 +11,15 @@ public sealed class ProxyAccess
     internal string Username => credential.UserName;
     internal string Password => credential.Password;
     public JsonArray Users() => [new JsonObject { ["username"] = credential.UserName, ["password"] = credential.Password }];
-    public IWebProxy At(int port) => new WebProxy($"socks5://127.0.0.1:{port}") { Credentials = credential };
+}
+
+// Only expose a handler which authenticates the actual TCP peer before SOCKS sends its credentials.
+internal sealed class CoreProxy(int port, NetworkCredential credentials, CoreTcpPeer peer)
+{
+    internal SocketsHttpHandler CreateHandler() => new()
+    {
+        AllowAutoRedirect = false,
+        Proxy = new WebProxy($"socks5://127.0.0.1:{port}") { Credentials = credentials },
+        ConnectCallback = (context, token) => peer.Connect(context.DnsEndPoint, port, token)
+    };
 }

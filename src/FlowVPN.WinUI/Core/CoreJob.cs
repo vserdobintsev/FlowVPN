@@ -30,10 +30,15 @@ internal sealed class CoreJob : IDisposable
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
     IntPtr handle;
-    public CoreJob(Process process)
+    public CoreJob(Process process, nuint memoryLimit = 0)
     {
         handle = CreateJobObject(IntPtr.Zero, null);
         var limits = new ExtendedLimits { Basic = new BasicLimits { Flags = 0x2000 } };
+        if (memoryLimit != 0)
+        {
+            limits.Basic.Flags |= 0x100; // JOB_OBJECT_LIMIT_PROCESS_MEMORY (committed bytes).
+            limits.ProcessMemory = memoryLimit;
+        }
         if (handle == IntPtr.Zero || !SetInformationJobObject(handle, 9, ref limits, (uint)Marshal.SizeOf<ExtendedLimits>()) || !AssignProcessToJobObject(handle, process.Handle))
         {
             var error = Marshal.GetLastWin32Error();

@@ -15,28 +15,47 @@ public sealed class CoreControl : IDisposable
 {
     public const int MaximumConnections = 256;
     readonly HttpClient client;
+    CoreTcpPeer? peer;
     public int Port
     {
         get;
     }
     public string Secret { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     string version = "";
-    public CoreControl(int excludePort = 0)
+    static IPEndPoint AllocateEndpoint(int excludePort)
     {
+        IPEndPoint endpoint;
         do
         {
-            var listener = new TcpListener(IPAddress.Loopback, 0);
+            using var listener = new TcpListener(IPAddress.Loopback, 0) { ExclusiveAddressUse = true };
             listener.Start();
-            Port = ((IPEndPoint)listener.LocalEndpoint).Port;
-            listener.Stop();
-        } while (Port == excludePort);
-        client = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })
+            endpoint = (IPEndPoint)listener.LocalEndpoint;
+        } while (endpoint.Port == excludePort);
+        return endpoint;
+    }
+    public CoreControl(int excludePort = 0) : this(AllocateEndpoint(excludePort)) { }
+    internal CoreControl(IPEndPoint endpoint)
+    {
+        if (!endpoint.Address.Equals(IPAddress.Loopback) || endpoint.Port == 0)
+            throw new ArgumentException("Требуется локальный порт управления.", nameof(endpoint));
+        Port = endpoint.Port;
+        client = new HttpClient(new SocketsHttpHandler
+        {
+            UseProxy = false, AllowAutoRedirect = false,
+            ConnectCallback = (context, token) =>
+                (peer ?? throw new IOException("Движок ещё не запущен.")).Connect(context.DnsEndPoint, Port, token)
+        })
         {
             BaseAddress = new Uri($"http://127.0.0.1:{Port}/"),
             Timeout = TimeSpan.FromSeconds(4),
             MaxResponseContentBufferSize = 4 * 1024 * 1024
         };
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Secret);
+    }
+    internal void Bind(CoreTcpPeer owner)
+    {
+        if (Interlocked.CompareExchange(ref peer, owner, null) != null)
+            throw new InvalidOperationException("Канал управления уже привязан к движку.");
     }
     public JsonObject Configuration() => new()
     {

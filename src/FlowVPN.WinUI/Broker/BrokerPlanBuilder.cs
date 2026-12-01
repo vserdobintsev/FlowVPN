@@ -1,13 +1,11 @@
 using System.Text.Json;
-using System.Text.Json.Nodes;
 
 namespace FlowVPN;
 
 // Runs only in the unelevated UI. The broker receives rule values, never cache paths.
 internal static class BrokerPlanBuilder
 {
-    const int MaxSourceBytes = 32 * 1024 * 1024;
-    const int MaxTerms = 2_000_000;
+    const int MaxTerms = BrokerConfig.MaxRules;
 
     public static async Task<BrokerPlan> Create(Settings settings, VpnProfile profile, CancellationToken token = default, BrokerLocalTransport? transport = null)
     {
@@ -37,17 +35,8 @@ internal static class BrokerPlanBuilder
         DomainCoverage? coverage = null;
         if (plan.BaseEnabled)
         {
-            string candidate = Path.Combine(Store.Run, "broker-rules-" + Guid.NewGuid().ToString("N") + ".srs");
-            string decoded = candidate + ".json";
-            try
-            {
-                byte[] binary = await ReadBounded(Path.Combine(Store.Rules, "ru-blocked.srs"), 16 * 1024 * 1024, token).ConfigureAwait(false);
-                await File.WriteAllBytesAsync(candidate, binary, token).ConfigureAwait(false);
-                await CoreCli.Run(token, "rule-set", "decompile", candidate, "-o", decoded).ConfigureAwait(false);
-                var ips = await ReadRules(decoded, token).ConfigureAwait(false);
-                plan.IpCidrs = RuleRepository.ParseIpRules(ips, token);
-            }
-            finally { File.Delete(candidate); File.Delete(decoded); }
+            byte[] binary = await ReadBounded(RuleRepository.CachePath, GeoIpRules.MaxBinaryBytes, token).ConfigureAwait(false);
+            plan.IpCidrs = await GeoIpRules.Prepare(binary, token).ConfigureAwait(false);
 
             if (categories.Count > 0)
             {
@@ -105,18 +94,9 @@ internal static class BrokerPlanBuilder
         var result = new BrokerDomainRules { Domain = exact.ToArray(), Suffix = suffix.ToArray(), Keyword = keywords.ToArray(), Regex = expressions.ToArray() };
         return (result, new DomainCoverage(suffix, result.Keyword, exact.Count + expressions.Count));
     }
-    static async Task<JsonArray> ReadRules(string path, CancellationToken token)
+    internal static async Task<byte[]> ReadBounded(string path, int limit, CancellationToken token)
     {
-        var data = await ReadBounded(path, MaxSourceBytes, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
-        var json = JsonNode.Parse(data, documentOptions: new JsonDocumentOptions { MaxDepth = 8 });
-        token.ThrowIfCancellationRequested();
-        if (json is not JsonObject root || root.Any(p => p.Key is not ("version" or "rules")) || root["rules"] is not JsonArray rules || rules.Count == 0)
-            throw new InvalidDataException("Некорректная локальная база. Загрузите её заново в настройках.");
-        return rules;
-    }
-    static async Task<byte[]> ReadBounded(string path, int limit, CancellationToken token)
-    {
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 65536, true);
         if (stream.Length is <= 0 || stream.Length > limit)
             throw new InvalidDataException("Локальная база пуста или превышает допустимый размер.");

@@ -52,6 +52,7 @@ internal sealed class BrokerState
 {
     public bool Running { get; set; }
     public int ProcessId { get; set; }
+    public long ProcessCreatedAt { get; set; }
     public CoreSnapshot? Snapshot { get; set; }
     public string ControlError { get; set; } = "";
     public string[] Logs { get; set; } = [];

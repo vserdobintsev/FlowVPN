@@ -16,14 +16,14 @@ internal static class UpdateChecks
             return Task.FromResult(response);
         }
     }
-    sealed class RedirectHandler : HttpMessageHandler
+    sealed class RedirectHandler(string target = "http://example.test/unsafe") : HttpMessageHandler
     {
         public int Requests;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Requests++;
             var result = new HttpResponseMessage(HttpStatusCode.Redirect);
-            result.Headers.Location = new Uri("http://example.test/unsafe");
+            result.Headers.Location = new Uri(target);
             return Task.FromResult(result);
         }
     }
@@ -181,6 +181,15 @@ internal static class UpdateChecks
                 throw new Exception("Cancelled transfer continued");
             }
             catch (OperationCanceledException) { passed.Add("Download cancellation respected"); }
+        }
+        foreach (var target in new[] { "https://elsewhere.invalid/data", "https://raw.githubusercontent.com/other-publisher/rules/main/data" })
+        {
+            using var redirect = new RedirectHandler(target);
+            using var local = new HttpClient(redirect);
+            bool rejected = false;
+            try { await BoundedHttp.DownloadRule(local, "https://raw.githubusercontent.com/runetfreedom/russia-blocked-geosite/main/data", 32, default, null, "Test"); }
+            catch (InvalidDataException) { rejected = true; }
+            Check(rejected && redirect.Requests == 1, "Built-in rule downloads stop before requesting a redirected resource");
         }
         using (var handler = new RedirectHandler())
         using (var client = new HttpClient(handler))

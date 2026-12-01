@@ -76,6 +76,18 @@ internal static class ManualConnectionChecks
         var source = Importers.OpenVpnText(config, "Standalone OpenVPN");
         check(source.Name == "Standalone OpenVPN" && source.Kind == "OpenVPN" && BrokerConfig.Source(source.Kind, source.ConnectionJson)["type"]!.ToString() == "openvpn-client", "Standalone OpenVPN text produces the broker's closed source schema");
         check(Importers.OpenVpnText("ca [inline]\ncert [inline]\nkey [inline]\n" + config).Fingerprint == source.Fingerprint, "OpenVPN text supports explicit inline material markers");
+        string remotes = string.Concat(Enumerable.Repeat("remote example.test 443\n", OpenVpnSyntax.MaxRemotes - 1));
+        var boundary = Importers.OpenVpnText(remotes + config);
+        check(BrokerConfig.Source(boundary.Kind, boundary.ConnectionJson)["servers"]!.AsArray().Count == OpenVpnSyntax.MaxRemotes,
+            "OpenVPN import and broker agree at the remote limit");
+        Reject(() => Importers.OpenVpnText("remote example.test 443\n" + remotes + config), "OpenVPN import rejects the first excess remote");
+        Reject(() => Importers.OpenVpnText("data-ciphers " + string.Join(':', Enumerable.Repeat("AES-256-GCM", OpenVpnSyntax.MaxCiphers + 1)) + "\n" + config),
+            "OpenVPN import enforces the cipher limit before creating its array");
+        Reject(() => Importers.OpenVpnText("setenv " + string.Concat(Enumerable.Repeat("x ", 130)) + "\n" + config), "OpenVPN tokenization bounds arguments per directive");
+        bool parseCanceled = false;
+        try { Importers.OpenVpnText(config, token: new CancellationToken(true)); }
+        catch (OperationCanceledException) { parseCanceled = true; }
+        check(parseCanceled, "OpenVPN parsing honors cancellation");
         Reject(() => Importers.OpenVpnText(""), "OpenVPN text rejects an empty input");
         Reject(() => Importers.OpenVpnText(new string('x', 4 * 1024 * 1024 + 1)), "OpenVPN text bounds its input size");
         Reject(() => Importers.OpenVpnText(config.Replace(privateKey, "")), "OpenVPN text requires inline private-key material");

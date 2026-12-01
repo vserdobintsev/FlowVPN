@@ -31,7 +31,8 @@ internal static class ResumableDownload
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
         if (maxBytes > 128 * 1024 * 1024 || exactBytes is <= 0 || exactBytes > maxBytes ||
             sha256.Length != 64 || !sha256.All(Uri.IsHexDigit)) throw new InvalidDataException("Некорректные ограничения загрузки.");
-        BoundedHttp.Https(url);
+        var original = BoundedHttp.Https(url);
+        validateUri?.Invoke(original);
         await gate.WaitAsync(token).ConfigureAwait(false);
         try
         {

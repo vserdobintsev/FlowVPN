@@ -4,7 +4,6 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 
 namespace FlowVPN;
 
@@ -14,49 +13,36 @@ public static class Importers
     const int MaxAccessKeyLength = 65536;
     public static IReadOnlyList<string> ShadowsocksMethods { get; } = Array.AsReadOnly<string>(
         ["chacha20-ietf-poly1305", "aes-128-gcm", "aes-256-gcm", "2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305"]);
-    static readonly TimeSpan ParseTimeout = TimeSpan.FromMilliseconds(250);
-    static string ReadMaterial(string path)
+    static string ReadMaterial(string path, int maxBytes)
     {
         if (!LocalPathPolicy.TryFile(path, out string full))
             throw new InvalidDataException("Импортируйте профиль и ключи из существующих локальных файлов. Сетевые пути и ссылки на них не поддерживаются.");
         using var stream = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (stream.Length > MaxOpenVpnBytes)
+        if (stream.Length > maxBytes)
             throw new InvalidDataException("Файл OpenVPN больше допустимого размера.");
         using var reader = new StreamReader(stream);
         return reader.ReadToEnd();
     }
     static JsonArray Arr(IEnumerable<string> values) => new(values.Select(x => JsonValue.Create(x)).ToArray());
-    public static VpnSource OpenVpn(string path)
+    public static VpnSource OpenVpn(string path, CancellationToken token = default)
     {
-        var raw = ReadMaterial(path);
-        return ParseOpenVpn(raw, path, Path.GetDirectoryName(Path.GetFullPath(path))!);
+        token.ThrowIfCancellationRequested();
+        var raw = ReadMaterial(path, MaxOpenVpnBytes);
+        return OpenVpnFileText(raw, path, null, token);
     }
-    public static VpnSource OpenVpnText(string raw, string? name = null) =>
-        ParseOpenVpn(raw, "OpenVPN · вставленный текст", null, name);
+    internal static VpnSource OpenVpnFileText(string raw, string path, string? name, CancellationToken token) =>
+        ParseOpenVpn(raw, path, Path.GetDirectoryName(Path.GetFullPath(path))!, name, token);
+    public static VpnSource OpenVpnText(string raw, string? name = null, CancellationToken token = default) =>
+        ParseOpenVpn(raw, "OpenVPN · вставленный текст", null, name, token);
 
-    static VpnSource ParseOpenVpn(string raw, string origin, string? materialBaseDirectory, string? name = null)
+    static VpnSource ParseOpenVpn(string raw, string origin, string? materialBaseDirectory, string? name, CancellationToken token)
     {
-        if (string.IsNullOrWhiteSpace(raw) || raw.Length > MaxOpenVpnBytes || Encoding.UTF8.GetByteCount(raw) > MaxOpenVpnBytes)
+        token.ThrowIfCancellationRequested();
+        if (raw is null || raw.Length > MaxOpenVpnBytes || string.IsNullOrWhiteSpace(raw) || Encoding.UTF8.GetByteCount(raw) > MaxOpenVpnBytes)
             throw new InvalidDataException("Вставьте непустую конфигурацию OpenVPN размером не больше 4 МиБ.");
         var blocks = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (Match m in Regex.Matches(raw, @"<([\w-]+)>\s*([\s\S]*?)\s*</\1>", RegexOptions.None, ParseTimeout))
-            blocks[m.Groups[1].Value] = m.Groups[2].Value + "\n";
-        string plain = Regex.Replace(raw, @"<([\w-]+)>[\s\S]*?</\1>", "", RegexOptions.None, ParseTimeout);
         var directives = new Dictionary<string, List<string[]>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var line in plain.Split('\n'))
-        {
-            var t = line.Trim();
-            if (t.Length == 0 || t.StartsWith('#') || t.StartsWith(';'))
-                continue;
-            var parts = OpenVpnSyntax.Tokens(t);
-            if (parts.Length == 0)
-                continue;
-            if (parts[0].StartsWith("--", StringComparison.Ordinal))
-                parts[0] = parts[0][2..];
-            if (!directives.ContainsKey(parts[0]))
-                directives[parts[0]] = [];
-            directives[parts[0]].Add(parts[1..]);
-        }
+        OpenVpnSyntax.Read(raw, blocks, directives, token);
         string Value(string key, string fallback = "") => directives.TryGetValue(key, out var list) ? list.Last().FirstOrDefault() ?? fallback : fallback;
         string Material(string key)
         {
@@ -69,7 +55,9 @@ public static class Importers
             var f = Value(key);
             if (f.Length == 0)
                 throw new Exception($"В OpenVPN-профиле отсутствует {key}.");
-            return ReadMaterial(Path.GetFullPath(f, materialBaseDirectory));
+            token.ThrowIfCancellationRequested();
+            var material = ReadMaterial(Path.GetFullPath(f, materialBaseDirectory), 4 * OpenVpnSyntax.MaxMaterialChars);
+            return material.Length <= OpenVpnSyntax.MaxMaterialChars ? material : throw OpenVpnSyntax.Limit();
         }
         var blocked = new[] { "tls-auth", "tls-crypt", "tls-crypt-v2", "auth-user-pass", "pkcs12", "secret", "http-proxy", "socks-proxy", "compress", "comp-lzo", "script-security", "up", "down", "plugin", "remote-random-hostname", "tls-verify", "route-up", "route-pre-down", "tls-remote", "verify-hash", "crl-verify", "remote-cert-ku", "remote-cert-eku", "tls-cipher", "tls-ciphersuites", "tls-version-min", "tls-version-max", "peer-fingerprint", "tls-cert-profile", "tls-groups", "ecdh-curve", "ns-cert-type", "capath", "config", "connection", "tls-export-cert", "ipchange", "x509-username-field", "compat-mode" };
         var unsupported = blocked.Where(k => directives.ContainsKey(k) || blocks.ContainsKey(k)).ToArray();
@@ -95,7 +83,7 @@ public static class Importers
         var key = Material("key");
         if (key.Contains("ENCRYPTED"))
             throw new Exception("Нужен профиль с незашифрованным клиентским ключом; пароль ключа не поддерживается.");
-        var tls = new JsonObject { ["certificate"] = Arr([ca]), ["client_certificate"] = Arr([cert]), ["client_key"] = Arr([key]), ["remote_certificate_tls"] = "server" };
+        var tls = new JsonObject { ["certificate"] = Arr([""]), ["client_certificate"] = Arr([""]), ["client_key"] = Arr([""]), ["remote_certificate_tls"] = "server" };
         if (directives.TryGetValue("verify-x509-name", out var verify))
         {
             var arguments = verify[^1];
@@ -111,10 +99,24 @@ public static class Importers
         var cipher = Value("data-ciphers-fallback", Value("cipher"));
         if (cipher != "")
             endpoint["data_ciphers_fallback"] = cipher;
-        if (Value("data-ciphers") != "")
-            endpoint["data_ciphers"] = Arr(Value("data-ciphers").Split(':'));
+        var ciphers = Value("data-ciphers");
+        if (ciphers.Length > 0)
+        {
+            if (ciphers.AsSpan().Count(':') >= OpenVpnSyntax.MaxCiphers) throw OpenVpnSyntax.Limit();
+            endpoint["data_ciphers"] = Arr(ciphers.Split(':'));
+        }
         if (Value("auth") != "")
             endpoint["auth"] = Value("auth");
+        token.ThrowIfCancellationRequested();
+        // The default JSON encoder emits ASCII. Check escaped PEM sizes before building the final string.
+        int size = endpoint.ToJsonString().Length;
+        foreach (var (field, material) in new[] { ("certificate", ca), ("client_certificate", cert), ("client_key", key) })
+        {
+            size += JsonEncodedText.Encode(material).EncodedUtf8Bytes.Length;
+            if (size > OpenVpnSyntax.MaxConfigurationSize) throw OpenVpnSyntax.Limit();
+            tls[field]![0] = material;
+        }
+        token.ThrowIfCancellationRequested();
         string configuration = endpoint.ToJsonString();
         return new()
         {
