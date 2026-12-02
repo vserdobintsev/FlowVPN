@@ -66,7 +66,18 @@ internal sealed partial class FluentWindow
                 AgentView<ScrollViewer>("AttachmentTray").Visibility == Visibility.Visible &&
                 AutomationProperties.GetName((Button)firstTile.Children[0]).Contains(pasted.Name, StringComparison.Ordinal),
                 "Picked and pasted images have visible, labelled thumbnails that survive status refresh");
-            await CaptureElement(AgentView<Border>("ComposerSurface"), "agent-image-attachments");
+            var previousTheme = root.RequestedTheme;
+            try
+            {
+                foreach (var theme in new[] { ElementTheme.Light, ElementTheme.Dark })
+                {
+                    root.RequestedTheme = theme;
+                    root.UpdateLayout();
+                    await Task.Delay(180);
+                    await CaptureElement(agentPane!, "agent-image-attachments-" + theme.ToString().ToLowerInvariant());
+                }
+            }
+            finally { root.RequestedTheme = previousTheme; }
             var remove = new ButtonAutomationPeer((Button)firstTile.Children[1]);
             ((IInvokeProvider)remove.GetPattern(PatternInterface.Invoke)).Invoke();
             while (agentAttachments.Count == 2) await Task.Delay(10, timeout.Token);
@@ -75,7 +86,7 @@ internal sealed partial class FluentWindow
 
             using var rawPng = new MemoryStream(pasted.Image.Bytes).AsRandomAccessStream();
             var pngOnly = new DataPackage();
-            pngOnly.SetData("PNG", RandomAccessStreamReference.CreateFromStream(rawPng));
+            pngOnly.SetData("PNG", rawPng);
             await TryPasteAgentImage(pngOnly.GetView())!;
             var explorer = new DataPackage();
             explorer.SetStorageItems([await Windows.Storage.StorageFile.GetFileFromPathAsync(path)]);

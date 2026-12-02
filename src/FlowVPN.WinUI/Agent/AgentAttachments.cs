@@ -131,14 +131,22 @@ internal sealed partial class FluentWindow
             return AddAgentAttachment(async token =>
             {
                 object data = bitmap ? await content.GetBitmapAsync().AsTask(token) : await content.GetDataAsync("PNG").AsTask(token);
+                const string name = "Изображение из буфера.png";
+                if (data is IRandomAccessStream borrowed)
+                {
+                    // Some clipboard owners expose a seekable stream that cannot be cloned.
+                    // The DataPackage retains this instance for subsequent paste gestures.
+                    ulong position = borrowed.Position;
+                    try { return await AgentAttachment.ReadImage(borrowed, name, clipboard: true, token); }
+                    finally { borrowed.Seek(position); }
+                }
                 using var stream = data switch
                 {
                     IRandomAccessStreamReference reference => await reference.OpenReadAsync().AsTask(token),
-                    IRandomAccessStream random => random.CloneStream(),
                     IBuffer buffer when buffer.Length <= 5 * 1024 * 1024 => BufferedPng(buffer),
                     _ => throw new InvalidDataException("Не удалось прочитать изображение из буфера.")
                 };
-                return await AgentAttachment.ReadImage(stream, "Изображение из буфера.png", clipboard: true, token);
+                return await AgentAttachment.ReadImage(stream, name, clipboard: true, token);
             }, image: true);
         }
         if (fileDropNames == null || !content.Contains(StandardDataFormats.StorageItems)) return null;
@@ -310,7 +318,9 @@ internal sealed partial class FluentWindow
             return;
         }
         if (file.Image == null) return;
+        int draft = attachmentDraft;
         var bitmap = await AttachmentBitmap(file.Image, 900);
+        if (draft != attachmentDraft || windowClosed || agentPane == null || !agentAttachments.Contains(file)) return;
         await Dialog(file.Name, new Image { Source = bitmap, MaxHeight = 340 }, "Закрыть", false, fromAgentChat: true);
     }
 }
