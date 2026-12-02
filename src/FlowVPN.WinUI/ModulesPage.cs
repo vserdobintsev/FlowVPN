@@ -48,6 +48,7 @@ internal sealed partial class FluentWindow
         }
         if (moduleCards.Count == 0)
             body.Children.Add(new TextBlock { Text = "Для этой версии пока нет дополнительных модулей.", TextWrapping = TextWrapping.Wrap });
+        body.Children.Add(CreateAgentModuleCard());
         moduleManager.Changed += ModuleManagerChanged;
         _ = Operation(OperationKind.Module);
     }

@@ -54,8 +54,10 @@ internal sealed record CoreTcpPeer(int ProcessId, long CreatedAt)
         while (true)
         {
             token.ThrowIfCancellationRequested();
-            if (process.HasExited) throw new IOException("Движок завершился до открытия локальных портов.");
-            if (TcpOwners.OwnsListeners(ProcessId, controlPort, proxyPort)) return;
+            var listeners = TcpOwners.InspectListeners(ProcessId, controlPort, proxyPort);
+            if (listeners == TcpOwners.Listeners.Conflict) throw new CorePortConflictException();
+            if (process.HasExited) throw new CoreExitedBeforeReadyException();
+            if (listeners == TcpOwners.Listeners.Ready) return;
             if (Stopwatch.GetElapsedTime(started) >= TimeSpan.FromSeconds(12))
                 throw new IOException("Движок не открыл локальные порты вовремя.");
             await Task.Delay(80, token).ConfigureAwait(false);
@@ -74,6 +76,9 @@ internal sealed record CoreTcpPeer(int ProcessId, long CreatedAt)
     [return: MarshalAs(UnmanagedType.Bool)]
     static extern bool GetExitCodeProcess(SafeProcessHandle handle, out uint exitCode);
 }
+
+internal sealed class CorePortConflictException() : IOException("Один из локальных портов VPN уже занят.") { }
+internal sealed class CoreExitedBeforeReadyException(Exception? inner = null) : IOException("Движок завершился до открытия локальных портов.", inner) { }
 
 internal static class TcpOwners
 {
@@ -99,7 +104,9 @@ internal static class TcpOwners
         });
     }
 
-    public static bool OwnsListeners(int pid, int controlPort, int proxyPort)
+    internal enum Listeners { Pending, Ready, Conflict }
+
+    public static Listeners InspectListeners(int pid, int controlPort, int proxyPort)
     {
         uint control = WirePort(controlPort), proxy = WirePort(proxyPort);
         return ReadTable(3 /* TCP_TABLE_OWNER_PID_LISTENER */, rows =>
@@ -107,12 +114,15 @@ internal static class TcpOwners
             bool hasControl = false, hasProxy = false;
             foreach (var row in rows)
             {
-                if (row.Pid != pid || row.State != 2 || row.LocalAddress != Loopback) continue;
-                hasControl |= (ushort)row.LocalPort == control;
-                hasProxy |= (ushort)row.LocalPort == proxy;
-                if (hasControl && hasProxy) return true;
+                if (row.State != 2 || (row.LocalAddress != Loopback && row.LocalAddress != 0)) continue;
+                uint port = (ushort)row.LocalPort;
+                if (port != control && port != proxy) continue;
+                if (row.Pid != pid) return Listeners.Conflict;
+                if (row.LocalAddress != Loopback) continue;
+                hasControl |= port == control;
+                hasProxy |= port == proxy;
             }
-            return false;
+            return hasControl && hasProxy ? Listeners.Ready : Listeners.Pending;
         });
     }
 

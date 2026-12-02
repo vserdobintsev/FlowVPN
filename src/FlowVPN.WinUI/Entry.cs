@@ -6,6 +6,10 @@ namespace FlowVPN;
 internal static class Entry
 {
     public static bool Preview, VisualTest, ReleaseUiTest, VerificationFailed, Startup;
+#if FLOWVPN_AGENT_DEV
+    internal static bool AgentLab, AgentLabVerify, AgentLabRestore, AgentLabOverviewSweep;
+    static bool agentLabRootReady;
+#endif
 #if !FLOWVPN_PACKAGE
     internal static bool TrayPerformanceTest;
     internal static int AppCardCount { get; private set; }
@@ -43,6 +47,10 @@ internal static class Entry
         // The privileged entry point must never initialize user storage or WinUI.
         if (args.Contains("--broker"))
             return BrokerHost.Run(args);
+#if FLOWVPN_AGENT_DEV && !FLOWVPN_PACKAGE
+        if (args.Contains("--agent-contract-checks"))
+            return AgentLabIsolation.RunContracts(args).GetAwaiter().GetResult();
+#endif
         bool releaseTests = args.Contains("--release-self-test") || args.Contains("--self-test");
         bool performance = args.Contains("--performance-test");
         bool updateTests = args.Contains("--update-self-test") || releaseTests;
@@ -65,6 +73,23 @@ internal static class Entry
         try
         {
             ConfigureRoot(args);
+#if FLOWVPN_AGENT_DEV
+            AgentLab = args.Contains("--agent-lab");
+            AgentLabRestore = args.Contains("--verify-chat-restore");
+            AgentLabOverviewSweep = args.Contains("--verify-overview-sweep");
+            if (AgentLabOverviewSweep && (!AgentLab || !args.Contains("--root") || args.Contains("--verify-agent") || AgentLabRestore ||
+                Directory.Exists(Store.Root) && Directory.EnumerateFileSystemEntries(Store.Root).Any()))
+                return 1;
+            if (AgentLabRestore && (!AgentLab || !args.Contains("--root") || args.Contains("--verify-agent") ||
+                !File.Exists(Path.Combine(Store.Data, AgentLabIsolation.RestoreManifest))))
+                return 1;
+            AgentLabVerify = AgentLab && (args.Contains("--verify-agent") || AgentLabRestore || AgentLabOverviewSweep);
+            if (AgentLab)
+            {
+                AgentLabIsolation.Prepare(args);
+                agentLabRootReady = true;
+            }
+#endif
             VisualTest = args.Contains("--visual-test");
 #if !FLOWVPN_PACKAGE
             TrayPerformanceTest = VisualTest && args.Contains("--measure-tray");
@@ -82,6 +107,10 @@ internal static class Entry
 #endif
             ReleaseUiTest = args.Contains("--release-ui-test");
             Preview = args.Contains("--preview") || VisualTest || File.Exists(Path.Combine(Store.Root, "preview-only.flag"));
+#if FLOWVPN_AGENT_DEV
+            Preview |= AgentLab;
+            ReleaseUiTest |= AgentLabVerify;
+#endif
             bool refreshBase = args.Contains("--refresh-base");
             bool utility = updateTests || refreshBase || performance;
 #if FLOWVPN_PACKAGE
@@ -96,15 +125,29 @@ internal static class Entry
             {
                 string instance = VisualTest || ReleaseUiTest ? "-test-" + Environment.ProcessId
                     : Preview && args.Contains("--root") ? "-preview-" + Store.Hash(Path.TrimEndingDirectorySeparator(Store.Root).ToUpperInvariant()) : "";
+#if FLOWVPN_AGENT_DEV
+                if (AgentLab)
+                {
+                    Startup = false;
+                    instance = "-agentdev-" + Store.Hash(Path.TrimEndingDirectorySeparator(Store.Root).ToUpperInvariant());
+                }
+#endif
                 singleton = new Mutex(true, "Local\\FlowVPN-Fluent-" + Environment.UserName + instance, out bool first);
                 if (!first)
                 {
                     if (!Startup)
+#if FLOWVPN_AGENT_DEV
+                        if (AgentLabVerify) return 1;
+                        else
+#endif
                         System.Windows.Forms.MessageBox.Show("FlowVPN уже запущен. Откройте его значок в трее.", "FlowVPN");
                     return 0;
                 }
             }
             Store.Init();
+#if FLOWVPN_AGENT_DEV
+            if (AgentLab && !AgentLabRestore) AgentLabBootstrap.Initialize();
+#endif
             // Older releases generated a plaintext runtime file in user storage.
             // The broker never reads it; remove only this obsolete generated file.
             if (!utility)
@@ -148,7 +191,28 @@ internal static class Entry
             Application.Start(init => { try { File.AppendAllText(Path.Combine(Store.Data, "winui-startup-trace.txt"), "Application callback\n"); var queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread(); SynchronizationContext.SetSynchronizationContext(new Microsoft.UI.Dispatching.DispatcherQueueSynchronizationContext(queue)); _ = new FluentApp(); } catch (Exception e) { File.WriteAllText(Path.Combine(Store.Data, "winui-initialize-error.txt"), e.ToString()); throw; } });
             return VerificationFailed ? 1 : 0;
         }
-        catch (Exception e) { try { Directory.CreateDirectory(Store.Data); File.WriteAllText(Path.Combine(Store.Data, "startup-error-winui.txt"), e.ToString()); } catch { } if (!args.Contains("--self-test") && !args.Contains("--update-self-test") && !args.Contains("--release-self-test") && !args.Contains("--refresh-base") && !args.Contains("--visual-test") && !args.Contains("--release-ui-test") && !args.Contains("--performance-test")) System.Windows.Forms.MessageBox.Show(e.Message, "FlowVPN"); return 1; }
+        catch (Exception e)
+        {
+#if FLOWVPN_AGENT_DEV
+            if (AgentLab && !agentLabRootReady)
+            {
+                if (!AgentLabVerify) System.Windows.Forms.MessageBox.Show(e.Message, "FlowVPN AgentDev");
+                return 1;
+            }
+#endif
+            try
+            {
+                Directory.CreateDirectory(Store.Data);
+                File.WriteAllText(Path.Combine(Store.Data, "startup-error-winui.txt"), e.ToString());
+            }
+            catch { }
+            bool unattended = updateTests || performance || args.Any(value => value is "--refresh-base" or "--visual-test" or "--release-ui-test");
+#if FLOWVPN_AGENT_DEV
+            unattended |= AgentLabVerify;
+#endif
+            if (!unattended) System.Windows.Forms.MessageBox.Show(e.Message, "FlowVPN");
+            return 1;
+        }
         finally { singleton?.Dispose(); }
     }
 }

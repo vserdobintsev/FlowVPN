@@ -62,6 +62,7 @@ internal sealed class ModuleProcess : IAsyncDisposable, IDisposable
                 WorkingDirectory = Path.GetDirectoryName(lease.ExecutablePath)!
             };
             // Secrets travel only through an inherited anonymous pipe, never the command line or disk.
+            RestrictEnvironment(start);
             process = Process.Start(start) ?? throw new InvalidOperationException("Не удалось запустить модуль Outline.");
             process.StandardInput.NewLine = "\n";
             job = new CoreJob(process);
@@ -93,6 +94,13 @@ internal sealed class ModuleProcess : IAsyncDisposable, IDisposable
             }
             throw;
         }
+    }
+
+    internal static void RestrictEnvironment(ProcessStartInfo start)
+    {
+        string[] allowed = ["SystemRoot", "WINDIR", "TEMP", "TMP"];
+        foreach (string name in start.Environment.Keys.ToArray())
+            if (!allowed.Contains(name, StringComparer.OrdinalIgnoreCase)) start.Environment.Remove(name);
     }
 
     internal static async Task<int> ReadReady(Stream input, CancellationToken token)

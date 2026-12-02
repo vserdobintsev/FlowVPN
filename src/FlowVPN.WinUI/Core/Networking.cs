@@ -247,6 +247,7 @@ public sealed class VpnEngine : IDisposable
     string? preparationStatus;
     public string? ActiveProfile { get; private set; }
     public string? ActiveProfileId { get; private set; }
+    internal string? AppliedRoutingStamp { get; private set; }
     public int ProxyPort { get; private set; }
     public event Action? Changed;
     public event Action? TrafficChanged;
@@ -363,6 +364,7 @@ public sealed class VpnEngine : IDisposable
                     throw new InvalidDataException("Процесс VPN не сообщил действующее подключение.");
                 ActiveProfile = profile.Name;
                 ActiveProfileId = profile.Id;
+                AppliedRoutingStamp = AgentRoutingStamp.From(settings, profile);
                 ProxyPort = state.ProxyPort;
                 Proxy = new CoreProxy(state.ProxyPort, new NetworkCredential(state.ProxyUsername, state.ProxyPassword),
                     new CoreTcpPeer(state.ProcessId, state.ProcessCreatedAt));
@@ -701,6 +703,7 @@ public sealed class VpnEngine : IDisposable
         running = false;
         ActiveProfile = null;
         ActiveProfileId = null;
+        AppliedRoutingStamp = null;
         Proxy = null;
         ProxyPort = 0;
         Snapshot = null;

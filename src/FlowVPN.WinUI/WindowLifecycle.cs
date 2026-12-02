@@ -43,6 +43,8 @@ internal sealed partial class FluentWindow
         engine.WindowHidden = inTray;
         if (inTray)
         {
+            activeAgentDialog?.Hide();
+            DismissAgentPermission();
             trafficTimer.Stop();
             // Keep scheduled updates alive without waking the UI every four seconds.
             timer.Interval = TimeSpan.FromMinutes(1);
@@ -151,7 +153,14 @@ internal sealed partial class FluentWindow
                 else
 #endif
                 if (Entry.ReleaseUiTest)
+#if FLOWVPN_AGENT_DEV
+                    if (Entry.AgentLabRestore) await VerifyAgentChatRestore();
+                    else if (Entry.AgentLabOverviewSweep) await VerifyAgentOverviewSweep();
+                    else if (Entry.AgentLabVerify) await VerifyAgentDevelopmentBuild();
+                    else await ReleaseUiChecks();
+#else
                     await ReleaseUiChecks();
+#endif
                 else
                     await VisualChecks();
             }
@@ -188,6 +197,7 @@ internal sealed partial class FluentWindow
         DisposeOperations();
         DisposeProfileSets();
         DisposeModules();
+        DisposeAgent();
         DisposeTraffic();
         timer.Stop();
         engine.Changed -= EngineChanged;
@@ -219,6 +229,7 @@ internal sealed partial class FluentWindow
                 lowMemoryObserved = low;
             }
             if (!inTray) UpdateState();
+            ScheduleAgentCatalog();
             await BackgroundAppUpdate();
             if (windowClosed)
                 return;

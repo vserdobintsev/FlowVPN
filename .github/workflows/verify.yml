@@ -105,6 +105,36 @@ jobs:
           $options=@{Unsigned=$true}
           if($env:BUILD_MODE -eq 'Preview'){$options.Preview=$true}
           ./src/FlowVPN.WinUI/Build-MSIX.ps1 @options
+      - name: Проверить изоляцию лаборатории в Release и AgentDev
+        if: matrix.mode == 'Release'
+        shell: pwsh
+        run: |
+          $target = 'net11.0-windows10.0.26100.0/win-x64'
+          $bin = './src/FlowVPN.WinUI/bin'
+          ./tools/Test-AgentBuildBoundary.ps1 -AssemblyDirectory "$bin/Release/$target"
+          dotnet build ./src/FlowVPN.WinUI/FlowVPN.WinUI.csproj -c AgentDev --no-restore
+          if ($LASTEXITCODE -ne 0) { throw 'AgentDev build failed' }
+          ./tools/Test-AgentBuildBoundary.ps1 -AssemblyDirectory "$bin/AgentDev/$target" -ExpectDevelopment
+      - name: Проверить каталог и сценарии агента без окна и VPN
+        if: matrix.mode == 'Release'
+        timeout-minutes: 4
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP ('FlowVPN-AgentContracts-' + [guid]::NewGuid().ToString('N'))
+          $exe = Resolve-Path './src/FlowVPN.WinUI/bin/AgentDev/net11.0-windows10.0.26100.0/win-x64/FlowVPN.exe'
+          $start = [Diagnostics.ProcessStartInfo]::new($exe.ProviderPath)
+          $start.UseShellExecute = $false
+          $start.CreateNoWindow = $true
+          $start.RedirectStandardError = $true
+          foreach ($arg in @('--agent-contract-checks', '--root', $dir)) { $start.ArgumentList.Add($arg) }
+          $process = [Diagnostics.Process]::Start($start)
+          try {
+            $errors = $process.StandardError.ReadToEndAsync()
+            if (!$process.WaitForExit(120000)) { $process.Kill($true); throw 'Agent contract checks timed out' }
+            if ($process.ExitCode -ne 0) { throw ("Agent contract checks failed: " + $errors.GetAwaiter().GetResult()) }
+          } finally { $process.Dispose() }
+          $result = Get-Content -LiteralPath (Join-Path $dir 'agent-contract-checks.json') -Raw | ConvertFrom-Json
+          if (!$result.catalog -or !$result.providers -or !$result.scenarios) { throw 'Missing completed agent contract checks' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: FlowVPN-${{ matrix.mode }}-verification

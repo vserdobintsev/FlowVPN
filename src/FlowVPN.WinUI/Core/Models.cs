@@ -49,8 +49,16 @@ public sealed class VpnProfile
     public List<string> Domains { get; set; } = [];
     public override string ToString() => Name;
 }
+public enum AgentPermissionMode { Ask, Read, Full }
+
 public sealed class Settings
 {
+    public bool AgentEnabled { get; set; }
+    public AgentPermissionMode AgentPermissions { get; set; } = AgentPermissionMode.Ask;
+    public bool? AgentPaneOpen { get; set; }
+    public bool AgentPaneCompact { get; set; }
+    public double? AgentPaneWidth { get; set; }
+    public string AgentHostId { get; set; } = "";
     public UpdatePreferences Updates { get; set; } = new();
     public int Version { get; set; } = 1;
     public string BaseDomainCategory { get; set; } = "ru-blocked";

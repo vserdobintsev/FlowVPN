@@ -14,6 +14,7 @@ internal sealed class Motion : IDisposable
     readonly Dictionary<FrameworkElement, Storyboard> active = [];
     readonly bool supportsChangeEvent = Windows.Foundation.Metadata.ApiInformation.IsEventPresent("Windows.UI.ViewManagement.UISettings", "AnimationsEnabledChanged");
     public bool Enabled => settings.AnimationsEnabled;
+    public event Action? AnimationsDisabled;
     public bool? TestEnabled
     {
         get; set;
@@ -24,7 +25,12 @@ internal sealed class Motion : IDisposable
         if (supportsChangeEvent)
             settings.AnimationsEnabledChanged += Changed;
     }
-    void Changed(UISettings sender, UISettingsAnimationsEnabledChangedEventArgs args) => dispatcher.TryEnqueue(() => { if (!Enabled) StopAll(); });
+    void Changed(UISettings sender, UISettingsAnimationsEnabledChangedEventArgs args) => dispatcher.TryEnqueue(() =>
+    {
+        if (Enabled) return;
+        StopAll();
+        AnimationsDisabled?.Invoke();
+    });
     public void Enter(FrameworkElement target, bool backwards = false, bool horizontal = false)
     {
         Stop(target);
@@ -47,6 +53,24 @@ internal sealed class Motion : IDisposable
         Storyboard.SetTarget(slide, transform);
         Storyboard.SetTargetProperty(slide, horizontal ? "X" : "Y");
         storyboard.Children.Add(slide);
+        Play(target, storyboard);
+    }
+
+    // Keep the overview header and its action in place while its details return.
+    public void RevealDetails(FrameworkElement target)
+    {
+        Stop(target);
+        if (!(TestEnabled ?? Enabled)) return;
+        var storyboard = new Storyboard();
+        var fade = new DoubleAnimation { From = .4, To = 1, Duration = TimeSpan.FromMilliseconds(100) };
+        Storyboard.SetTarget(fade, target);
+        Storyboard.SetTargetProperty(fade, "Opacity");
+        storyboard.Children.Add(fade);
+        Play(target, storyboard);
+    }
+
+    void Play(FrameworkElement target, Storyboard storyboard)
+    {
         active[target] = storyboard;
         storyboard.Completed += (_, _) => { if (active.TryGetValue(target, out var current) && current == storyboard) Stop(target); };
         storyboard.Begin();

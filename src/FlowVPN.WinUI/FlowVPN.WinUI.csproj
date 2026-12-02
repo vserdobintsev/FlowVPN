@@ -25,12 +25,20 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/FlowVPN.ico</ApplicationIcon>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
-    <Version>1.6.2</Version>
+    <Configurations>Debug;Release;AgentDev;MsixRelease;MsixPreview</Configurations>
+    <Version>1.7.0</Version>
     <FlowVPNPackageMode>Portable</FlowVPNPackageMode>
     <Authors>Владислав Сердобинцев</Authors>
     <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
     <PathMap>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..'))=/_/src</PathMap>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='AgentDev'">
+    <DefineConstants>$(DefineConstants);FLOWVPN_AGENT_DEV</DefineConstants>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Configuration)'!='AgentDev'">
+    <Compile Remove="Agent/Dev/**/*.cs;Agent/*Checks.cs" />
+  </ItemGroup>
   <PropertyGroup Condition="'$(Configuration)'=='MsixRelease' Or '$(Configuration)'=='MsixPreview'">
     <WindowsPackageType>MSIX</WindowsPackageType>
     <EnableMsixTooling>true</EnableMsixTooling>
@@ -68,6 +76,7 @@
     <Content Include="../../modules/outline-transport/licenses/*.txt" Link="licenses/outline-transport/licenses/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <ApplicationDefinition Include="App.xaml" />
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
+    <PackageReference Include="Markdig" Version="1.6.0" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.0" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.2957" />
     <!-- WinAppSDK otherwise resolves these dependencies at its minimum supported versions. -->
@@ -75,6 +84,10 @@
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools.MSIX" Version="1.7.261119100" />
     <PackageReference Include="System.Numerics.Tensors" Version="11.0.0" />
     <EmbeddedResource Include="Interface.xml" />
+    <ProjectReference Include="../FlowVPN.Agent/FlowVPN.Agent.csproj" />
     <EmbeddedResource Include="AppPresets.json" />
+    <EmbeddedResource Include="Agent/AgentCatalog.index.tsv;Agent/AgentCatalog.snapshot.tsv" />
+    <Content Include="Agent/AgentCatalog.LICENSE" Link="licenses/models.dev.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Agent/Markdig.LICENSE" Link="licenses/Markdig.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

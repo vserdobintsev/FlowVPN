@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>FlowVPN.Agent</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="AgentPane.xml" LogicalName="FlowVPN.AgentPane.xml" />
+    <InternalsVisibleTo Include="FlowVPN" />
+  </ItemGroup>
+</Project>

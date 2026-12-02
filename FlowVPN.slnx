@@ -1,3 +1,4 @@
 <Solution>
+  <Project Path="src/FlowVPN.Agent/FlowVPN.Agent.csproj" />
   <Project Path="src/FlowVPN.WinUI/FlowVPN.WinUI.csproj" />
 </Solution>

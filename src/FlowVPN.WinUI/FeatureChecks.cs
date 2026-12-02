@@ -14,6 +14,12 @@ internal static class FeatureChecks
             passed.Add(name);
         }
         SecurityChecks.Run(Check);
+#if FLOWVPN_AGENT_DEV
+        await AgentCatalogChecks.RunAsync();
+        Check(true, "Agent catalog replacement, conditional HTTP and protected account lifecycles");
+        await AgentProviderChecks.Run();
+        Check(true, "Agent provider streaming, checked tool calls, ChatGPT OAuth and cancellation");
+#endif
         CoreDirectoryChecks.Run(Check);
         ImportChecks.Run(Check);
         ManualConnectionChecks.Run(Check);

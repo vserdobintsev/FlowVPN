@@ -26,6 +26,7 @@ internal sealed class CoreIntegrity : IDisposable
         {
             start.FileName = Store.Bin;
             start.WorkingDirectory = Store.CoreDirectory;
+            start.Environment.Remove("OPENAI_API_KEY");
             // A WinExe has no console of its own. AttachConsole/FreeConsole during
             // a graceful stop can also leave stale std handles in the parent.
             bool closeInput = !start.RedirectStandardInput;
