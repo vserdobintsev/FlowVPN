@@ -13,6 +13,7 @@ internal sealed partial class FluentWindow
         try
         {
             agentTestTransport = fixture;
+            await CheckAgentImagePaste(check);
             const string message = "Проверка Enter";
             composer.Text = message;
             check(composer.AcceptsReturn && !HandleAgentComposerEnter(shift: true, composing: false, repeated: false) &&

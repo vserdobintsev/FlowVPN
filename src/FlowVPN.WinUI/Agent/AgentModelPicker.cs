@@ -10,7 +10,7 @@ internal sealed partial class FluentWindow
 
     bool EmptyAgentEditor() => agentPane != null && agentRun == null && !agentPumping && !agentEditing &&
         activeDraft == null && agentQueue.Count == 0 && agentTurns.Count == 0 && displayRows == 0 &&
-        agentAttachments.Count == 0 && string.IsNullOrWhiteSpace(AgentView<TextBox>("Input").Text);
+        pendingAttachments == 0 && agentAttachments.Count == 0 && string.IsNullOrWhiteSpace(AgentView<TextBox>("Input").Text);
 
     void ApplyDefaultAgentSelection()
     {

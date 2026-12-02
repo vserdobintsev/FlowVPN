@@ -21,6 +21,7 @@ internal sealed class AgentProviderException(AgentProviderError kind, string mes
 internal static partial class AgentProviderClient
 {
     internal const int MaxCalls = 12;
+    internal const int MaxImageHistoryBytes = 10 * 1024 * 1024;
     private const int MaxRounds = 8;
     private const int MaxRequestBytes = 16 * 1024 * 1024;
     internal static readonly Uri ChatGptBase = new("https://api.openai.com/v1");
@@ -137,7 +138,7 @@ internal static partial class AgentProviderClient
             {
                 imageBytes += image.Bytes.Length;
                 if (image.MediaType is not ("image/jpeg" or "image/png" or "image/webp" or "image/gif") ||
-                    image.Bytes.Length == 0 || imageBytes > 10 * 1024 * 1024)
+                    image.Bytes.Length == 0 || imageBytes > MaxImageHistoryBytes)
                     throw InvalidResponse("Размер или формат изображения не поддерживается.");
                 string url = "data:" + image.MediaType + ";base64," + Convert.ToBase64String(image.Bytes);
                 content.Add(plan ? new { type = "input_image", image_url = url }

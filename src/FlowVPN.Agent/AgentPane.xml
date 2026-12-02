@@ -26,6 +26,13 @@
       <Setter Property="Padding" Value="12,10"/><Setter Property="CornerRadius" Value="10"/>
     </Style>
     <Style x:Key="ActiveChatTab" TargetType="Grid"><Setter Property="Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}"/></Style>
+    <Style x:Key="ImageRemove" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+      <Setter Property="Width" Value="26"/><Setter Property="Height" Value="26"/>
+      <Setter Property="MinWidth" Value="0"/><Setter Property="MinHeight" Value="0"/>
+      <Setter Property="Padding" Value="0"/><Setter Property="CornerRadius" Value="13"/>
+      <Setter Property="Background" Value="{ThemeResource SolidBackgroundFillColorSecondaryBrush}"/>
+      <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
+    </Style>
     <Style x:Key="ChatDialog" TargetType="ContentDialog" BasedOn="{StaticResource DefaultContentDialogStyle}">
       <Setter Property="CornerRadius" Value="10"/>
       <Setter Property="Background" Value="{ThemeResource SolidBackgroundFillColorSecondaryBrush}"/>
@@ -123,10 +130,18 @@
       <ContentControl x:Name="AgentConsentHost" IsTabStop="False" HorizontalContentAlignment="Stretch" Visibility="Collapsed"/>
       <Border x:Name="ComposerSurface" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="12" Padding="8">
         <StackPanel Spacing="6">
-          <ScrollViewer MaxHeight="85" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Attachments" Spacing="4"/></ScrollViewer>
+          <ScrollViewer x:Name="AttachmentTray" MaxHeight="110" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="4">
+              <ScrollViewer x:Name="ImageStrip" Visibility="Collapsed" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
+                            VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="ImageAttachments" Orientation="Horizontal" Spacing="6"/>
+              </ScrollViewer>
+              <StackPanel x:Name="Attachments" Spacing="4"/>
+            </StackPanel>
+          </ScrollViewer>
           <TextBox x:Name="Input" MinHeight="46" MaxHeight="98" BorderThickness="0" Background="Transparent" MaxLength="16000" AcceptsReturn="True" TextWrapping="Wrap" PlaceholderText="Сообщение агенту" AutomationProperties.Name="Сообщение агенту"/>
           <Grid ColumnSpacing="4"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-            <Button x:Name="Attach" Style="{StaticResource SmallCommand}" AutomationProperties.Name="Прикрепить файл" ToolTipService.ToolTip="Прикрепить файл"><FontIcon Glyph="&#xE723;" FontSize="16"/></Button>
+              <Button x:Name="Attach" Style="{StaticResource SmallCommand}" AutomationProperties.Name="Прикрепить файл" ToolTipService.ToolTip="Прикрепить файл · Ctrl+V для изображения"><FontIcon Glyph="&#xE723;" FontSize="16"/></Button>
             <Button x:Name="AgentPermissions" Grid.Column="1" Style="{StaticResource SmallCommand}" AutomationProperties.Name="Разрешения агента"/>
             <Button x:Name="Enqueue" Grid.Column="2" HorizontalAlignment="Right" Content="В очередь" CornerRadius="8" Visibility="Collapsed"/>
             <Button x:Name="Send" Grid.Column="3" Content="Отправить" CornerRadius="8" Style="{StaticResource AccentButtonStyle}"/>
