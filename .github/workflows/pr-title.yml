@@ -2,10 +2,17 @@ name: Заголовок PR и сообщения коммитов
 on:
   pull_request:
     types: [opened, edited, reopened, synchronize, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Номер открытого PR в main (запускать из его ветки)
+        required: true
+        type: string
 permissions:
   contents: read
+  pull-requests: read
 concurrency:
-  group: pr-title-${{ github.event.pull_request.number }}
+  group: pr-title-${{ github.event.pull_request.number || inputs.pr_number }}-${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: true
 jobs:
   conventional-title:
@@ -13,17 +20,45 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
+      - name: Сверить ручной запуск с открытым PR
+        if: github.event_name == 'workflow_dispatch'
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Укажите номер открытого PR."; exit 1; }
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" > "$RUNNER_TEMP/flowvpn-pr.json"
+          python - <<'PY'
+          import json, os, re
+          from pathlib import Path
+
+          pr = json.loads((Path(os.environ["RUNNER_TEMP"]) / "flowvpn-pr.json").read_text())
+          base, head = pr["base"], pr["head"]
+          if not (pr["state"] == "open" and pr["number"] == int(os.environ["PR_NUMBER"])
+                  and base["repo"]["full_name"] == head["repo"]["full_name"] == os.environ["GITHUB_REPOSITORY"]
+                  and base["ref"] == "main" and "refs/heads/" + head["ref"] == os.environ["GITHUB_REF"]
+                  and head["sha"] == os.environ["GITHUB_SHA"]
+                  and all(re.fullmatch(r"[0-9a-f]{40}", ref["sha"]) for ref in (base, head))):
+              raise SystemExit("Выберите исходную ветку открытого PR в main и запустите проверку на его текущем коммите.")
+          title = pr["title"]
+          if not title or "\n" in title or "\r" in title:
+              raise SystemExit("Заголовок PR должен занимать одну строку.")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              print(f"base={base['sha']}\nhead={head['sha']}\ntitle={title}", file=out)
+          PY
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          # On manual dispatch the validator comes from the PR's base. Full history includes the head branch.
+          ref: ${{ steps.pr.outputs.base || github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Проверить правила сообщений
         run: python -m unittest discover -s tools -p test_commit_messages.py
       - name: Проверить заголовок PR и новые сообщения
         env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ steps.pr.outputs.title || github.event.pull_request.title }}
+          BASE_SHA: ${{ steps.pr.outputs.base || github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ steps.pr.outputs.head || github.event.pull_request.head.sha }}
         run: |
           python tools/check_commit_messages.py --base "$BASE_SHA" --head "$HEAD_SHA"
