@@ -143,6 +143,7 @@ internal static class BrokerHost
                     Success = false,
                     Error = request.Command switch
                     {
+                        "start" when e is CorePortConflictException => "Не удалось занять локальные порты VPN после трёх попыток. Попробуйте подключиться ещё раз.",
                         "start" => "Не удалось запустить VPN. Проверьте параметры подключения и журнал.",
                         "prepare-restart" => "Не удалось перезапустить VPN. Подключитесь заново.",
                         _ => "Не удалось выполнить команду VPN."
@@ -198,26 +199,40 @@ internal static class BrokerHost
         {
             ConfigBuilder.CheckForConflictingTunnel();
             var link = ConfigBuilder.Detect();
+            await BrokerPortHandoff.Start((proxySocket, controlSocket) =>
+                StartAttempt(plan, link, proxySocket, controlSocket, token), Stop, token);
+        }
+
+        async Task StartAttempt(BrokerPlan plan, Uplink link, TcpListener proxyReservation, TcpListener controlReservation, CancellationToken token)
+        {
             interfaceName = link.Name;
-            using var proxyReservation = new TcpListener(IPAddress.Loopback, 0) { ExclusiveAddressUse = true };
-            using var controlReservation = new TcpListener(IPAddress.Loopback, 0) { ExclusiveAddressUse = true };
-            proxyReservation.Start();
-            controlReservation.Start();
             proxyPort = ((IPEndPoint)proxyReservation.LocalEndpoint).Port;
             proxy = new ProxyAccess();
             control = new CoreControl((IPEndPoint)controlReservation.LocalEndpoint);
             byte[] configuration = BrokerConfig.EncodeForCore(plan, link, proxyPort, control, proxy);
-            try { await StartCore(configuration, proxyReservation, controlReservation, token); }
-            finally { CryptographicOperations.ZeroMemory(configuration); }
-            var child = core!.Process;
-            var peer = CoreTcpPeer.FromProcess(child);
-            await peer.WaitForListeners(child, control.Port, proxyPort, token);
+            long firstLine = logs.LineCount;
+            CoreTcpPeer peer;
+            try
+            {
+                try { peer = await StartCore(configuration, proxyReservation, controlReservation, token); }
+                finally { CryptographicOperations.ZeroMemory(configuration); }
+                await peer.WaitForListeners(core!.Process, control.Port, proxyPort, token);
+            }
+            catch (CoreExitedBeforeReadyException error)
+            {
+                await Task.WhenAll(readers).WaitAsync(token);
+                // A short-lived port owner can be gone before our first TCP table snapshot.
+                // Preserve a specific fatal cause reported by this child, such as a TUN error.
+                if (logs.ReportsOtherStartupFailure(firstLine, control.Port, proxyPort))
+                    throw new IOException("Движок не запустился. Подробности находятся в журнале.", error);
+                throw;
+            }
             control.Bind(peer);
             readyPeer = peer;
             traffic = new CoreTrafficMonitor(control);
         }
 
-        async Task StartCore(ReadOnlyMemory<byte> configuration, TcpListener proxyReservation, TcpListener controlReservation, CancellationToken token)
+        async Task<CoreTcpPeer> StartCore(ReadOnlyMemory<byte> configuration, TcpListener proxyReservation, TcpListener controlReservation, CancellationToken token)
         {
             if (configuration.Length > BrokerWire.MaxFrameBytes)
                 throw new InvalidDataException("Конфигурация VPN превышает допустимый размер.");
@@ -242,11 +257,21 @@ internal static class BrokerHost
             }
             core = CoreIntegrity.Start(StartInfo("run", hiddenConsole: true));
             job = new CoreJob(core.Process);
+            var peer = CoreTcpPeer.FromProcess(core.Process);
             readers = [logs.Capture(core.Process.StandardOutput), logs.Capture(core.Process.StandardError)];
             // sing-box binds only after it receives the configuration on stdin.
             proxyReservation.Stop();
             controlReservation.Stop();
-            await WriteConfiguration(core.Process, configuration, token);
+            try { await WriteConfiguration(core.Process, configuration, token); }
+            catch (IOException error) when (core.Process.HasExited || BrokerPortHandoff.IsClosedPipe(error))
+            {
+                // Pipe closure can be observable just before the process handle is signalled.
+                try { await core.Process.WaitForExitAsync(token).WaitAsync(TimeSpan.FromSeconds(1), token); }
+                catch (TimeoutException) { }
+                if (core.Process.HasExited) throw new CoreExitedBeforeReadyException(error);
+                throw;
+            }
+            return peer;
         }
 
         static ProcessStartInfo StartInfo(string command, bool hiddenConsole)
@@ -360,6 +385,22 @@ internal static class BrokerHost
         const int MaxLines = 128, MaxLineCharacters = 2000;
         readonly Queue<string> lines = new();
         readonly object gate = new();
+        long lineCount;
+        public long LineCount { get { lock (gate) return lineCount; } }
+
+        public bool ReportsOtherStartupFailure(long firstLine, int controlPort, int proxyPort)
+        {
+            string control = $"listen tcp 127.0.0.1:{controlPort}: bind: ";
+            string proxy = $"listen tcp 127.0.0.1:{proxyPort}: bind: ";
+            lock (gate)
+            {
+                int skip = (int)Math.Clamp(firstLine - (lineCount - lines.Count), 0, lines.Count);
+                return lines.Skip(skip).Any(line =>
+                    (line.StartsWith("FATAL", StringComparison.Ordinal) || line.StartsWith("panic:", StringComparison.Ordinal) ||
+                     line.StartsWith("fatal error:", StringComparison.Ordinal)) &&
+                    !line.Contains(control, StringComparison.Ordinal) && !line.Contains(proxy, StringComparison.Ordinal));
+            }
+        }
         int dropped;
         public async Task Capture(StreamReader reader)
         {
@@ -393,6 +434,7 @@ internal static class BrokerHost
         {
             lock (gate)
             {
+                lineCount++;
                 if (lines.Count == MaxLines) { lines.Dequeue(); dropped++; }
                 lines.Enqueue(value);
             }

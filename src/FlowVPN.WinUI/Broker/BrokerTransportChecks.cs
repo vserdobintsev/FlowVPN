@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Pipes;
+using System.Net;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
@@ -24,6 +25,7 @@ internal static class BrokerTransportChecks
         }
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var token = timeout.Token;
+        await CheckPortHandoff(check, token);
         string nonce = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
         using (var frame = new MemoryStream())
         {
@@ -138,6 +140,83 @@ internal static class BrokerTransportChecks
         disconnectServer.Dispose();
         check(await Rejected(() => disconnected.WaitAsync(token)), "Closing the UI channel terminates an idle broker session");
         await BrokerRestartChecks.Run(check);
+    }
+
+    static async Task CheckPortHandoff(Action<bool, string> check, CancellationToken token)
+    {
+        // Only our two ordinary loopback reservations are opened. Startup outcomes are injected.
+        var ports = new HashSet<int>();
+        var sequence = new List<string>();
+        Task Stop()
+        {
+            sequence.Add("stop");
+            return Task.CompletedTask;
+        }
+        await BrokerPortHandoff.Start((proxy, control) =>
+        {
+            sequence.Add("start");
+            ports.Add(((IPEndPoint)proxy.LocalEndpoint).Port);
+            ports.Add(((IPEndPoint)control.LocalEndpoint).Port);
+            return sequence.Count switch
+            {
+                1 => throw new CorePortConflictException(),
+                3 => throw new CoreExitedBeforeReadyException(),
+                _ => Task.CompletedTask
+            };
+        }, Stop, token);
+        check(ports.Count == 6 && sequence.SequenceEqual(["start", "stop", "start", "stop", "start"]),
+            "A listener conflict or early exit closes the previous attempt before allocating two entirely fresh ports");
+
+        sequence.Clear();
+        var conflict = new CorePortConflictException();
+        try { await BrokerPortHandoff.Start((_, _) => { sequence.Add("start"); throw conflict; }, Stop, token); }
+        catch (CorePortConflictException error) when (ReferenceEquals(error, conflict)) { sequence.Add("failed"); }
+        check(sequence.SequenceEqual(["start", "stop", "start", "stop", "start", "stop", "failed"]),
+            "Three unsuccessful handoffs close all attempts and report the last startup error");
+
+        foreach (Exception failure in new Exception[] { new InvalidDataException(), new UnauthorizedAccessException(), new IOException(), new TimeoutException() })
+        {
+            sequence.Clear();
+            try { await BrokerPortHandoff.Start((_, _) => { sequence.Add("start"); throw failure; }, Stop, token); }
+            catch (Exception error) when (ReferenceEquals(error, failure)) { sequence.Add("failed"); }
+            check(sequence.SequenceEqual(["start", "failed"]), "The handoff preserves " + failure.GetType().Name + " without a retry");
+        }
+        sequence.Clear();
+        var cleanupError = new IOException();
+        try
+        {
+            await BrokerPortHandoff.Start((_, _) => { sequence.Add("start"); throw conflict; },
+                () => { sequence.Add("stop"); throw cleanupError; }, token);
+        }
+        catch (IOException error) when (ReferenceEquals(error, cleanupError)) { sequence.Add("failed"); }
+        check(sequence.SequenceEqual(["start", "stop", "failed"]), "Cleanup failure prevents another child from starting");
+        sequence.Clear();
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
+        try
+        {
+            await BrokerPortHandoff.Start((_, _) => { sequence.Add("start"); throw conflict; },
+                () => { cancel.Cancel(); return Stop(); }, cancel.Token);
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { sequence.Add("cancelled"); }
+        check(sequence.SequenceEqual(["start", "stop", "cancelled"]), "Cancellation during cleanup prevents the next attempt");
+
+        var logs = new BrokerHost.LogBuffer();
+        async Task Append(string line)
+        {
+            using var reader = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(line)));
+            await logs.Capture(reader);
+        }
+        await Append("FATAL[0000] start service: TUN adapter unavailable");
+        check(logs.ReportsOtherStartupFailure(0, 54321, 54322), "A specific fatal engine startup error stays terminal");
+        long boundary = logs.LineCount;
+        await Append("FATAL[0000] start service: listen tcp 127.0.0.1:54322: bind: fixture");
+        check(!logs.ReportsOtherStartupFailure(boundary, 54321, 54322) && logs.ReportsOtherStartupFailure(boundary, 54323, 54324),
+            "An early exit on a selected endpoint is recognized independently of the OS language and earlier attempts");
+        check(BrokerPortHandoff.IsClosedPipe(new IOException("fixture", unchecked((int)0x8007006D))) &&
+            BrokerPortHandoff.IsClosedPipe(new IOException("fixture", unchecked((int)0x800700E8))) &&
+            BrokerPortHandoff.IsClosedPipe(new IOException("fixture", unchecked((int)0x800700E9))) &&
+            !BrokerPortHandoff.IsClosedPipe(new IOException("fixture", unchecked((int)0x80070005))),
+            "Broken configuration pipes are recognized by Win32 code while access denial remains distinct");
     }
 
     static MemoryStream Frame(string value, int? advertised = null)
