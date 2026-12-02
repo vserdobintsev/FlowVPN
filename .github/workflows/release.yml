@@ -229,6 +229,9 @@ jobs:
           artifact-ids: ${{ needs.sign.outputs.artifact || '0' }}
           merge-multiple: true
           path: ${{ runner.temp }}/signed
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
       - name: Проверить подпись Windows и подготовить файлы выпуска
         shell: pwsh
         env:

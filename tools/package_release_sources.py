@@ -1,6 +1,5 @@
 """Assemble the source and license companions to a validated Windows x64 MSIX."""
 import argparse
-import base64
 import hashlib
 import json
 import re
@@ -26,12 +25,16 @@ NOTICE = re.compile(r"^(licen[sc]e|copying|unlicense|notices?|third[-_. ]?party[
 LOCK = "src/FlowVPN.WinUI/packages.lock.json"
 
 
-def obtain(url, path, expected_hash, algorithm="sha256"):
+def download(url, path):
     if not path.is_file():
         with urlopen(url, timeout=120) as source, path.open("xb") as dest:
             shutil.copyfileobj(source, dest)
+
+
+def obtain(url, path, expected_hash):
+    download(url, path)
     with path.open("rb") as source:
-        if hashlib.file_digest(source, algorithm).hexdigest() != expected_hash.lower():
+        if hashlib.file_digest(source, "sha256").hexdigest() != expected_hash.lower():
             raise ValueError(f"Digest mismatch for {path.name}")
     return path
 
@@ -104,7 +107,10 @@ def licenses(previous, app, msix, output, temp, nuget_cache):
             file = f"{package}.{version}.nupkg"
             cached = nuget_cache / package / version / file if nuget_cache else None
             path = cached if cached and cached.is_file() else temp / file
-            obtain(f"https://api.nuget.org/v3-flatcontainer/{package}/{version}/{file}", path, base64.b64decode(digest).hex(), "sha512")
+            download(f"https://api.nuget.org/v3-flatcontainer/{package}/{version}/{file}", path)
+            verifier = Path(__file__).with_name("Test-NuGetArchiveHash.ps1")
+            subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-File", str(verifier),
+                            "-Path", str(path), "-Expected", digest], check=True)
             with ZipFile(path) as nupkg:
                 for name in nupkg.namelist():
                     if name.endswith(".nuspec") or NOTICE.fullmatch(PurePosixPath(name).name):
