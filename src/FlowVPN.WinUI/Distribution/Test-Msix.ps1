@@ -98,6 +98,7 @@ try {
     if ($zip.GetEntry('preview-only.flag')) { throw 'A portable preview marker must not be included in MSIX' }
     if (!$zip.GetEntry('coreclr.dll')) { throw 'Self-contained .NET runtime is missing' }
     if (!$zip.GetEntry('Markdig.dll') -or !$zip.GetEntry('licenses/Markdig.txt')) { throw 'The chat Markdown renderer or its license is missing' }
+    if (!$zip.GetEntry('licenses/models.dev.txt')) { throw 'The models.dev catalog license is missing' }
     $runtimeConfig = [Text.Encoding]::UTF8.GetString((Read-ZipBytes $zip.GetEntry('FlowVPN.runtimeconfig.json'))) | ConvertFrom-Json
     if ($runtimeConfig.runtimeOptions.configProperties.'System.StartupHookProvider.IsSupported' -ne $false) { throw 'Managed startup hooks must be disabled before the application entry point' }
     $lock = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\engine.lock.json') -Raw | ConvertFrom-Json

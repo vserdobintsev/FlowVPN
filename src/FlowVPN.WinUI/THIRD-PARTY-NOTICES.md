@@ -2,6 +2,8 @@
 
 Для отображения Markdown в чате используется Markdig 1.6.0 под лицензией BSD-2-Clause. В сборке её текст находится в `licenses/Markdig.txt`. [Лицензия в исходниках](Agent/Markdig.LICENSE) · [Markdig](https://github.com/xoofx/markdig/tree/1.6.0)
 
+Начальный каталог моделей и провайдеров содержит данные models.dev под лицензией MIT. В сборке её текст находится в `licenses/models.dev.txt`. [Лицензия каталога](Agent/AgentCatalog.LICENSE)
+
 Собственный код FlowVPN распространяется под **GNU General Public License version 3 only (GPL-3.0-only)**. Copyright © 2026 Владислав Сердобинцев. Полный текст приведён в `LICENSE` исходников и `licenses/FlowVPN.txt` сборки. Лицензии сторонних компонентов не меняются.
 
 Движок запускается отдельным процессом. sing-box 1.14.6 распространяется под [GPL-3.0-or-later](https://github.com/SagerNet/sing-box/blob/v1.14.6/LICENSE). При поставке архива сохраняется исходный файл LICENSE; [исходники соответствующей версии](https://github.com/SagerNet/sing-box/tree/v1.14.6). Для каждого бинарного выпуска требуется полный комплект необходимых лицензий и соответствующих исходников, включая компоненты конкретной сборки и libcronet. Один URL здесь не объявляется выполнением всех обязательств распространителя.

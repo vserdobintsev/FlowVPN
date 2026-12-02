@@ -26,7 +26,7 @@
     <ApplicationIcon>Assets/FlowVPN.ico</ApplicationIcon>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
     <Configurations>Debug;Release;AgentDev;MsixRelease;MsixPreview</Configurations>
-    <Version>1.6.2</Version>
+    <Version>1.7.0</Version>
     <FlowVPNPackageMode>Portable</FlowVPNPackageMode>
     <Authors>Владислав Сердобинцев</Authors>
     <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
