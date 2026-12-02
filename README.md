@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/vserdobintsev/FlowVPN/releases/download/v1.6.2/FlowVPN-1.6.2-win-x64-setup.zip">Скачать для Windows x64</a> ·
+  <a href="https://github.com/vserdobintsev/FlowVPN/releases/download/v1.6.2/FlowVPN-1.6.2-x64.msix">Скачать MSIX для Windows x64</a> ·
   <a href="docs/INSTALLATION.md">Установка</a> ·
   <a href="docs/DEVELOPMENT.md">Сборка</a> ·
   <a href="docs/ARCHITECTURE.md">Архитектура</a> ·
@@ -25,7 +25,7 @@
 
 FlowVPN — графическое приложение на WinUI 3 с движком [sing-box](https://github.com/SagerNet/sing-box). Для работы нужен ваш сервер и данные подключения: сервис VPN и доступ к серверам проект не предоставляет. Устанавливать OpenVPN Connect или Outline не требуется.
 
-**FlowVPN 1.6.2** — стабильный выпуск для Windows x64. Для первой установки скачайте установочный ZIP и подтвердите доверие сертификату издателя. [Страница выпуска](https://github.com/vserdobintsev/FlowVPN/releases/tag/v1.6.2) · [Проверки и ограничения](docs/VALIDATION-1.6.2.md)
+**FlowVPN 1.6.2** — стабильный выпуск для Windows x64. При первой установке проверьте открытый сертификат по инструкции и установите подписанный MSIX. [Страница выпуска](https://github.com/vserdobintsev/FlowVPN/releases/tag/v1.6.2) · [Проверки и ограничения](docs/VALIDATION-1.6.2.md)
 
 ## Что умеет FlowVPN
 
@@ -64,10 +64,10 @@ FlowVPN — графическое приложение на WinUI 3 с движ
 
 ## Начало работы
 
-Для установки подготовлены MSIX и небольшой установочный комплект. **sing-box, .NET и Windows App SDK входят в пакет** — отдельно устанавливать их не требуется.
+Windows устанавливает FlowVPN из подписанного MSIX. **sing-box, .NET и Windows App SDK входят в пакет** — отдельно устанавливать их не требуется.
 
-1. Скачайте [установочный ZIP FlowVPN 1.6.2](https://github.com/vserdobintsev/FlowVPN/releases/download/v1.6.2/FlowVPN-1.6.2-win-x64-setup.zip) и распакуйте его целиком.
-2. Запустите `Install-FlowVPN.cmd`. При первой установке подтвердите доверие собственному сертификату FlowVPN; установщик отдельно запросит UAC.
+1. Скачайте [подписанный MSIX FlowVPN 1.6.2](https://github.com/vserdobintsev/FlowVPN/releases/download/v1.6.2/FlowVPN-1.6.2-x64.msix) и [открытый сертификат](https://github.com/vserdobintsev/FlowVPN/releases/download/v1.6.2/FlowVPN.cer).
+2. Сверьте отпечаток издателя через независимый доверенный канал и установите пакет штатными средствами Windows. [Пошаговая инструкция](docs/INSTALLATION.md#первая-установка)
 3. Откройте приложение из меню «Пуск» и нажмите «Добавить подключение». Вставьте полученные от провайдера данные или выберите файл, затем настройте профиль и нажмите «Подключить».
 
 Приложение устанавливается для текущего пользователя. Административные права нужны для добавления доверия сертификату и для подключения VPN. Автозапуск интерфейса включается по желанию и не подключает VPN автоматически.

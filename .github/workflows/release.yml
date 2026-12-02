@@ -17,25 +17,54 @@ permissions:
 concurrency:
   group: flowvpn-release-${{ inputs.tag }}
   cancel-in-progress: false
-env:
-  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
-  DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false'
-  DOTNET_CLI_HOME: ${{ github.workspace }}/work/desktop-build/cli
-  NUGET_PACKAGES: ${{ github.workspace }}/work/desktop-build/packages
-  RestoreLockedMode: 'true'
 jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: windows-2025
+    timeout-minutes: 10
+    outputs:
+      commit: ${{ steps.resolve.outputs.commit }}
+      version: ${{ steps.resolve.outputs.version }}
+      pin: ${{ steps.resolve.outputs.pin }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Зафиксировать коммит версии и сертификат защищённой ветки
+        id: resolve
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          TRUSTED_COMMIT: ${{ github.workflow_sha }}
+        run: |
+          if ($env:RELEASE_TAG -cnotmatch '\Av(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z') { throw 'Expected vMajor.Minor.Patch' }
+          $commit = git rev-parse --verify "refs/tags/$($env:RELEASE_TAG)^{commit}"
+          if ($LASTEXITCODE -ne 0 -or $commit -notmatch '\A[0-9a-f]{40}\z') { throw 'Version tag was not found' }
+          git merge-base --is-ancestor $commit $env:TRUSTED_COMMIT
+          if ($LASTEXITCODE -ne 0) { throw 'Release tag must be part of the reviewed main history' }
+          "commit=$commit" >> $env:GITHUB_OUTPUT
+          "version=$($env:RELEASE_TAG.Substring(1))" >> $env:GITHUB_OUTPUT
+          "pin=$((Get-FileHash -LiteralPath ./src/FlowVPN.WinUI/Assets/FlowVPN.cer -Algorithm SHA256).Hash)" >> $env:GITHUB_OUTPUT
+
   build:
+    needs: prepare
     runs-on: windows-2025
     timeout-minutes: 30
     outputs:
-      commit: ${{ steps.metadata.outputs.commit }}
-      version: ${{ steps.metadata.outputs.version }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false'
+      DOTNET_CLI_HOME: ${{ github.workspace }}/work/desktop-build/cli
+      NUGET_PACKAGES: ${{ github.workspace }}/work/desktop-build/packages
+      RestoreLockedMode: 'true'
       RELEASE_TAG: ${{ inputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ needs.prepare.outputs.commit }}
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -43,7 +72,6 @@ jobs:
           cache: true
           cache-dependency-path: src/FlowVPN.WinUI/packages.lock.json
       - name: Проверить тег, сертификат и адреса обновлений
-        id: metadata
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -51,24 +79,17 @@ jobs:
           [xml]$project=Get-Content ./src/FlowVPN.WinUI/FlowVPN.WinUI.csproj -Raw
           $version=$project.SelectSingleNode('/Project/PropertyGroup/Version').InnerText
           if($env:RELEASE_TAG -ne "v$version"){throw 'Tag and project version disagree'}
-          $commit=git rev-parse "refs/tags/$($env:RELEASE_TAG)^{commit}"
-          if($LASTEXITCODE -ne 0 -or $commit -ne (git rev-parse HEAD)){throw 'Checkout is not the selected version tag'}
           $publicPath=(Resolve-Path ./src/FlowVPN.WinUI/Assets/FlowVPN.cer).Path
           $certificate=[Security.Cryptography.X509Certificates.X509Certificate2]::new($publicPath)
           try {
             if($certificate.HasPrivateKey -or $certificate.Subject -like '*Development*'){throw 'Expected the public release certificate'}
             [xml]$manifest=Get-Content ./src/FlowVPN.WinUI/Package.appxmanifest -Raw
             if($manifest.Package.Identity.Version -ne "$version.0" -or $manifest.Package.Identity.Publisher -ne $certificate.Subject){throw 'Manifest version or publisher does not match the release'}
-            $pin=(Get-FileHash $publicPath -Algorithm SHA256).Hash
-            $launcher=Get-Content ./src/FlowVPN.WinUI/Distribution/Install-FlowVPN.cmd -Raw
-            if(!$launcher.Contains("FLOWVPN_CERTIFICATE_SHA256=$pin")){throw 'Update the installer certificate pin when rotating the release certificate'}
           } finally {$certificate.Dispose()}
           $channels=Get-Content ./src/FlowVPN.WinUI/UpdateChannels.json -Raw | ConvertFrom-Json
           ($channels.Channels | Where-Object Id -eq stable).FeedUrl="https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download/FlowVPN-stable.json"
           ($channels.Channels | Where-Object Id -eq preview).FeedUrl=''
           $channels | ConvertTo-Json -Depth 5 | Set-Content ./src/FlowVPN.WinUI/UpdateChannels.json -Encoding utf8NoBOM
-          "commit=$commit" >> $env:GITHUB_OUTPUT
-          "version=$version" >> $env:GITHUB_OUTPUT
       - name: Проверить исходники и документацию
         shell: pwsh
         run: ./tools/Test-Repository.ps1
@@ -81,113 +102,166 @@ jobs:
         shell: pwsh
         run: ./src/FlowVPN.WinUI/Build-MSIX.ps1 -Unsigned
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
         with:
-          name: msix-unsigned-${{ inputs.tag }}
-          path: |
-            outputs/FlowVPN-MSIX/*-unsigned.msix
-            outputs/FlowVPN-MSIX/*-tests.json
-            outputs/FlowVPN-MSIX/*-checks.json
+          name: msix-unsigned-${{ github.run_attempt }}
+          path: outputs/FlowVPN-MSIX/*-unsigned.msix
           if-no-files-found: error
           retention-days: 3
 
-  sign-and-release:
-    needs: build
+  validate:
+    needs: [prepare, build]
     runs-on: windows-2025
-    timeout-minutes: 20
-    environment: release
-    permissions:
-      contents: write
-    env:
-      RELEASE_TAG: ${{ inputs.tag }}
-      RELEASE_VERSION: ${{ needs.build.outputs.version }}
-      RELEASE_COMMIT: ${{ needs.build.outputs.commit }}
+    timeout-minutes: 10
+    outputs:
+      sha256: ${{ steps.check.outputs.sha256 }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.build.outputs.commit }}
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: msix-unsigned-${{ inputs.tag }}
-          path: incoming
-      - name: Подписать закреплённым ключом с временной меткой RFC 3161
+          artifact-ids: ${{ needs.build.outputs.artifact || '0' }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/candidate
+      - name: Проверить неподписанный пакет средствами защищённой ветки
+        id: check
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $files = @(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/candidate" -Force)
+          if ($files.Count -ne 1 -or $files[0].Name -ne "FlowVPN-$env:RELEASE_VERSION-x64-unsigned.msix" -or $files[0].Attributes -band [IO.FileAttributes]::ReparsePoint -or $files[0].PSIsContainer) { throw 'Expected exactly one unsigned MSIX' }
+          $package = $files[0].FullName
+          $result = ./src/FlowVPN.WinUI/Distribution/Test-Msix.ps1 -PackagePath $package -ExpectedMode Release -ExpectedVersion "$env:RELEASE_VERSION.0" -AllowUnsigned | ConvertFrom-Json
+          if ($null -ne $result.CmsSignatureValid) { throw 'The candidate already has a signature' }
+          $staging = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/validated"
+          Copy-Item -LiteralPath $package -Destination "$staging/payload.msix"
+          $digest = (Get-FileHash -LiteralPath "$staging/payload.msix" -Algorithm SHA256).Hash
+          if ($digest -ne $result.SHA256) { throw 'Package changed after verification' }
+          "sha256=$digest" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: validated-msix-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/validated/payload.msix
+          if-no-files-found: error
+          retention-days: 3
+
+  sign:
+    needs: [prepare, validate]
+    if: github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: windows-2025
+    timeout-minutes: 10
+    environment: release
+    permissions: {}
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.sign.outputs.sha256 }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.validate.outputs.artifact || '0' }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/validated
+      - name: Подписать проверенные байты в изолированном раннере
+        id: sign
         shell: pwsh
         env:
           PFX_BASE64: ${{ secrets.PFX_BASE64 }}
           PFX_PASSWORD: ${{ secrets.PFX_PASSWORD }}
+          EXPECTED_CERTIFICATE_SHA256: ${{ needs.prepare.outputs.pin }}
+          EXPECTED_PACKAGE_SHA256: ${{ needs.validate.outputs.sha256 }}
           TIMESTAMP_URL: ${{ vars.FLOWVPN_TIMESTAMP_URL }}
         run: |
-          $ErrorActionPreference='Stop'
-          if([string]::IsNullOrWhiteSpace($env:PFX_BASE64) -or [string]::IsNullOrWhiteSpace($env:PFX_PASSWORD)){throw 'Configure PFX_BASE64 and PFX_PASSWORD in the protected release environment'}
-          $packages=@(Get-ChildItem ./incoming -File -Filter '*-unsigned.msix')
-          if($packages.Count -ne 1){throw 'Expected one unsigned build artifact'}
-          ./src/FlowVPN.WinUI/Distribution/Test-Msix.ps1 -PackagePath $packages[0].FullName -ExpectedMode Release -ExpectedVersion "$env:RELEASE_VERSION.0" -AllowUnsigned
-          New-Item -ItemType Directory ./release -Force | Out-Null
-          $package=Join-Path $PWD "release/FlowVPN-$env:RELEASE_VERSION-x64.msix"
-          Copy-Item -LiteralPath $packages[0].FullName -Destination $package
-          $publicPath=(Resolve-Path ./src/FlowVPN.WinUI/Assets/FlowVPN.cer).Path
-          $expectedPin=(Get-FileHash $publicPath -Algorithm SHA256).Hash
-          $pfx=Join-Path $env:RUNNER_TEMP ('flowvpn-signing-'+[guid]::NewGuid().ToString('N')+'.pfx')
-          $privateCertificate=$null
+          $package = "$env:RUNNER_TEMP/validated/payload.msix"
+          if ($env:EXPECTED_PACKAGE_SHA256 -notmatch '\A[0-9A-F]{64}\z' -or (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash -ne $env:EXPECTED_PACKAGE_SHA256) { throw 'Validated package digest mismatch' }
+          $sdkRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+          $signTool = Get-ChildItem -LiteralPath $sdkRoot -Filter signtool.exe -Recurse -File | Where-Object FullName -match '[\\/]x64[\\/]signtool\.exe$' | Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$signTool) { throw 'Windows SDK SignTool is missing' }
+          $timestamp = if ($env:TIMESTAMP_URL) { [uri]$env:TIMESTAMP_URL } else { [uri]'http://timestamp.digicert.com' }
+          if (!$timestamp.IsAbsoluteUri -or $timestamp.Scheme -notin @('http','https') -or $timestamp.UserInfo -or $timestamp.Fragment) { throw 'Invalid timestamp endpoint' }
+          $pfx = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString() + '.pfx')
           try {
-            [IO.File]::WriteAllBytes($pfx,[Convert]::FromBase64String($env:PFX_BASE64))
-            $privateCertificate=[Security.Cryptography.X509Certificates.X509Certificate2]::new($pfx,$env:PFX_PASSWORD,[Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet)
-            $actualPin=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($privateCertificate.RawData))
-            if(!$privateCertificate.HasPrivateKey -or $actualPin -ne $expectedPin){throw 'The private signing key does not match the checked-in public certificate'}
-            $timestamp=if([string]::IsNullOrWhiteSpace($env:TIMESTAMP_URL)){'http://timestamp.digicert.com'}else{$env:TIMESTAMP_URL}
-            $timestampUri=[uri]$timestamp
-            if(!$timestampUri.IsAbsoluteUri -or $timestampUri.Scheme -notin @('http','https') -or $timestampUri.UserInfo -or $timestampUri.Fragment){throw 'Invalid RFC 3161 timestamp endpoint'}
-            $sdkRoot=Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
-            $signTool=Get-ChildItem -LiteralPath $sdkRoot -Filter signtool.exe -Recurse -File | Where-Object FullName -match '[\\/]x64[\\/]signtool\.exe$' | Sort-Object FullName -Descending | Select-Object -First 1
-            if(!$signTool){throw 'Windows SDK SignTool is missing'}
-            & $signTool.FullName sign /fd SHA256 /f $pfx /p $env:PFX_PASSWORD /tr $timestamp /td SHA256 $package
-            if($LASTEXITCODE -ne 0){throw 'MSIX signing or timestamping failed'}
+            if (!$env:PFX_BASE64 -or !$env:PFX_PASSWORD) { throw 'Release signing secrets are missing' }
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
+            $password = $env:PFX_PASSWORD
+            Remove-Item Env:PFX_BASE64, Env:PFX_PASSWORD
+            $cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new($pfx, $password, [Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet)
+            try {
+              if (!$cert.HasPrivateKey -or [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($cert.RawData)) -ne $env:EXPECTED_CERTIFICATE_SHA256) { throw 'Unexpected signing certificate' }
+            } finally { $cert.Dispose() }
+            & $signTool.FullName sign /fd SHA256 /f $pfx /p $password /tr $timestamp.AbsoluteUri /td SHA256 $package
+            if ($LASTEXITCODE -ne 0) { throw 'Signing or timestamping failed' }
           } finally {
-            if($privateCertificate){$privateCertificate.Dispose()}
-            if(Test-Path -LiteralPath $pfx){Remove-Item -LiteralPath $pfx -Force}
+            if (Test-Path -LiteralPath $pfx) { Remove-Item -LiteralPath $pfx -Force }
           }
-      - name: Проверить пакет на временном runner и подготовить файлы выпуска
+          "sha256=$((Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: signed-msix-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/validated/payload.msix
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: [prepare, sign]
+    if: github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: windows-2025
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+      RELEASE_COMMIT: ${{ needs.prepare.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign.outputs.artifact || '0' }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/signed
+      - name: Проверить подпись Windows и подготовить файлы выпуска
         shell: pwsh
+        env:
+          EXPECTED_SHA256: ${{ needs.sign.outputs.sha256 }}
         run: |
-          $ErrorActionPreference='Stop'
-          $package=(Resolve-Path "./release/FlowVPN-$env:RELEASE_VERSION-x64.msix").Path
-          $publicPath=(Resolve-Path ./src/FlowVPN.WinUI/Assets/FlowVPN.cer).Path
-          $pin=(Get-FileHash $publicPath -Algorithm SHA256).Hash
-          $certificate=[Security.Cryptography.X509Certificates.X509Certificate2]::new($publicPath)
+          $source = "$env:RUNNER_TEMP/signed/payload.msix"
+          if ($env:EXPECTED_SHA256 -notmatch '\A[0-9A-F]{64}\z' -or (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ne $env:EXPECTED_SHA256) { throw 'Signed package digest mismatch' }
+          $release = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/release"
+          $package = Join-Path $release "FlowVPN-$env:RELEASE_VERSION-x64.msix"
+          Copy-Item -LiteralPath $source -Destination $package
+          $publicPath = (Resolve-Path ./src/FlowVPN.WinUI/Assets/FlowVPN.cer).Path
+          $cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new($publicPath)
+          $trustedPath = "Cert:\LocalMachine\TrustedPeople\$($cert.Thumbprint)"
+          $alreadyTrusted = Test-Path -LiteralPath $trustedPath
           try {
-            ./src/FlowVPN.WinUI/Distribution/Install-FlowVPN.ps1 -PackagePath $package -CertificatePath $publicPath -ExpectedCertificateSha256 $pin -ValidateOnly
-            $trustedPath="Cert:\LocalMachine\TrustedPeople\$($certificate.Thumbprint)"
-            if(!(Test-Path -LiteralPath $trustedPath)){
-              "FLOWVPN_TEMPORARY_TRUST=$($certificate.Thumbprint)" >> $env:GITHUB_ENV
-              Import-Certificate -FilePath $publicPath -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
-            }
-            $sdkRoot=Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
-            $signTool=Get-ChildItem -LiteralPath $sdkRoot -Filter signtool.exe -Recurse -File | Where-Object FullName -match '[\\/]x64[\\/]signtool\.exe$' | Sort-Object FullName -Descending | Select-Object -First 1
-            if(!$signTool){throw 'Windows SDK signature verifier is missing'}
+            if (!$alreadyTrusted) { Import-Certificate -FilePath $publicPath -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null }
+            $sdkRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+            $signTool = Get-ChildItem -LiteralPath $sdkRoot -Filter signtool.exe -Recurse -File | Where-Object FullName -match '[\\/]x64[\\/]signtool\.exe$' | Sort-Object FullName -Descending | Select-Object -First 1
+            if (!$signTool) { throw 'Windows SDK SignTool is missing' }
             & $signTool.FullName verify /pa /all /v $package
-            if($LASTEXITCODE -ne 0){throw 'Windows package signature verification failed'}
-            ./src/FlowVPN.WinUI/Distribution/New-GitHubReleaseFeed.ps1 -PackagePath $package -Repository $env:GITHUB_REPOSITORY -Tag $env:RELEASE_TAG -ExpectedPublisher $certificate.Subject -PublicCertificate $publicPath -OutputDirectory ./release
-            Copy-Item -LiteralPath $publicPath -Destination ./release/FlowVPN.cer
-            foreach($name in @('Install-FlowVPN.ps1','Install-FlowVPN.cmd','Test-PackagePayload.ps1')){
-              Copy-Item -LiteralPath (Join-Path ./src/FlowVPN.WinUI/Distribution $name) -Destination (Join-Path ./release $name)
-            }
-            $kit=@($package,'./release/FlowVPN.cer','./release/Install-FlowVPN.ps1','./release/Install-FlowVPN.cmd','./release/Test-PackagePayload.ps1')
-            Compress-Archive -LiteralPath $kit -DestinationPath "./release/FlowVPN-$env:RELEASE_VERSION-win-x64-setup.zip" -CompressionLevel Optimal
-            $checksums=Get-ChildItem ./release -File | Where-Object Name -ne 'SHA256SUMS.txt' | Sort-Object Name | ForEach-Object {(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash+'  '+$_.Name}
-            $checksums | Set-Content ./release/SHA256SUMS.txt -Encoding utf8NoBOM
-          } finally {$certificate.Dispose()}
-      - name: Удалить временное доверие сертификату на runner
-        if: ${{ always() }}
-        shell: pwsh
-        run: |
-          if($env:FLOWVPN_TEMPORARY_TRUST -match '^[A-Fa-f0-9]{40}$'){
-            $path="Cert:\LocalMachine\TrustedPeople\$env:FLOWVPN_TEMPORARY_TRUST"
-            if(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path -Force}
+            if ($LASTEXITCODE -ne 0) { throw 'Windows package signature verification failed' }
+            ./src/FlowVPN.WinUI/Distribution/New-GitHubReleaseFeed.ps1 -PackagePath $package -Repository $env:GITHUB_REPOSITORY -Tag $env:RELEASE_TAG -ExpectedPublisher $cert.Subject -PublicCertificate $publicPath -OutputDirectory $release
+          } finally {
+            if (!$alreadyTrusted -and (Test-Path -LiteralPath $trustedPath)) { Remove-Item -LiteralPath $trustedPath -Force }
+            $cert.Dispose()
           }
+          Copy-Item -LiteralPath $publicPath -Destination "$release/FlowVPN.cer"
+          $names = @("FlowVPN-$env:RELEASE_VERSION-x64.msix", 'FlowVPN.cer', 'FlowVPN-stable.json', 'FlowVPN.appinstaller', 'package-checks.json')
+          $checksums = foreach ($name in $names) { (Get-FileHash -LiteralPath (Join-Path $release $name) -Algorithm SHA256).Hash + '  ' + $name }
+          $checksums | Set-Content -LiteralPath "$release/SHA256SUMS.txt" -Encoding utf8NoBOM
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: msix-signed-${{ inputs.tag }}
-          path: release/*
+          name: release-msix-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release/*
           if-no-files-found: error
           retention-days: 14
       - name: Создать черновик GitHub Release
@@ -195,12 +269,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $ErrorActionPreference='Stop'
-          $current=gh api "repos/$env:GITHUB_REPOSITORY/commits/$env:RELEASE_TAG" --jq .sha
-          if($LASTEXITCODE -ne 0 -or $current -ne $env:RELEASE_COMMIT){throw 'Version tag changed during the build'}
-          $assets=@(Get-ChildItem ./release -File | ForEach-Object FullName)
+          $current = gh api "repos/$env:GITHUB_REPOSITORY/commits/$env:RELEASE_TAG" --jq .sha
+          if ($LASTEXITCODE -ne 0 -or $current -ne $env:RELEASE_COMMIT) { throw 'Version tag changed during the build' }
+          $names = @("FlowVPN-$env:RELEASE_VERSION-x64.msix", 'FlowVPN.cer', 'FlowVPN-stable.json', 'FlowVPN.appinstaller', 'package-checks.json', 'SHA256SUMS.txt')
+          $assets = foreach ($name in $names) { (Get-Item -LiteralPath (Join-Path "$env:RUNNER_TEMP/release" $name)).FullName }
           gh release create $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --verify-tag --draft --title "FlowVPN $env:RELEASE_VERSION" --generate-notes @assets
-          if($LASTEXITCODE -ne 0){throw 'Draft release creation failed; existing releases are not overwritten'}
+          if ($LASTEXITCODE -ne 0) { throw 'Draft release creation failed; existing releases are not overwritten' }
       - name: Опубликовать проверенный выпуск
         if: ${{ inputs.publish }}
         shell: pwsh
@@ -208,4 +282,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release edit $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --draft=false --latest
-          if($LASTEXITCODE -ne 0){throw 'Release publication failed'}
+          if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }

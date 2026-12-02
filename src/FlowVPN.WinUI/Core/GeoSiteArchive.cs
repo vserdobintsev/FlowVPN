@@ -45,7 +45,7 @@ public static class GeoSiteArchive
             return;
         if (!client.DefaultRequestHeaders.UserAgent.Any())
             client.DefaultRequestHeaders.UserAgent.ParseAdd("FlowVPN/1.4");
-        var revisionJson = JsonNode.Parse(Encoding.UTF8.GetString(await BoundedHttp.Download(client, "https://api.github.com/repos/runetfreedom/russia-blocked-geosite/commits/release", 1024 * 1024, token, progress, "Версия доменной базы")));
+        var revisionJson = JsonNode.Parse(Encoding.UTF8.GetString(await BoundedHttp.DownloadRule(client, "https://api.github.com/repos/runetfreedom/russia-blocked-geosite/commits/release", 1024 * 1024, token, progress, "Версия доменной базы")));
         string revision = revisionJson?["sha"]?.ToString() ?? "";
         if (!Regex.IsMatch(revision, @"\A[0-9a-f]{40}\z"))
             throw new InvalidDataException("GitHub не вернул ревизию GeoSite.");
@@ -56,7 +56,7 @@ public static class GeoSiteArchive
             return;
         }
         string url = $"https://raw.githubusercontent.com/runetfreedom/russia-blocked-geosite/{revision}/geosite.dat";
-        string checksum = Encoding.UTF8.GetString(await BoundedHttp.Download(client, url + ".sha256sum", 4096, token, progress, "Контрольная сумма доменной базы")).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+        string checksum = Encoding.UTF8.GetString(await BoundedHttp.DownloadRule(client, url + ".sha256sum", 4096, token, progress, "Контрольная сумма доменной базы")).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
         if (!Regex.IsMatch(checksum, @"\A[a-fA-F0-9]{64}\z"))
             throw new InvalidDataException("Источник не вернул контрольную сумму GeoSite.");
         GeoSiteData catalog;
@@ -79,7 +79,7 @@ public static class GeoSiteArchive
                     destination.PreparePlacement();
                     candidate.Commit(archivePath);
                     return index;
-                }, token, progress, "Доменная база").ConfigureAwait(false);
+                }, token, progress, "Доменная база", validateUri: BoundedHttp.PinResource(url)).ConfigureAwait(false);
         }
         catch (OperationCanceledException error) when (!cancellationToken.IsCancellationRequested)
         { throw new IOException("Истекло время загрузки доменной базы. Полученные данные сохранены; повторите попытку.", error); }

@@ -19,7 +19,7 @@ trim_trailing_whitespace = false
 end_of_line = crlf
 
 # These scripts also run in Windows PowerShell 5.1, which needs a BOM for Russian text.
-[src/FlowVPN.WinUI/Distribution/{Install-FlowVPN,Test-PackagePayload,Test-PackagePayloadChecks}.ps1]
+[src/FlowVPN.WinUI/Distribution/{Test-PackagePayload,Test-PackagePayloadChecks}.ps1]
 charset = utf-8-bom
 
 [*.cs]

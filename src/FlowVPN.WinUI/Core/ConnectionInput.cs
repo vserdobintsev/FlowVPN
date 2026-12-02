@@ -64,7 +64,7 @@ public static class ConnectionInput
         {
             source = Detect(text) switch
             {
-                ConnectionInputKind.OpenVpn => Importers.OpenVpnText(text, name),
+                ConnectionInputKind.OpenVpn => Importers.OpenVpnText(text, name, token),
                 ConnectionInputKind.OutlineKey => Importers.Outline(text, name),
                 ConnectionInputKind.DynamicOutlineKey => await Importers.DynamicOutline(text, token).ConfigureAwait(false),
                 ConnectionInputKind.ShadowsocksJson => Importers.DynamicPayload(text),
@@ -90,10 +90,10 @@ public static class ConnectionInput
     {
         var input = await ReadFileAsync(path, token).ConfigureAwait(false);
         // Explicitly keep local parsing off a caller's UI context, including synchronously cached reads.
-        var source = await Task.Run(() => Detect(input.Text) == ConnectionInputKind.OpenVpn ? Importers.OpenVpn(input.Path) : null, token).ConfigureAwait(false);
+        var source = await Task.Run(() => Detect(input.Text) == ConnectionInputKind.OpenVpn
+            ? Importers.OpenVpnFileText(input.Text, input.Path, name, token) : null, token).ConfigureAwait(false);
         if (source == null)
             return await ImportAsync(input.Text, name, token).ConfigureAwait(false);
-        if (!string.IsNullOrWhiteSpace(name)) source.Name = name.Trim();
         token.ThrowIfCancellationRequested();
         return source;
     }

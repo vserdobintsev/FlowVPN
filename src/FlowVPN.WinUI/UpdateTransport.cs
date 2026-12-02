@@ -1,4 +1,3 @@
-using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 namespace FlowVPN;
@@ -7,7 +6,7 @@ internal static class UpdateTransport
 {
     const string PackageFileName = @"\A[0-9A-Fa-f]{64}\.msix\z";
     const string BackupFileName = @"\A[0-9]{1,5}(\.[0-9]{1,5}){3}-[0-9]{8}T[0-9]{9}-[a-f0-9]{32}\.dat\z";
-    public static HttpClient Client(IWebProxy? proxy = null) => BoundedHttp.Client(TimeSpan.FromMinutes(10), proxy);
+    public static HttpClient Client(CoreProxy? proxy = null) => BoundedHttp.Client(TimeSpan.FromMinutes(10), proxy);
     internal static async Task CopyBounded(Stream input, Stream output, long limit, IProgress<int>? progress, CancellationToken token)
     {
         byte[] buffer = new byte[128 * 1024];

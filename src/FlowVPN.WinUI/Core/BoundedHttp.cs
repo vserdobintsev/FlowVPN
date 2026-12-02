@@ -2,19 +2,32 @@ namespace FlowVPN;
 
 internal static class BoundedHttp
 {
-    public static HttpClient Client(TimeSpan timeout, System.Net.IWebProxy? proxy = null) =>
-        new(new HttpClientHandler { AllowAutoRedirect = false, Proxy = proxy })
+    public static HttpClient Client(TimeSpan timeout, CoreProxy? proxy = null) =>
+        new(proxy?.CreateHandler() ?? new SocketsHttpHandler { AllowAutoRedirect = false })
         {
             Timeout = timeout
         };
     public static Uri Https(string text) => Uri.TryCreate(text, UriKind.Absolute, out var uri) &&
         uri.Scheme == Uri.UriSchemeHttps && uri.UserInfo.Length == 0 && uri.Fragment.Length == 0
         ? uri : throw new InvalidDataException("Источник должен использовать HTTPS без учётных данных в адресе.");
-    public static async Task<HttpResponseMessage> Open(HttpClient client, Uri uri, CancellationToken token)
+    // A new location for a built-in publisher requires a reviewed application update.
+    internal static Action<Uri> PinResource(string address)
+    {
+        var original = Https(address);
+        return target =>
+        {
+            if (!string.Equals(target.AbsoluteUri, original.AbsoluteUri, StringComparison.Ordinal))
+                throw new InvalidDataException("Адрес источника правил изменился. Загрузка остановлена.");
+        };
+    }
+
+    public static async Task<HttpResponseMessage> Open(HttpClient client, Uri uri, CancellationToken token,
+        Action<Uri>? validateUri = null)
     {
         for (int redirect = 0; redirect < 6; redirect++)
         {
             Https(uri.AbsoluteUri);
+            validateUri?.Invoke(uri);
             var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, token);
             try
             {
@@ -32,10 +45,10 @@ internal static class BoundedHttp
         throw new HttpRequestException("Слишком много перенаправлений источника.");
     }
     public static async Task<byte[]> Download(HttpClient client, string url, int maxBytes, CancellationToken token,
-        IProgress<TransferProgress>? progress = null, string item = "Файл")
+        IProgress<TransferProgress>? progress = null, string item = "Файл", Action<Uri>? validateUri = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
-        using var response = await Open(client, Https(url), token);
+        using var response = await Open(client, Https(url), token, validateUri);
         if (response.Content.Headers.ContentLength > maxBytes)
             throw new InvalidDataException("Ответ источника больше ожидаемого размера.");
         using var stream = await response.Content.ReadAsStreamAsync(token);
@@ -77,4 +90,8 @@ internal static class BoundedHttp
         Report(buffer.Length, final: true);
         return buffer.ToArray();
     }
+
+    public static Task<byte[]> DownloadRule(HttpClient client, string url, int maxBytes, CancellationToken token,
+        IProgress<TransferProgress>? progress, string item) =>
+        Download(client, url, maxBytes, token, progress, item, PinResource(url));
 }

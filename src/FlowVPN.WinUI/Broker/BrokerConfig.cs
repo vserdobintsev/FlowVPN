@@ -8,7 +8,7 @@ namespace FlowVPN;
 // objects never become sing-box configuration, including nested TLS and dial options.
 internal static class BrokerConfig
 {
-    const int MaxRules = 2_000_000;
+    internal const int MaxRules = 2_000_000;
     static JsonArray A(IEnumerable<string> values) => new(values.Select(x => JsonValue.Create(x)).ToArray());
     static InvalidDataException Invalid() => new("Недопустимые параметры подключения VPN.");
 
@@ -109,7 +109,7 @@ internal static class BrokerConfig
             },
             ["inbounds"] = new JsonArray
             {
-                new JsonObject { ["type"] = "tun", ["tag"] = "flow-tun", ["interface_name"] = "FlowVPN", ["address"] = A(["172.30.254.1/30", "fd72:9b63:7a11::1/126"]), ["mtu"] = 1400, ["auto_route"] = true, ["strict_route"] = false, ["dns_mode"] = "native", ["stack"] = "mixed" },
+                new JsonObject { ["type"] = "tun", ["tag"] = "flow-tun", ["interface_name"] = ConfigBuilder.TunnelInterfaceName, ["address"] = A(["172.30.254.1/30", "fd72:9b63:7a11::1/126"]), ["mtu"] = 1400, ["auto_route"] = true, ["strict_route"] = false, ["dns_mode"] = "native", ["stack"] = "mixed" },
                 new JsonObject { ["type"] = "mixed", ["tag"] = "manager", ["listen"] = "127.0.0.1", ["listen_port"] = proxyPort, ["users"] = access.Users() }
             },
             ["endpoints"] = plan.Kind == "OpenVPN" ? new JsonArray(target) : new JsonArray(),
@@ -121,7 +121,7 @@ internal static class BrokerConfig
 
     internal static JsonObject Source(string kind, string json)
     {
-        if (json is null || json.Length is 0 or > 4 * 1024 * 1024)
+        if (json is null || json.Length is 0 or > OpenVpnSyntax.MaxConfigurationSize)
             throw Invalid();
         using var document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 12 });
         var root = document.RootElement;
@@ -152,7 +152,7 @@ internal static class BrokerConfig
         Boolean(root, "system", false);
         var servers = new JsonArray();
         var serverList = root.GetProperty("servers");
-        if (serverList.ValueKind != JsonValueKind.Array || serverList.GetArrayLength() is 0 or > 64)
+        if (serverList.ValueKind != JsonValueKind.Array || serverList.GetArrayLength() is 0 or > OpenVpnSyntax.MaxRemotes)
             throw Invalid();
         foreach (var server in serverList.EnumerateArray())
         {
@@ -179,7 +179,7 @@ internal static class BrokerConfig
                 target[key] = Algorithm(value);
         if (root.TryGetProperty("data_ciphers", out var ciphers))
         {
-            if (ciphers.ValueKind != JsonValueKind.Array || ciphers.GetArrayLength() is 0 or > 32)
+            if (ciphers.ValueKind != JsonValueKind.Array || ciphers.GetArrayLength() is 0 or > OpenVpnSyntax.MaxCiphers)
                 throw Invalid();
             target["data_ciphers"] = A(ciphers.EnumerateArray().Select(Algorithm));
         }
@@ -202,7 +202,7 @@ internal static class BrokerConfig
         foreach (var item in array.EnumerateArray())
         {
             string value = item.GetString() ?? throw Invalid();
-            if (value.Length is 0 or > 262144 || value.Contains('\0') || !value.Contains("-----BEGIN ", StringComparison.Ordinal) ||
+            if (value.Length is 0 or > OpenVpnSyntax.MaxMaterialChars || value.Contains('\0') || !value.Contains("-----BEGIN ", StringComparison.Ordinal) ||
                 !value.Contains(privateKey ? "PRIVATE KEY-----" : "CERTIFICATE-----", StringComparison.Ordinal))
                 throw Invalid();
             result.Add(value);

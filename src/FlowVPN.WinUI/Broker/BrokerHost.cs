@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO.Pipes;
 using System.Net;
-using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Principal;
@@ -189,6 +188,7 @@ internal static class BrokerHost
         CoreControl? control;
         CoreTrafficMonitor? traffic;
         ProxyAccess? proxy;
+        CoreTcpPeer? readyPeer;
         Task[] readers = [];
         int proxyPort;
         string interfaceName = "";
@@ -196,34 +196,28 @@ internal static class BrokerHost
 
         public async Task Start(BrokerPlan plan, CancellationToken token)
         {
-            var existing = Process.GetProcessesByName("sing-box");
-            try
-            {
-                if (existing.Length != 0)
-                    throw new InvalidOperationException("Уже работает sing-box. Остановите другой туннель перед подключением.");
-            }
-            finally { foreach (var process in existing) process.Dispose(); }
-            bool activeVpn = NetworkInterface.GetAllNetworkInterfaces().Any(n => n.OperationalStatus == OperationalStatus.Up &&
-                System.Text.RegularExpressions.Regex.IsMatch(n.Name + " " + n.Description, "TAP|DCO|OpenVPN|Outline|WireGuard", System.Text.RegularExpressions.RegexOptions.IgnoreCase) &&
-                n.GetIPProperties().UnicastAddresses.Any(a => a.Address.AddressFamily == AddressFamily.InterNetwork && !a.Address.ToString().StartsWith("169.254.", StringComparison.Ordinal)));
-            if (activeVpn)
-                throw new InvalidOperationException("Обнаружен другой активный VPN-адаптер. Отключите его перед подключением.");
+            ConfigBuilder.CheckForConflictingTunnel();
             var link = ConfigBuilder.Detect();
             interfaceName = link.Name;
-            using (var listener = new TcpListener(IPAddress.Loopback, 0))
-            {
-                listener.Start();
-                proxyPort = ((IPEndPoint)listener.LocalEndpoint).Port;
-            }
+            using var proxyReservation = new TcpListener(IPAddress.Loopback, 0) { ExclusiveAddressUse = true };
+            using var controlReservation = new TcpListener(IPAddress.Loopback, 0) { ExclusiveAddressUse = true };
+            proxyReservation.Start();
+            controlReservation.Start();
+            proxyPort = ((IPEndPoint)proxyReservation.LocalEndpoint).Port;
             proxy = new ProxyAccess();
-            control = new CoreControl(proxyPort);
+            control = new CoreControl((IPEndPoint)controlReservation.LocalEndpoint);
             byte[] configuration = BrokerConfig.EncodeForCore(plan, link, proxyPort, control, proxy);
-            try { await StartCore(configuration, token); }
+            try { await StartCore(configuration, proxyReservation, controlReservation, token); }
             finally { CryptographicOperations.ZeroMemory(configuration); }
+            var child = core!.Process;
+            var peer = CoreTcpPeer.FromProcess(child);
+            await peer.WaitForListeners(child, control.Port, proxyPort, token);
+            control.Bind(peer);
+            readyPeer = peer;
             traffic = new CoreTrafficMonitor(control);
         }
 
-        async Task StartCore(ReadOnlyMemory<byte> configuration, CancellationToken token)
+        async Task StartCore(ReadOnlyMemory<byte> configuration, TcpListener proxyReservation, TcpListener controlReservation, CancellationToken token)
         {
             if (configuration.Length > BrokerWire.MaxFrameBytes)
                 throw new InvalidDataException("Конфигурация VPN превышает допустимый размер.");
@@ -249,6 +243,9 @@ internal static class BrokerHost
             core = CoreIntegrity.Start(StartInfo("run", hiddenConsole: true));
             job = new CoreJob(core.Process);
             readers = [logs.Capture(core.Process.StandardOutput), logs.Capture(core.Process.StandardError)];
+            // sing-box binds only after it receives the configuration on stdin.
+            proxyReservation.Stop();
+            controlReservation.Stop();
             await WriteConfiguration(core.Process, configuration, token);
         }
 
@@ -265,28 +262,34 @@ internal static class BrokerHost
             return start;
         }
 
-        public BrokerState LocalState(bool includeCredentials = false) => new()
+        public BrokerState LocalState(bool includeCredentials = false)
         {
-            Running = Running,
-            ProcessId = core?.Process.Id ?? 0,
-            Logs = logs.Drain(),
-            ProxyPort = proxyPort,
-            ProxyUsername = includeCredentials ? proxy?.Username ?? "" : "",
-            ProxyPassword = includeCredentials ? proxy?.Password ?? "" : "",
-            InterfaceName = Short(interfaceName, 256)
-        };
+            bool ready = readyPeer != null && Running;
+            return new()
+            {
+                Running = ready,
+                ProcessId = ready ? readyPeer!.ProcessId : 0,
+                ProcessCreatedAt = ready ? readyPeer!.CreatedAt : 0,
+                Logs = logs.Drain(),
+                ProxyPort = ready ? proxyPort : 0,
+                ProxyUsername = includeCredentials && ready ? proxy!.Username : "",
+                ProxyPassword = includeCredentials && ready ? proxy!.Password : "",
+                InterfaceName = Short(interfaceName, 256)
+            };
+        }
 
         public async Task<BrokerState> State(CancellationToken token, bool includeCredentials = false)
         {
-            var state = LocalState(includeCredentials);
-            if (state.Running && control != null)
+            CoreSnapshot? boundedSnapshot = null;
+            string controlError = "";
+            if (readyPeer != null && Running && control != null)
             {
                 try
                 {
                     var snapshot = await control.Snapshot(token);
                     traffic?.State.RecordTotals(snapshot);
                     // Bound reply size independently of the engine's HTTP response limit.
-                    state.Snapshot = snapshot with { Version = Short(snapshot.Version, 64), Connections = snapshot.Connections.Take(CoreControl.MaximumConnections).Select(c => c with
+                    boundedSnapshot = snapshot with { Version = Short(snapshot.Version, 64), Connections = snapshot.Connections.Take(CoreControl.MaximumConnections).Select(c => c with
                     {
                         Id = Guid.Parse(c.Id).ToString("D"), Host = Short(c.Host, 253), ProcessPath = Short(c.ProcessPath, 512), Route = Short(c.Route, 256), DestinationIp = Short(c.DestinationIp, 64)
                     }).ToArray() };
@@ -294,9 +297,15 @@ internal static class BrokerHost
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                 catch (Exception e) when (e is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException or InvalidDataException or InvalidOperationException or FormatException)
                 {
-                    state.ControlError = "API движка временно недоступен.";
+                    if (includeCredentials) throw new IOException("Не удалось подтвердить готовность API движка.", e);
+                    controlError = "API движка временно недоступен.";
                 }
             }
+            if (includeCredentials && (boundedSnapshot == null || !Running))
+                throw new IOException("Движок завершился при запуске.");
+            var state = LocalState(includeCredentials);
+            state.Snapshot = boundedSnapshot;
+            state.ControlError = controlError;
             return state;
         }
 
@@ -307,6 +316,7 @@ internal static class BrokerHost
 
         public async Task Stop()
         {
+            readyPeer = null;
             try
             {
                 if (traffic != null)

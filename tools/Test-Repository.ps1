@@ -87,6 +87,15 @@ foreach ($file in $files | Where-Object Extension -eq '.md') {
     }
 }
 
+# Keep every user-facing certificate pin synchronized with the reviewed DER file during rotation.
+$releasePin = (Get-FileHash -LiteralPath (Join-Path $projectPath 'Assets/FlowVPN.cer') -Algorithm SHA256).Hash
+$installGuide = [IO.File]::ReadAllText((Join-Path $rootPath 'docs/INSTALLATION.md'))
+$documentedPins = [regex]::Matches($installGuide, '(?im)^\$expected\s*=\s*''(?<pin>[0-9a-f]{64})''\s*$')
+if (!$documentedPins.Count -or @($documentedPins | Where-Object { $_.Groups['pin'].Value -ne $releasePin }).Count -or
+    $installGuide -notmatch ("(?im)^" + $releasePin + "\r?$")) {
+    $failures.Add('The installation guide must pin the reviewed release certificate.')
+}
+
 [xml]$project = Get-Content -LiteralPath (Join-Path $projectPath 'FlowVPN.WinUI.csproj') -Raw
 $version = $project.SelectSingleNode('/Project/PropertyGroup/Version').InnerText
 foreach ($manifestName in @('Package.appxmanifest', 'Package.Preview.appxmanifest')) {
