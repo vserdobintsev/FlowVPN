@@ -74,6 +74,7 @@ public sealed class Settings
         get; set;
     }
     public AgentPermissionMode AgentPermissions { get; set; } = AgentPermissionMode.Ask;
+    public bool ConfirmAgentHistoryTransfer { get; set; } = true;
     public bool? AgentPaneOpen
     {
         get; set;

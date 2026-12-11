@@ -10,18 +10,23 @@ namespace FlowVPN;
 
 internal sealed partial class FluentWindow
 {
+    Func<string, Task>? agentTestReadBarrier;
+
     sealed class ConversationProviderFixture : HttpMessageHandler
     {
         internal readonly TaskCompletionSource<bool> Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource<bool> Finish = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal int ChatCalls, Titles;
+        internal string ExpectedKey = "local-history-fixture";
+        internal readonly List<string> ChatInputs = [];
+        internal TaskCompletionSource? ChatArrived, ChatCancelled, ReleaseChat;
         internal bool PrivateAttachmentSentToMetadata, FailNextTitle, FailNextChat;
         internal readonly List<(string Host, string Model, string FirstText)> TitleInputs = [];
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             bool alternate = request.RequestUri?.AbsoluteUri == "https://alternate-history.invalid/v1/chat/completions";
             if ((!alternate && request.RequestUri?.AbsoluteUri != "https://history-test.invalid/v1/chat/completions") ||
-                request.Headers.Authorization?.Parameter != (alternate ? "local-alternate-fixture" : "local-history-fixture"))
+                request.Headers.Authorization?.Parameter != (alternate ? "local-alternate-fixture" : ExpectedKey))
                 throw new InvalidOperationException("Unexpected history test destination");
             using var payload = JsonDocument.Parse(await request.Content!.ReadAsByteArrayAsync(token));
             string model = payload.RootElement.GetProperty("model").GetString()!;
@@ -48,6 +53,13 @@ internal sealed partial class FluentWindow
                 return AgentLabTransport.MetadataReply(false);
             }
             ChatCalls++;
+            ChatInputs.Add(messages.GetRawText());
+            if (ChatArrived != null && ReleaseChat != null)
+            {
+                ChatArrived.TrySetResult();
+                using var registration = token.Register(() => ChatCancelled?.TrySetResult());
+                await ReleaseChat.Task; // Model a provider completing after cancellation.
+            }
             if (FailNextChat)
             {
                 FailNextChat = false;
@@ -99,6 +111,35 @@ internal sealed partial class FluentWindow
         await OpenAgentConversation(unsent);
         check(input.Text == "Черновик с вложениями" && agentAttachments.Count == 2 && conversationLines.Count == 0,
             "The first unsent draft survives opening another tab without an HTTP request");
+        var images = Enumerable.Range(0, 4).Select(i =>
+        {
+            var bytes = new byte[2560 * 1024];
+            new Random(42 + i).NextBytes(bytes);
+            return new AgentImage("image/png", bytes);
+        }).ToArray();
+        conversationStore!.Save(ConversationIndex(), blank, new()
+        {
+            Turns = [new("user", "Изображения", images)], Input = "Черновик большого чата"
+        });
+        await Task.Run(conversationStore.Flush);
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        var opening = OpenAgentConversation(blank);
+        var frame = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+        DispatcherQueue.TryEnqueue(() => frame.SetResult(started.Elapsed));
+        var firstDispatch = await frame.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var returnToDraft = OpenAgentConversation(unsent);
+        await Task.WhenAll(opening, returnToDraft);
+        check(currentConversation == unsent && input.Text == "Черновик с вложениями" && !AgentConversationHasImages(),
+            "Switching again while loading a large archive preserves the latest tab and its draft");
+        started.Restart();
+        await OpenAgentConversation(blank);
+        check(currentConversation == blank && AgentConversationHasImages() && input.Text == "Черновик большого чата",
+            "A superseded archive read can be reopened with all image references and the original draft");
+        Store.Atomic(Path.Combine(Store.Data, "agent-archive-timing.json"), JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            imageBytes = 10 * 1024 * 1024, firstDispatcherTurnMs = firstDispatch.TotalMilliseconds,
+            fullOpenMs = started.Elapsed.TotalMilliseconds
+        }));
         await CloseAgentConversation(unsent);
         await CloseAgentConversation(blank);
         input.Text = "Черновик перед выходом";
@@ -106,7 +147,7 @@ internal sealed partial class FluentWindow
         conversationIndexLoaded = false;
         conversations.Clear();
         conversationTabs.Clear();
-        LoadAgentConversations();
+        await LoadAgentConversations();
         check(currentConversation != null && input.Text == "Черновик перед выходом" && agentQueue.Count == 0,
             "Exiting from a tabless editor restores its nonempty draft on the next launch");
         await CloseAgentConversation(currentConversation!);
@@ -119,6 +160,7 @@ internal sealed partial class FluentWindow
     async Task CheckAgentConversationLibrary(Action<bool, string> check)
     {
         CheckConversationStoreRecovery(check);
+        await CheckHistoryCredentialConfirmation(check);
         await CheckUnsentAgentDraft(check);
         var previous = CurrentAgentConversationId;
         var previousTransport = agentTestTransport;
@@ -192,7 +234,7 @@ internal sealed partial class FluentWindow
             conversationIndexLoaded = false;
             conversations.Clear();
             conversationTabs.Clear();
-            LoadAgentConversations();
+            await LoadAgentConversations();
             check(CurrentAgentConversationId == second && !conversationTabs.Contains(first) && conversations[first].Title == "Моя проверка",
                 "A fresh load restores the active tab, closed conversations and custom title");
             await OpenAgentConversation(first);
@@ -241,15 +283,16 @@ internal sealed partial class FluentWindow
                 new[] { ("history-test.invalid", "dev", firstPrompt), ("history-test.invalid", "dev", firstPrompt) }),
                 "Automatic generation and its explicit retry both use the original endpoint and first text");
             AgentAccounts.SetEnabled(fixture.Id, false);
-            foreach (string buttonName in new[] { "CloseButton", "PrimaryButton" })
+            foreach (string buttonName in new[] { "AgentConsentDeny", "AgentConsentAllow" })
             {
                 var retry = RetryAgentConversationMetadata(empty);
                 Button? button = null;
                 while (button == null)
                 {
                     await Task.Delay(20, deadline.Token);
-                    if (FindAgentTestDialog("Выбрать другое подключение для названия?") is { } prompt)
-                        button = VisualDescendants<Button>(prompt).FirstOrDefault(b => b.Name == buttonName && b.ActualWidth > 0);
+                    if (AgentView<ContentControl>("AgentConsentHost").Content is Border prompt)
+                        button = VisualDescendants<Button>(prompt).FirstOrDefault(b =>
+                            Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(b) == buttonName && b.ActualWidth > 0);
                 }
                 check(provider.TitleInputs.Count == priorTitleRequests + 2, "No text reaches the alternate destination before consent");
                 ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke();
@@ -273,6 +316,170 @@ internal sealed partial class FluentWindow
             agentAccount = originalAccount;
             agentModel = originalModel;
             RenderAgentControls();
+        }
+    }
+
+    async Task CheckHistoryCredentialConfirmation(Action<bool, string> check)
+    {
+        var previousTab = CurrentAgentConversationId;
+        var previousTransport = agentTestTransport;
+        bool previousSetting = settings.ConfirmAgentHistoryTransfer;
+        var fixture = AgentAccounts.Save(new("", "custom", "Старое имя", "https://history-test.invalid/v1", true, null), "local-history-fixture");
+        using var provider = new ConversationProviderFixture();
+        provider.Finish.SetResult(true);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        async Task Respond(bool transfer, bool remember)
+        {
+            var host = AgentView<ContentControl>("AgentConsentHost");
+            while (host.Content is not Border)
+                await Task.Delay(16, timeout.Token);
+            var card = (Border)host.Content;
+            var skip = (CheckBox)card.FindName("SkipHistoryConfirmation");
+            check(skip.Visibility == Microsoft.UI.Xaml.Visibility.Visible && !dialogOpen &&
+                !VisualDescendants<TextBox>(card).Any(), "Changing destination asks inline with a read-only explanation");
+            skip.IsChecked = remember;
+            var button = VisualDescendants<Button>(card).Single(b => Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(b) ==
+                (transfer ? "AgentConsentAllow" : "AgentConsentDeny"));
+            ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke();
+        }
+        try
+        {
+            SetHistoryConfirmation(true);
+            agentTestTransport = provider;
+            await NewAgentConversation();
+            var archived = CurrentAgentConversationId!;
+            agentAccount = contextAccount = fixture;
+            agentModel = new("dev", "История", fixture.BaseUrl, false, false, "chat-completions");
+            AgentView<TextBox>("Input").Text = "unique-archived-data";
+            await SubmitAgentMessage().WaitAsync(timeout.Token);
+            var renamed = AgentAccounts.Save(fixture with { Name = "Новое имя" });
+            check(renamed.SameDestination(fixture) && !agentContextNeedsReview && agentAccount == renamed && agentTurns.Count == 2,
+                "Renaming a provider preserves its selection, conversation and permission");
+            await CloseAgentConversation(archived);
+            fixture = AgentAccounts.Save(renamed, "replacement-account-key");
+            provider.ExpectedKey = "replacement-account-key";
+            await OpenAgentConversation(archived);
+            check(agentContextNeedsReview && agentModel?.Id == "dev", "Reopening after a same-endpoint credential change preserves the model and requires consent");
+            AgentView<TextBox>("Input").Text = "next-message";
+            var send = SubmitAgentMessage();
+            check(provider.ChatCalls == 1 && !send.IsCompleted, "No stored content reaches replacement credentials before consent");
+            await Respond(transfer: false, remember: true);
+            await send.WaitAsync(timeout.Token);
+            check(provider.ChatCalls == 1 && agentQueue.Count == 1 && settings.ConfirmAgentHistoryTransfer,
+                "A declined transfer preserves the queue and does not disable future prompts");
+            send = ResumeAgentQueue();
+            await Respond(transfer: true, remember: true);
+            await send.WaitAsync(timeout.Token);
+            check(provider.ChatCalls == 2 && provider.ChatInputs.Last().Contains("unique-archived-data") &&
+                !settings.ConfirmAgentHistoryTransfer && !Store.Load().ConfirmAgentHistoryTransfer,
+                "Explicit approval enables history at the new account and persists the opt-out");
+            fixture = AgentAccounts.Save(fixture, "another-account-key");
+            provider.ExpectedKey = "another-account-key";
+            AgentView<TextBox>("Input").Text = "auto-transfer";
+            await SubmitAgentMessage().WaitAsync(timeout.Token);
+            check(provider.ChatCalls == 3 && pendingAgentPermission == null, "Opting out skips only the next destination prompt");
+            SetHistoryConfirmation(true);
+            check(Store.Load().ConfirmAgentHistoryTransfer, "Settings can enable history confirmation again");
+            await CheckPendingChatSwitch(check, provider, fixture, timeout.Token);
+            await NewAgentConversation();
+            string legacyId = currentConversation!;
+            await CloseAgentConversation(legacyId);
+            await Task.Run(conversationStore!.Flush);
+            var legacy = new AgentConversationDocument
+            {
+                Version = 1, Account = fixture with { CredentialRevision = "" },
+                Model = new("dev", "Legacy", fixture.BaseUrl, false, false, "chat-completions"),
+                Queue = [new("legacy-queue-private", [], false, new())]
+            };
+            File.WriteAllBytes(Path.Combine(Store.Data, "agent", "conversations", legacyId + ".dat"),
+                Native.Protect(JsonSerializer.SerializeToUtf8Bytes(legacy)));
+            await OpenAgentConversation(legacyId);
+            int calls = provider.ChatCalls;
+            send = ResumeAgentQueue();
+            check(!send.IsCompleted && agentContextNeedsReview && provider.ChatCalls == calls,
+                "A legacy account-bound queue with no Context or Turns requires consent before its first dispatch");
+            await Respond(transfer: false, remember: false);
+            await send.WaitAsync(timeout.Token);
+            check(provider.ChatCalls == calls && agentQueue.Count == 1, "Declining preserves an unsent legacy message locally");
+        }
+        finally
+        {
+            DismissAgentPermission();
+            CancelAgentConversationMetadata(fixture.Id);
+            SetHistoryConfirmation(previousSetting);
+            if (previousTab != null)
+                await OpenAgentConversation(previousTab);
+            else
+                await NewAgentConversation();
+            AgentAccounts.Delete(fixture.Id);
+            agentTestTransport = previousTransport;
+        }
+    }
+
+    async Task CheckPendingChatSwitch(Action<bool, string> check, ConversationProviderFixture provider, AgentAccount account, CancellationToken token)
+    {
+        string source = currentConversation!;
+        await NewAgentConversation();
+        string target = currentConversation!;
+        const string privateTarget = "second-chat-private";
+        AgentView<TextBox>("Input").Text = privateTarget;
+        await OpenAgentConversation(source);
+        var originalBinding = CurrentChatBinding;
+        var arrived = provider.ChatArrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = provider.ChatCancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = provider.ReleaseChat = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        agentTestReadBarrier = id =>
+        {
+            if (id != target)
+                return Task.CompletedTask;
+            reading.TrySetResult();
+            return finish.Task.WaitAsync(token);
+        };
+        try
+        {
+            int calls = provider.ChatCalls;
+            AgentView<TextBox>("Input").Text = "first-chat-pending";
+            var send = SubmitAgentMessage();
+            await arrived.Task.WaitAsync(token);
+            var change = OpenAgentConversation(target);
+            Button? approve = null;
+            while (approve == null)
+            {
+                if (FindAgentTestDialog("Остановить ответ и перейти в другой чат?") is { } prompt)
+                    approve = VisualDescendants<Button>(prompt).FirstOrDefault(b => b.Name == "PrimaryButton" && b.ActualWidth > 0);
+                if (approve == null)
+                    await Task.Delay(16, token);
+            }
+            ((IInvokeProvider)new ButtonAutomationPeer(approve).GetPattern(PatternInterface.Invoke)).Invoke();
+            await cancelled.Task.WaitAsync(token);
+            release.SetResult();
+            await send.WaitAsync(token);
+            await reading.Task.WaitAsync(token);
+            await ResumeAgentQueue();
+            await PumpAgent();
+            await EditQueuedAgentMessage(agentQueue.Single());
+            check(conversationNavigating && !agentEditing && !agentPumping && provider.ChatCalls == calls + 1,
+                "Resume, pump and edit cannot restart the source queue while a new archive is being read");
+            finish.SetResult();
+            await change.WaitAsync(token);
+            var lateTool = await InvokeAgentTool(new("late", "vpn_status", "{}"), new(), account, originalBinding, token);
+            StartConversationMetadata(originalBinding, "late first message", account, new("dev", "Dev", account.BaseUrl, false, false, "chat-completions"));
+            check(currentConversation == target && AgentView<TextBox>("Input").Text == privateTarget &&
+                agentTurns.Count == 0 && !conversations[target].MetadataAttempted && lateTool.Contains("unavailable") &&
+                !provider.ChatInputs.Any(s => s.Contains(privateTarget)) && provider.ChatCalls == calls + 1,
+                "Late replies, title callbacks and tools are bound to the source generation and cannot cross chats");
+            await OpenAgentConversation(source);
+            check(agentPaused && agentQueue.Single().Text == "first-chat-pending" && CurrentChatBinding != originalBinding,
+                "Returning to the source keeps its interrupted message and creates a fresh dispatch generation");
+        }
+        finally
+        {
+            finish.TrySetResult();
+            release.TrySetResult();
+            agentTestReadBarrier = null;
+            provider.ChatArrived = provider.ReleaseChat = provider.ChatCancelled = null;
         }
     }
 
@@ -325,6 +532,48 @@ internal sealed partial class FluentWindow
         File.WriteAllBytes(manifest, originalManifest);
         check(new AgentConversationStore(directory, errors.Add).OpenIndex()!.Chats.Single().Id == second,
             "Restoring access to an old primary manifest cannot supersede newer recovered navigation");
+        string documentPath = Path.Combine(directory, second + ".dat");
+        byte[] image = System.Security.Cryptography.RandomNumberGenerator.GetBytes(256 * 1024);
+        var legacy = new AgentConversationDocument { Version = 1,
+            Turns = [new("user", "image", [new("image/png", image)])],
+            Attachments = [new("image.png", null, new("image/png", [.. image])), new("notes.txt", "старый текст", null)]
+        };
+        File.WriteAllBytes(documentPath, Native.Protect(JsonSerializer.SerializeToUtf8Bytes(legacy)));
+        var restored = store.ReadChat(second);
+        check(restored.Version == 1 && restored.Turns[0].Images![0].Bytes.SequenceEqual(image), "Legacy inline images restore before migration");
+        var migrated = new AgentConversationDocument { Turns = restored.Turns, Attachments = restored.Attachments, Input = "a" };
+        store.Save(index, second, migrated);
+        store.Flush();
+        string parts = Path.Combine(directory, second + ".files");
+        var files = Directory.GetFiles(parts, "*.blob");
+        var before = files.ToDictionary(f => f, File.GetLastWriteTimeUtc);
+        check(files.Length == 2 && new FileInfo(documentPath).Length < 4096, "Identical image content across drafts and turns uses one encrypted blob");
+        var opened = store.ReadChat(second);
+        check(opened.Attachments[1].Text == "старый текст" && opened.Turns[0].Images![0].Bytes.SequenceEqual(image),
+            "Migrated text and image attachments restore through the public chat reader");
+        store.Save(index, second, new() { Turns = opened.Turns, Attachments = opened.Attachments, Input = "ab" });
+        store.Flush();
+        check(before.All(pair => File.GetLastWriteTimeUtc(pair.Key) == pair.Value), "Editing the draft publishes a small manifest without rewriting blobs");
+        bool blocked = false;
+        using (File.Open(documentPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            store.Save(index, second, new() { Input = "replacement", Attachments = [new("changed.txt", "new blob", null)] });
+            try { store.Flush(); }
+            catch (IOException) { blocked = true; }
+        }
+        var durable = new AgentConversationStore(directory, errors.Add).ReadChat(second);
+        check(blocked && durable.Input == "ab" && durable.Turns[0].Images![0].Bytes.SequenceEqual(image),
+            "Failed manifest replacement preserves the previously committed images for a fresh reader");
+        store.Save(index, second, document);
+        store.Flush();
+        check(!Directory.Exists(parts) && store.ReadChat(second).Attachments.Length == 0, "Unreferenced blobs are removed only after the new document is published");
+        string abandoned = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".files");
+        Directory.CreateDirectory(abandoned);
+        File.WriteAllBytes(Path.Combine(abandoned, new string('a', 64) + ".blob"), [1]);
+        var restarted = new AgentConversationStore(directory, errors.Add);
+        restarted.Save(recovered);
+        restarted.Flush();
+        check(!Directory.Exists(abandoned), "A later save collects a chat folder orphaned by an interrupted creation or deletion");
     }
 }
 #endif

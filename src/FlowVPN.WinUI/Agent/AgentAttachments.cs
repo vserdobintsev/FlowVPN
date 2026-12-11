@@ -203,7 +203,7 @@ internal sealed partial class FluentWindow
 
     async Task AddAgentAttachments(Func<CancellationToken, Task<List<AgentAttachment>>> read, bool image, int slots)
     {
-        if (agentModuleLifetime == null || conversationNavigating || windowClosed)
+        if (agentModuleLifetime == null || conversationNavigating || conversationLoader != null || windowClosed)
             return;
         void CheckModel()
         {
@@ -256,7 +256,8 @@ internal sealed partial class FluentWindow
         var images = AgentView<StackPanel>("ImageAttachments");
         void Remove(AgentAttachment file)
         {
-            agentAttachments.Remove(file);
+            if (!CanDispatchChat || !agentAttachments.Remove(file))
+                return;
             SaveCurrentConversation();
             RenderAgentControls();
         }
@@ -364,6 +365,8 @@ internal sealed partial class FluentWindow
 
     async Task PreviewAgentAttachment(AgentAttachment file)
     {
+        if (!CanDispatchChat || !agentAttachments.Contains(file))
+            return;
         if (file.Text is string text)
         {
             await Dialog(file.Name, new ScrollViewer { Content = AgentLabel(text), MaxHeight = 300 }, "Закрыть", false, fromAgentChat: true);
@@ -373,7 +376,7 @@ internal sealed partial class FluentWindow
             return;
         int draft = attachmentDraft;
         var bitmap = await AttachmentBitmap(file.Image, 900);
-        if (draft != attachmentDraft || windowClosed || agentPane == null || !agentAttachments.Contains(file))
+        if (draft != attachmentDraft || !CanDispatchChat || !agentAttachments.Contains(file))
             return;
         await Dialog(file.Name, new Image { Source = bitmap, MaxHeight = 340 }, "Закрыть", false, fromAgentChat: true);
     }

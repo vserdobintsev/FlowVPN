@@ -6,6 +6,19 @@ namespace FlowVPN;
 
 internal sealed partial class FluentWindow
 {
+    ToggleSwitch? historyConfirmationToggle;
+
+    void SetHistoryConfirmation(bool enabled)
+    {
+        if (settings.ConfirmAgentHistoryTransfer == enabled)
+            return;
+        settings.ConfirmAgentHistoryTransfer = enabled;
+        try { Store.Save(settings); }
+        catch { settings.ConfirmAgentHistoryTransfer = !enabled; throw; }
+        if (historyConfirmationToggle is { } toggle)
+            toggle.IsOn = enabled;
+    }
+
     TextBlock AgentSettingText(string text, bool secondary = false)
     {
         var label = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
@@ -81,6 +94,22 @@ internal sealed partial class FluentWindow
         var panel = new StackPanel { Spacing = 12 };
         panel.Children.Add(header);
         panel.Children.Add(manage);
+        var confirm = new ToggleSwitch
+        {
+            Header = "Подтверждать передачу истории при смене подключения",
+            IsOn = settings.ConfirmAgentHistoryTransfer,
+            OnContent = "Спрашивать", OffContent = "Разрешать автоматически",
+            Visibility = manage.Visibility
+        };
+        ToolTipService.SetToolTip(confirm, "Спрашивать перед передачей сохранённых сообщений и вложений другому аккаунту, провайдеру или через другой маршрут.");
+        confirm.Loaded += (_, _) => { historyConfirmationToggle = confirm; confirm.IsOn = settings.ConfirmAgentHistoryTransfer; };
+        confirm.Unloaded += (_, _) => { if (historyConfirmationToggle == confirm) historyConfirmationToggle = null; };
+        confirm.Toggled += async (_, _) =>
+        {
+            try { SetHistoryConfirmation(confirm.IsOn); }
+            catch { confirm.IsOn = settings.ConfirmAgentHistoryTransfer; await Message("Не удалось сохранить настройку подтверждений."); }
+        };
+        panel.Children.Add(confirm);
         var frame = (Border)Microsoft.UI.Xaml.Markup.XamlReader.Load("""
             <Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
@@ -89,7 +118,7 @@ internal sealed partial class FluentWindow
             """);
         frame.Child = panel;
         frame.Tag = "agent-module";
-        frame.SizeChanged += (_, _) => manage.Margin = new Thickness(frame.ActualWidth >= 360 ? 54 : 0, 0, 0, 0);
+        frame.SizeChanged += (_, _) => confirm.Margin = manage.Margin = new Thickness(frame.ActualWidth >= 360 ? 54 : 0, 0, 0, 0);
         toggle.Toggled += async (_, _) =>
         {
             if (toggle.IsOn == settings.AgentEnabled)
@@ -107,7 +136,7 @@ internal sealed partial class FluentWindow
                 await Message("Не удалось сохранить настройку ИИ-агента.");
                 return;
             }
-            manage.Visibility = toggle.IsOn ? Visibility.Visible : Visibility.Collapsed;
+            confirm.Visibility = manage.Visibility = toggle.IsOn ? Visibility.Visible : Visibility.Collapsed;
             AgentSettingsChanged();
         };
         return frame;

@@ -83,6 +83,7 @@ internal sealed partial class FluentWindow
         Check(expected.ProcessId != Environment.ProcessId || expected.ProcessStarted != RestoreProcessStarted(), "A different process opened the same archive");
         Check(AgentChatIsVisible && CurrentAgentConversationId == expected.Active && conversationTabs.SequenceEqual(expected.Open),
             "Startup restored the selected conversation and ordered open tabs");
+        await LoadAgentConversations().WaitAsync(TimeSpan.FromSeconds(10));
         root.UpdateLayout();
         var available = AgentPaneBounds(root.ActualWidth);
         Check(settings.AgentPaneWidth == expected.PaneWidth && Store.Load().AgentPaneWidth == expected.PaneWidth &&

@@ -71,19 +71,26 @@ internal static class AgentCatalogChecks
         AgentAccounts.SetEnabled(replaced.Id, true);
         AgentAccounts.Delete(replaced.Id);
         Require(AgentAccounts.List().Count == 1, "delete removes only selected profile");
-        var sub = AgentAccounts.SaveOAuth(new("", "chatgpt", "Plan", AgentAccounts.OpenAiUrl, true, null), "{\"fake\":1}");
+        var session = new ChatGptSession("fixture-client", "subject-a", null, "access-a", "refresh-a", "fixture-id", "", DateTimeOffset.UtcNow);
+        var sub = AgentAccounts.SaveOAuth(new("", "chatgpt", "Plan", AgentAccounts.OpenAiUrl, true, null), session.Serialize());
         string? initial = AgentAccounts.GetOAuthCredential(sub.Id);
-        AgentAccounts.SetOAuthCredential(sub.Id, "{\"fake\":2}", initial);
-        Require(Rejects(() => AgentAccounts.SetOAuthCredential(sub.Id, "{\"fake\":3}", initial)) && Rejects(() => AgentAccounts.GetKey(sub.Id)),
+        string refreshed = (session with { AccessToken = "access-b" }).Serialize();
+        AgentAccounts.SetOAuthCredential(sub.Id, refreshed, initial);
+        Require(Rejects(() => AgentAccounts.SetOAuthCredential(sub.Id, refreshed, initial)) && Rejects(() => AgentAccounts.GetKey(sub.Id)),
             "concurrent refresh cannot replace a newer session");
+        Require(AgentAccounts.GetAccount(sub.Id).SameDestination(sub) &&
+            Rejects(() => AgentAccounts.SetOAuthCredential(sub.Id, (session with { Subject = "subject-b" }).Serialize(), refreshed)),
+            "token refresh preserves the verified account and rejects a different subject");
         AgentAccounts.SetEnabled(sub.Id, false);
-        Require(AgentAccounts.Delete(sub.Id) == "{\"fake\":2}", "deleting a disabled OAuth account returns its session for revocation");
+        Require(AgentAccounts.Delete(sub.Id) == refreshed, "deleting a disabled OAuth account returns its session for revocation");
         env.Add("OPENAI_API_KEY", "fake-environment-key");
         var ambient = AgentAccounts.List(true).Single(a => a.FromEnvironment);
         Require(AgentAccounts.GetKey(ambient) == "fake-environment-key" && ambient.BaseUrl == AgentAccounts.OpenAiUrl, "standard environment key");
         env.Add("OPENAI_ORG_ID", "org-fixture");
         env.Add("OPENAI_PROJECT_ID", "proj_fixture");
         using var http = new HttpClient(new MockHttp());
+        Require(Rejects(() => AgentAccounts.GetKey(ambient)), "changing the environment organization or project invalidates old bindings");
+        ambient = AgentAccounts.GetAccount(ambient.Id);
         AgentAccounts.ApplyEnvironmentHeaders(ambient, http);
         Require(http.DefaultRequestHeaders.GetValues("OpenAI-Organization").Single() == "org-fixture" &&
             http.DefaultRequestHeaders.GetValues("OpenAI-Project").Single() == "proj_fixture", "organization and project forwarded on the official environment profile");
@@ -91,6 +98,7 @@ internal static class AgentCatalogChecks
         Require(Rejects(() => AgentAccounts.ApplyEnvironmentHeaders(ambient, http)) && !http.DefaultRequestHeaders.Contains("OpenAI-Organization"),
             "invalid environment header cannot inject or leave partial identifiers");
         env["OPENAI_PROJECT_ID"] = "proj_fixture";
+        ambient = AgentAccounts.GetAccount(ambient.Id);
         AgentAccounts.ApplyEnvironmentHeaders(ambient, http);
         AgentAccounts.ApplyEnvironmentHeaders(duplicate, http);
         Require(!http.DefaultRequestHeaders.Contains("OpenAI-Organization") && !http.DefaultRequestHeaders.Contains("OpenAI-Project"),

@@ -88,7 +88,7 @@ internal sealed partial class FluentWindow
     void DismissAgentPermission() => pendingAgentPermission?.TrySetResult(AgentConsent.Unavailable);
 
     async Task<AgentConsent> AskAgentPermission(string title, AgentAccount account, string description,
-        string? snapshot, string allow, bool reconnect, CancellationToken token)
+        string? snapshot, string allow, bool reconnect, CancellationToken token, bool historyTransfer = false)
     {
         token.ThrowIfCancellationRequested();
         if (inTray || windowClosed || !AgentChatIsVisible || pendingAgentPermission != null)
@@ -114,6 +114,7 @@ internal sealed partial class FluentWindow
                     <TextBlock x:Name="DecisionSnapshot" IsTextSelectionEnabled="True" FontFamily="Consolas" FontSize="12" TextWrapping="Wrap"/>
                   </ScrollViewer>
                 </Expander>
+                <CheckBox x:Name="SkipHistoryConfirmation" Content="Больше не спрашивать" Visibility="Collapsed"/>
                 <StackPanel x:Name="DecisionActions" Orientation="Horizontal" Spacing="6"/>
               </StackPanel>
             </Border>
@@ -132,6 +133,9 @@ internal sealed partial class FluentWindow
             ((Expander)card.FindName("DecisionDetails")).Visibility = Visibility.Visible;
         }
         var pending = new TaskCompletionSource<AgentConsent>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var skip = (CheckBox)card.FindName("SkipHistoryConfirmation");
+        if (historyTransfer)
+            skip.Visibility = Visibility.Visible;
         var actions = (StackPanel)card.FindName("DecisionActions");
         if (reconnect)
         {
@@ -163,7 +167,10 @@ internal sealed partial class FluentWindow
             host.Content = card;
             host.Visibility = Visibility.Visible;
             AgentView<Border>("Feedback").Visibility = Visibility.Collapsed;
-            return await pending.Task.WaitAsync(token);
+            var decision = await pending.Task.WaitAsync(token);
+            if (historyTransfer && decision == AgentConsent.Allow && skip.IsChecked == true)
+                SetHistoryConfirmation(false);
+            return decision;
         }
         finally
         {

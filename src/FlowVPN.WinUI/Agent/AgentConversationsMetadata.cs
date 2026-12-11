@@ -51,10 +51,10 @@ internal sealed partial class FluentWindow
         catch (InvalidOperationException) { return false; } // Invalid UTF-16 escape sequences in JSON strings.
     }
 
-    void StartConversationMetadata(string firstText, AgentAccount account, AgentModel model)
+    void StartConversationMetadata(ChatBinding binding, string firstText, AgentAccount account, AgentModel model)
     {
-        var id = currentConversation;
-        if (id == null || !conversationViewLoaded || agentModuleLifetime == null ||
+        var id = binding.Id;
+        if (id == null || binding != CurrentChatBinding || !conversationViewLoaded || agentModuleLifetime == null ||
             conversations[id].MetadataAttempted || conversationMetadata.ContainsKey(id))
             return;
         // Pin the first dispatched text and destination even if the main request is stopped or rejected.
@@ -86,10 +86,7 @@ internal sealed partial class FluentWindow
         var seed = conversations[id].MetadataSource!;
         var original = AgentAccounts.List(enabledOnly: true).FirstOrDefault(account => account.Id == seed.Account.Id);
         // A label is not a change of destination. Keep the original model and route pinned.
-        if (original != null && original == (seed.Account with
-        {
-            Name = original.Name
-        }))
+        if (original != null && original.SameDestination(seed.Account))
         {
             await GenerateConversationMetadata(id, seed with
             {
@@ -103,8 +100,9 @@ internal sealed partial class FluentWindow
         string route = account.VpnProfileId == null ? "системный маршрут" :
             "VPN-профиль «" + (settings.Profiles.FirstOrDefault(p => p.Id == account.VpnProfileId)?.Name ?? account.VpnProfileId) + "»";
         string notice = $"Исходное подключение изменилось. Передать начало первого сообщения чата «{conversations[id].Title}» модели «{model.Name}» через «{account.Name}» ({new Uri(account.BaseUrl).Host}, {route})?";
-        if (await Dialog("Выбрать другое подключение для названия?", AgentLabel(notice), "Передать", fromAgentChat: true)
-            != Microsoft.UI.Xaml.Controls.ContentDialogResult.Primary || !CanRetryConversationMetadata(id))
+        if (agentLibraryOpen)
+            await ShowAgentWorkspace(false);
+        if (!await AllowAgentHistoryTransfer(account, "Передать начало сообщения для названия?", notice) || !CanRetryConversationMetadata(id))
             return;
         await GenerateConversationMetadata(id, seed with
         {

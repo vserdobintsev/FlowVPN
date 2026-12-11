@@ -7,6 +7,8 @@ namespace FlowVPN;
 internal sealed partial class FluentWindow
 {
     bool agentSelectionFromDefault;
+    bool AgentConversationHasImages() => agentAttachments.Any(a => a.Image != null) ||
+        agentQueue.Any(q => q.Files.Any(f => f.Image != null)) || agentTurns.Any(t => t.Images is { Count: > 0 });
 
     bool EmptyAgentEditor() => agentPane != null && agentRun == null && !agentPumping && !agentEditing &&
         activeDraft == null && agentQueue.Count == 0 && agentTurns.Count == 0 && displayRows == 0 &&
@@ -33,7 +35,7 @@ internal sealed partial class FluentWindow
 
     async Task ChooseAgentModel()
     {
-        if (agentRun != null || agentModuleLifetime == null)
+        if (agentPumping || pendingAgentPermission != null || conversationNavigating || conversationLoader != null || agentModuleLifetime == null)
             return;
         var accounts = AgentAccounts.List(true);
         if (accounts.Count == 0)
@@ -45,11 +47,13 @@ internal sealed partial class FluentWindow
         }
         using var scope = CancellationTokenSource.CreateLinkedTokenSource(agentModuleLifetime.Token);
         var token = scope.Token;
-        string? chatId = CurrentAgentConversationId;
+        var binding = CurrentChatBinding;
         var accountBox = new ComboBox { Header = "ИИ-подключение", PlaceholderText = "Выберите подключение", ItemsSource = accounts, HorizontalAlignment = HorizontalAlignment.Stretch };
         var search = new TextBox { Header = "Модель", PlaceholderText = "Поиск или точный ID модели", MaxLength = 256 };
         var models = new ListView { MaxHeight = 188, SelectionMode = ListViewSelectionMode.Single };
         var capabilities = AgentLabel("");
+        var imageRequired = AgentLabel("В этом чате есть изображение. Выберите модель с поддержкой изображений.");
+        imageRequired.Visibility = Visibility.Collapsed;
         var toolSupport = new CheckBox { Content = "Модель поддерживает действия в FlowVPN" };
         var imageSupport = new CheckBox { Content = "Модель принимает изображения" };
         var endpoint = new ComboBox { Header = "Протокол", ItemsSource = new[] { "Chat Completions", "Responses" }, SelectedIndex = 0 };
@@ -65,7 +69,7 @@ internal sealed partial class FluentWindow
         AutomationProperties.SetAutomationId(imageSupport, "AgentModelImages");
         AutomationProperties.SetAutomationId(endpoint, "AgentModelProtocol");
         panel.Children.Add(accounts.Count == 1 ? AgentLabel("ИИ-подключение · " + accounts[0].Name) : accountBox);
-        foreach (var element in new FrameworkElement[] { search, models, capabilities, manual, refresh })
+        foreach (var element in new FrameworkElement[] { search, models, capabilities, manual, imageRequired, refresh })
             panel.Children.Add(element);
         // In single-account mode the selector is not part of the visual tree.
         // Its WinUI selection and Loaded events must not initialize or reset the visible editor.
@@ -81,6 +85,18 @@ internal sealed partial class FluentWindow
         bool updatingSearch = false;
         bool fetching = false;
         CancellationTokenSource? modelQuery = null;
+        void UpdateAccept()
+        {
+            string id = search.Text.Trim();
+            var known = unspecified.Contains(id) ? null : available.FirstOrDefault(m => m.Id == id);
+            if (known != null && preferred?.Id == id)
+                known = preferred;
+            bool incompatible = id.Length != 0 && AgentConversationHasImages() && !(known?.Images ?? imageSupport.IsChecked == true);
+            imageRequired.Visibility = incompatible ? Visibility.Visible : Visibility.Collapsed;
+            picker?.IsPrimaryButtonEnabled = Current() != null && id.Length != 0 && !incompatible;
+        }
+        imageSupport.Checked += (_, _) => UpdateAccept();
+        imageSupport.Unchecked += (_, _) => UpdateAccept();
         void Filter()
         {
             if (updatingSearch)
@@ -89,7 +105,6 @@ internal sealed partial class FluentWindow
             bool hasAccount = Current() != null;
             search.IsEnabled = models.IsEnabled = hasAccount;
             refresh.IsEnabled = hasAccount && !fetching;
-            picker?.IsPrimaryButtonEnabled = hasAccount && id.Length != 0;
             models.ItemsSource = available.Where(m => m.Id.Contains(id, StringComparison.OrdinalIgnoreCase) ||
                 m.Name.Contains(id, StringComparison.OrdinalIgnoreCase)).DistinctBy(m => m.Id).Take(80).ToArray();
             var match = available.FirstOrDefault(m => m.Id == id);
@@ -107,6 +122,7 @@ internal sealed partial class FluentWindow
             manual.Visibility = editable && id.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             capabilities.Text = !hasAccount ? "" : match == null || editable ? "Для своего ID укажите возможности модели ниже." :
                 string.Join(" · ", new[] { match.Tools ? "Действия в FlowVPN" : "Только чат", match.Images ? "Текст и изображения" : "Текст" });
+            UpdateAccept();
         }
         void Adopt(IReadOnlyList<AgentModel> entries, AgentAccount selected, int rev)
         {
@@ -227,7 +243,7 @@ internal sealed partial class FluentWindow
             await OpenAgentAccountsAsync(fromAgentChat: true);
             return;
         }
-        if (choice != ContentDialogResult.Primary || !settings.AgentEnabled || CurrentAgentConversationId != chatId)
+        if (choice != ContentDialogResult.Primary || !settings.AgentEnabled || !CanDispatchChat || CurrentChatBinding != binding)
             return;
         var picked = Current();
         if (picked == null)
@@ -247,11 +263,11 @@ internal sealed partial class FluentWindow
             BaseUrl = picked.BaseUrl,
             Protocol = picked.ProviderId == "chatgpt" ? "responses" : m.Protocol
         };
-        if (!m.Images && agentAttachments.Any(a => a.Image != null))
-            throw new InvalidOperationException("Эта модель принимает только текст. Уберите изображение из черновика.");
+        if (!m.Images && AgentConversationHasImages())
+            throw new InvalidOperationException("В истории, очереди или черновике есть изображение. Выберите модель с поддержкой изображений или начните новый чат.");
         void CommitChoice()
         {
-            if (!settings.AgentEnabled || CurrentAgentConversationId != chatId || agentModuleLifetime?.IsCancellationRequested != false)
+            if (!settings.AgentEnabled || !CanDispatchChat || CurrentChatBinding != binding || agentModuleLifetime?.IsCancellationRequested != false)
                 throw new OperationCanceledException();
             AgentAccounts.RememberSelection(picked, m);
         }

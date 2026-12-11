@@ -9,9 +9,16 @@ internal sealed partial class FluentWindow
     readonly List<string> conversationTabs = [];
     readonly List<AgentConversationLine> conversationLines = [];
     bool conversationIndexLoaded, conversationViewLoaded, conversationNavigating;
+    Task? conversationLoader;
+    int conversationGeneration, navigationRequest;
+    readonly SemaphoreSlim navigationGate = new(1, 1);
     string ConversationStorageNotice { get; set; } = "";
     string? currentConversation;
     string? CurrentAgentConversationId => currentConversation;
+    int agentChatRevision;
+    readonly record struct ChatBinding(string? Id, int Revision);
+    ChatBinding CurrentChatBinding => new(currentConversation, agentChatRevision);
+    bool CanDispatchChat => conversationViewLoaded && !conversationNavigating && !windowClosed && agentPane != null;
 
     IReadOnlyList<AgentConversationInfo> AllAgentConversations
     {
@@ -78,51 +85,89 @@ internal sealed partial class FluentWindow
 
     AgentConversationIndex ConversationIndex() => new([.. conversations.Values], [.. conversationTabs], currentConversation);
 
-    void LoadAgentConversations()
+    Task LoadAgentConversations()
     {
         EnsureConversationIndex();
         if (conversationViewLoaded || agentPane == null)
-            return;
-        AgentConversationDocument? document = null;
-        if (currentConversation != null)
+            return Task.CompletedTask;
+        if (currentConversation == null)
         {
-            try
-            {
-                document = conversationStore!.ReadChat(currentConversation);
-            }
-            catch (Exception error) when (AgentConversationStore.StorageError(error))
-            {
-                ReportBackgroundError("agent-history-open", error);
-                ConversationStorageNotice = "Не удалось открыть последнюю переписку. Остальные чаты доступны в истории.";
-                conversationTabs.Remove(currentConversation);
-                currentConversation = null;
-                (currentConversation, document) = ReadAvailableConversation(conversationTabs.ToArray());
-            }
+            conversationViewLoaded = true;
+            if (agentAccount == null)
+                ApplyDefaultAgentSelection();
+            RefreshAgentConversationNavigation();
+            return Task.CompletedTask;
         }
-        if (document != null)
-            RestoreConversation(document);
-        else if (currentConversation == null && agentAccount == null)
-            ApplyDefaultAgentSelection();
-        conversationViewLoaded = true;
-        RefreshAgentConversationNavigation();
+        return conversationLoader ??= RestoreLastConversation(conversationGeneration);
     }
 
-    (string?, AgentConversationDocument?) ReadAvailableConversation(IEnumerable<string> candidates)
+    async Task RestoreLastConversation(int generation)
+    {
+        SetArchiveBusy(true);
+        try
+        {
+            var candidates = conversationTabs.Prepend(currentConversation!).Distinct().ToArray();
+            var (id, document) = await ReadAvailableConversation(candidates, () => generation == conversationGeneration);
+            if (generation != conversationGeneration || windowClosed || agentPane == null)
+                return;
+            currentConversation = id;
+            if (document != null)
+                RestoreConversation(document);
+            else
+                ApplyDefaultAgentSelection();
+            conversationViewLoaded = true;
+            RefreshAgentConversationNavigation();
+        }
+        finally
+        {
+            if (generation == conversationGeneration)
+            {
+                conversationLoader = null;
+                SetArchiveBusy(false);
+            }
+        }
+    }
+
+    void SetArchiveBusy(bool busy)
+    {
+        if (agentPane == null || windowClosed)
+            return;
+        AgentView<TextBox>("Input").IsReadOnly = busy;
+        AgentView<Button>("Attach").IsEnabled = !busy;
+        AgentView<Button>("Model").IsEnabled = !busy && agentRun == null;
+        foreach (string name in new[] { "Pending", "Recovery" })
+            foreach (var button in VisualDescendants<Button>(AgentView<StackPanel>(name)))
+                button.IsEnabled = !busy;
+        UpdateAgentSend();
+    }
+
+    async Task<(string?, AgentConversationDocument?)> ReadAvailableConversation(IEnumerable<string> candidates, Func<bool> current)
     {
         foreach (string id in candidates)
         {
             try
             {
-                return (id, conversationStore!.ReadChat(id));
+                return (id, await ReadArchivedChat(id));
             }
             catch (Exception error) when (AgentConversationStore.StorageError(error))
             {
+                if (!current())
+                    break;
                 ReportBackgroundError("agent-history-open", error);
                 conversationTabs.Remove(id);
                 ConversationStorageNotice = "Не удалось открыть одну из вкладок. Файл переписки сохранён в истории.";
             }
         }
         return (null, null);
+    }
+
+    async Task<AgentConversationDocument> ReadArchivedChat(string id)
+    {
+#if FLOWVPN_AGENT_DEV && !FLOWVPN_PACKAGE
+        if (agentTestReadBarrier != null)
+            await agentTestReadBarrier(id);
+#endif
+        return await Task.Run(() => conversationStore!.ReadChat(id));
     }
 
     void RestoreConversation(AgentConversationDocument data)
@@ -134,7 +179,8 @@ internal sealed partial class FluentWindow
         {
             try
             {
-                agentAccount = AgentAccounts.List(true).FirstOrDefault(a => a == saved);
+                agentAccount = AgentAccounts.List(true).FirstOrDefault(a => a.Id == saved.Id && a.BaseUrl == saved.BaseUrl &&
+                    a.ProviderId == saved.ProviderId);
             }
             catch (Exception error) when (AgentConversationStore.StorageError(error))
             {
@@ -142,11 +188,10 @@ internal sealed partial class FluentWindow
                 ConversationStorageNotice = "Переписка восстановлена. Для продолжения выберите доступное ИИ-подключение.";
             }
         }
-        contextAccount = data.Context;
+        // Early archives can bind a draft or queue to Account without yet having a Context or a completed turn.
+        contextAccount = data.Context ?? data.Account;
         agentContextNeedsReview = data.NeedsReview || (data.Account != null && agentAccount == null) ||
-            (contextAccount != null && data.Account != contextAccount);
-        if (agentContextNeedsReview)
-            agentAccount = null;
+            (contextAccount != null && !contextAccount.SameDestination(agentAccount)) || (contextAccount == null && data.Turns.Length != 0);
         agentModel = agentAccount == null ? null : data.Model;
         agentTurns.AddRange(data.Turns);
         conversationLines.AddRange(data.Lines);
@@ -203,6 +248,10 @@ internal sealed partial class FluentWindow
 
     void FlushAgentConversation()
     {
+        agentChatRevision++;
+        conversationGeneration++;
+        navigationRequest++;
+        conversationLoader = null;
         if (!conversationViewLoaded)
             return;
         SaveCurrentConversation();
@@ -226,8 +275,6 @@ internal sealed partial class FluentWindow
     // With no active tab the first message adopts the current editor, including attachments and account.
     void EnsureConversationForMessage()
     {
-        if (!conversationViewLoaded)
-            LoadAgentConversations();
         if (currentConversation == null)
         {
             CreateConversation();
@@ -256,7 +303,7 @@ internal sealed partial class FluentWindow
             return false;
         if (!agentPumping)
             return true;
-        if (!discard && await Dialog("Остановить ответ и перейти в другой чат?",
+        if (!discard && agentRun != null && await Dialog("Остановить ответ и перейти в другой чат?",
             AgentLabel("Переписка и сообщения в очереди сохранятся."), "Остановить и перейти", fromAgentChat: true) != ContentDialogResult.Primary)
             return false;
         agentPaused = true;
@@ -285,17 +332,19 @@ internal sealed partial class FluentWindow
 
     async Task NavigateConversation(string? target, bool close, bool delete = false)
     {
-        if (conversationNavigating || agentPane == null)
+        if (agentPane == null)
             return;
-        LoadAgentConversations();
-        if (target != null && !conversations.ContainsKey(target))
-            return;
-        if ((!close && target != null && target == currentConversation) ||
-            (close && (target == null || (!delete && !conversationTabs.Contains(target)))))
-            return;
-        conversationNavigating = true;
+        int request = ++navigationRequest;
+        bool Current() => request == navigationRequest && !windowClosed && agentPane != null;
+        await LoadAgentConversations();
+        await navigationGate.WaitAsync();
         try
         {
+            if (!Current() || !conversationViewLoaded || (target != null && !conversations.ContainsKey(target)) ||
+                (!close && target != null && target == currentConversation) ||
+                (close && (target == null || (!delete && !conversationTabs.Contains(target)))))
+                return;
+            conversationNavigating = true;
             if (close && target != currentConversation)
             {
                 conversationTabs.Remove(target!);
@@ -305,10 +354,12 @@ internal sealed partial class FluentWindow
             }
             else
             {
-                if (!await PauseForConversationSwitch(delete))
+                DismissAgentPermission();
+                if (!await PauseForConversationSwitch(delete) || !Current())
                     return;
                 CancelAgentWake();
                 SaveCurrentConversation();
+                SetArchiveBusy(true);
                 string? remove = null;
                 string? next = target;
                 AgentConversationDocument? snapshot;
@@ -319,11 +370,15 @@ internal sealed partial class FluentWindow
                     if (delete)
                         remove = old;
                     var neighbors = conversationTabs.Skip(position + 1).Concat(conversationTabs.Take(position).Reverse()).ToArray();
-                    (next, snapshot) = ReadAvailableConversation(neighbors);
+                    (next, snapshot) = await ReadAvailableConversation(neighbors, Current);
+                    if (!Current())
+                        return;
                     conversationTabs.Remove(old);
                 }
                 else
-                    snapshot = next == null ? null : conversationStore!.ReadChat(next);
+                    snapshot = next == null ? null : await ReadArchivedChat(next);
+                if (!Current())
+                    return;
                 if (remove != null)
                     conversations.Remove(remove);
                 ClearAgentConversation();
@@ -353,7 +408,12 @@ internal sealed partial class FluentWindow
                 generation.Cancel.Cancel();
             RefreshAgentConversationNavigation();
         }
-        finally { conversationNavigating = false; }
+        finally
+        {
+            conversationNavigating = false;
+            SetArchiveBusy(false);
+            navigationGate.Release();
+        }
     }
 
     void RenameAgentConversation(string id, string title)

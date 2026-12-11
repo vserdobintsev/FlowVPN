@@ -18,7 +18,7 @@ internal sealed record AgentConversationLine(string Author, string Text);
 internal sealed record AgentConversationDraft(string Text, AgentAttachment[] Files, bool Displayed, Dictionary<string, string> Receipts);
 internal sealed class AgentConversationDocument
 {
-    public int Version { get; init; } = 1;
+    public int Version { get; init; } = 2;
     public AgentConversationLine[] Lines { get; init; } = [];
     public AgentInputMessage[] Turns { get; init; } = [];
     public AgentConversationDraft[] Queue { get; init; } = [];
@@ -49,9 +49,12 @@ internal sealed class AgentConversationStore(string directory, Action<Exception>
     string indexFile = "index.dat";
     static readonly object Discard = new();
     readonly object gate = new();
+    readonly object documentIO = new();
+    readonly AgentConversationBlobs attachments = new(directory);
     readonly Dictionary<string, object> pending = new(StringComparer.Ordinal);
     Task writer = Task.CompletedTask;
     bool writing;
+    bool checkedAbandonedAttachments;
     bool volatileOnly;
     Exception? failure;
 
@@ -129,8 +132,13 @@ internal sealed class AgentConversationStore(string directory, Action<Exception>
 
     internal AgentConversationDocument ReadChat(string id)
     {
-        var data = Read<AgentConversationDocument>(FileName(id), 72 * 1024 * 1024) ?? throw new InvalidDataException("Файл переписки отсутствует.");
-        if (data.Version != 1 || data.Lines == null || data.Turns == null || data.Queue == null ||
+        AgentConversationDocument data;
+        lock (documentIO)
+        {
+            using var blobs = attachments.Open(id);
+            data = Read<AgentConversationDocument>(FileName(id), 72 * 1024 * 1024, blobs.Options) ?? throw new InvalidDataException("Файл переписки отсутствует.");
+        }
+        if (data.Version is not (1 or 2) || data.Lines == null || data.Turns == null || data.Queue == null ||
             data.Attachments == null || data.Input == null)
             throw new InvalidDataException("Формат сохранённого чата не поддерживается.");
         static bool ValidImage(AgentImage? image) => image is { Bytes.Length: > 0 and <= 4 * 1024 * 1024 } &&
@@ -147,7 +155,7 @@ internal sealed class AgentConversationStore(string directory, Action<Exception>
         return data;
     }
 
-    T? Read<T>(string fileName, int maximum) where T : class
+    T? Read<T>(string fileName, int maximum, JsonSerializerOptions? options = null) where T : class
     {
         lock (gate)
         {
@@ -168,7 +176,7 @@ internal sealed class AgentConversationStore(string directory, Action<Exception>
         var bytes = Native.Unprotect(encrypted);
         try
         {
-            return JsonSerializer.Deserialize<T>(bytes) ?? throw new InvalidDataException("Файл переписки пуст.");
+            return JsonSerializer.Deserialize<T>(bytes, options) ?? throw new InvalidDataException("Файл переписки пуст.");
         }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
@@ -195,6 +203,11 @@ internal sealed class AgentConversationStore(string directory, Action<Exception>
         try
         {
             Directory.CreateDirectory(directory);
+            if (!checkedAbandonedAttachments)
+            {
+                checkedAbandonedAttachments = true;
+                TryPruneAbandonedAttachments();
+            }
             while (true)
             {
                 KeyValuePair<string, object> next;
@@ -209,17 +222,20 @@ internal sealed class AgentConversationStore(string directory, Action<Exception>
                     if (next.Key == null)
                         next = pending.TryGetValue(indexFile, out var index) ? new(indexFile, index) : pending.First();
                 }
-                if (ReferenceEquals(next.Value, Discard))
-                    File.Delete(Path.Combine(directory, next.Key));
-                else
+                if (ReferenceEquals(next.Value, Discard) || next.Value is AgentConversationDocument)
                 {
-                    byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(next.Value, next.Value.GetType());
-                    try
+                    lock (documentIO)
                     {
-                        Store.Atomic(Path.Combine(directory, next.Key), Native.Protect(bytes));
+                        using var blobs = attachments.Open(Path.GetFileNameWithoutExtension(next.Key));
+                        if (ReferenceEquals(next.Value, Discard))
+                            File.Delete(Path.Combine(directory, next.Key));
+                        else
+                            WriteProtected(next.Key, next.Value, blobs.Options);
+                        blobs.Prune();
                     }
-                    finally { CryptographicOperations.ZeroMemory(bytes); }
                 }
+                else
+                    WriteProtected(next.Key, next.Value);
                 lock (gate)
                 {
                     if (ReferenceEquals(pending[next.Key], next.Value))
@@ -236,6 +252,45 @@ internal sealed class AgentConversationStore(string directory, Action<Exception>
             }
             report(ex);
         }
+    }
+
+    // A process can exit after writing its first blob or after removing a deleted chat's manifest.
+    // Inspect only chat-owned directories. A damaged or unreadable manifest still owns its blobs.
+    void TryPruneAbandonedAttachments()
+    {
+        try
+        {
+            lock (documentIO)
+            {
+                if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
+                    return;
+                var folders = new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+                foreach (string folder in Directory.EnumerateDirectories(directory, "*.files", folders))
+                {
+                    string id = Path.GetFileNameWithoutExtension(folder);
+                    if (!IsId(id))
+                        continue;
+                    string manifest = FileName(id);
+                    lock (gate)
+                        if (pending.ContainsKey(manifest))
+                            continue;
+                    try { File.GetAttributes(Path.Combine(directory, manifest)); }
+                    catch (FileNotFoundException)
+                    {
+                        using var abandoned = attachments.Open(id);
+                        abandoned.Prune();
+                    }
+                }
+            }
+        }
+        catch (Exception error) when (StorageError(error)) { } // Cleanup can be retried on a later launch.
+    }
+
+    void WriteProtected(string name, object value, JsonSerializerOptions? options = null)
+    {
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(value, value.GetType(), options);
+        try { Store.Atomic(Path.Combine(directory, name), Native.Protect(bytes)); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
     // Called at shutdown or explicit deactivation, never while processing streaming tokens.

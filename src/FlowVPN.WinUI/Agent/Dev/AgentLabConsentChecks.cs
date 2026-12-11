@@ -46,7 +46,7 @@ internal sealed partial class FluentWindow
         }
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(windowLifetime.Token);
         deadline.CancelAfter(TimeSpan.FromSeconds(30));
-        Task<string> Call(AgentToolCall call) => InvokeAgentTool(call, session, account, deadline.Token).WaitAsync(deadline.Token);
+        Task<string> Call(AgentToolCall call) => InvokeAgentTool(call, session, account, CurrentChatBinding, deadline.Token).WaitAsync(deadline.Token);
 
         async Task<string> Respond(AgentToolCall call, bool allow, bool tamperWithPreview = false)
         {
@@ -104,7 +104,7 @@ internal sealed partial class FluentWindow
 
             using (var cancelled = new CancellationTokenSource())
             {
-                var request = InvokeAgentTool(read, session, account, cancelled.Token);
+                var request = InvokeAgentTool(read, session, account, CurrentChatBinding, cancelled.Token);
                 check(host.Visibility == Visibility.Visible && !request.IsCompleted, "A pending decision stays inside the chat");
                 cancelled.Cancel();
                 try

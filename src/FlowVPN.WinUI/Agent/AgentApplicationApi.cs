@@ -52,16 +52,16 @@ internal sealed partial class FluentWindow
         internal readonly Dictionary<string, string> Receipts = new(StringComparer.Ordinal);
     }
 
-    Task<string> InvokeAgentTool(AgentToolCall call, AgentToolSession session, AgentAccount account, CancellationToken token)
+    Task<string> InvokeAgentTool(AgentToolCall call, AgentToolSession session, AgentAccount account, ChatBinding binding, CancellationToken token)
     {
         if (DispatcherQueue.HasThreadAccess)
-            return ExecuteAgentTool(call, session, account, token);
+            return ExecuteAgentTool(call, session, account, binding, token);
         var result = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (!DispatcherQueue.TryEnqueue(async () =>
         {
             try
             {
-                result.TrySetResult(await ExecuteAgentTool(call, session, account, token));
+                result.TrySetResult(await ExecuteAgentTool(call, session, account, binding, token));
             }
             catch (OperationCanceledException) { result.TrySetCanceled(token); }
             catch (Exception e) { result.TrySetException(e); }
@@ -70,11 +70,10 @@ internal sealed partial class FluentWindow
         return result.Task.WaitAsync(token);
     }
 
-    async Task<string> ExecuteAgentTool(AgentToolCall call, AgentToolSession session, AgentAccount account, CancellationToken token)
+    async Task<string> ExecuteAgentTool(AgentToolCall call, AgentToolSession session, AgentAccount account, ChatBinding binding, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        string? chatId = CurrentAgentConversationId;
-        if (!AgentToolContextCurrent(account, chatId))
+        if (!AgentToolContextCurrent(account, binding))
             return """{"status":"unavailable"}""";
         var spec = AgentTools.Value.FirstOrDefault(t => t.Name == call.Name);
         if (spec == null || call.Arguments.Length > 4096)
@@ -93,7 +92,7 @@ internal sealed partial class FluentWindow
             return await AgentReadResult(new
             {
                 status = "profile_not_found"
-            }, account, chatId, call.Name, token);
+            }, account, binding, call.Name, token);
 
         object result;
         switch (call.Name)
@@ -101,7 +100,7 @@ internal sealed partial class FluentWindow
             case "vpn_add_domain":
             case "vpn_add_app":
                 return await ConfirmAgentEdit(profile!, call.Name == "vpn_add_domain" ? Arg("domain") : null,
-                    call.Name == "vpn_add_app" ? Arg("preset_id") : null, session, account, chatId, token);
+                    call.Name == "vpn_add_app" ? Arg("preset_id") : null, session, account, binding, token);
             case "vpn_status":
                 result = new
                 {
@@ -239,12 +238,12 @@ internal sealed partial class FluentWindow
             default:
                 return """{"status":"invalid_tool"}""";
         }
-        return await AgentReadResult(result, account, chatId, call.Name, token);
+        return await AgentReadResult(result, account, binding, call.Name, token);
     }
 
-    bool AgentToolContextCurrent(AgentAccount account, string? chatId) =>
-        !inTray && !windowClosed && settings.AgentEnabled && CurrentAgentConversationId == chatId &&
-        AgentAccounts.List(true).FirstOrDefault(a => a.Id == account.Id) == account;
+    bool AgentToolContextCurrent(AgentAccount account, ChatBinding binding) =>
+        !inTray && CanDispatchChat && settings.AgentEnabled && CurrentChatBinding == binding &&
+        account.SameDestination(AgentAccounts.List(true).FirstOrDefault(a => a.Id == account.Id));
 
     static JsonDocument? ParseAgentArguments(string json)
     {
@@ -255,10 +254,10 @@ internal sealed partial class FluentWindow
         catch (JsonException) { return null; }
     }
 
-    async Task<string> AgentReadResult(object result, AgentAccount account, string? chatId, string tool, CancellationToken token)
+    async Task<string> AgentReadResult(object result, AgentAccount account, ChatBinding binding, string tool, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (!AgentToolContextCurrent(account, chatId))
+        if (!AgentToolContextCurrent(account, binding))
             return """{"status":"state_changed"}""";
         var snapshot = JsonSerializer.SerializeToElement(result);
         string json = snapshot.GetRawText();
@@ -286,7 +285,7 @@ internal sealed partial class FluentWindow
             return """{"status":"confirmation_unavailable"}""";
         if (permission == AgentConsent.Deny)
             return """{"status":"denied_by_user"}""";
-        return AgentToolContextCurrent(account, chatId) ? json : """{"status":"state_changed"}""";
+        return AgentToolContextCurrent(account, binding) ? json : """{"status":"state_changed"}""";
     }
 
     static readonly JsonSerializerOptions AgentConsentFormat = new()
@@ -296,7 +295,7 @@ internal sealed partial class FluentWindow
     };
 
     async Task<string> ConfirmAgentEdit(VpnProfile profile, string? domain, string? presetId, AgentToolSession session,
-        AgentAccount account, string? chatId, CancellationToken token)
+        AgentAccount account, ChatBinding binding, CancellationToken token)
     {
         var preset = presetId == null ? null : detectedPresets.FirstOrDefault(p => p.Id == presetId && p.Available);
         if (domain != null)
@@ -310,13 +309,13 @@ internal sealed partial class FluentWindow
             return await AgentReadResult(new
             {
                 status = "unavailable_app"
-            }, account, chatId, "vpn_add_app", token);
+            }, account, binding, "vpn_add_app", token);
         string operation = JsonSerializer.Serialize(new
         {
             profile.Id,
             account = account.Id,
             account.BaseUrl,
-            chatId,
+            chatId = binding.Id,
             domain,
             presetId
         });
@@ -333,7 +332,7 @@ internal sealed partial class FluentWindow
             return """{"status":"confirmation_unavailable"}""";
         if (result == AgentConsent.Deny)
             return """{"status":"denied_by_user"}""";
-        if (!AgentToolContextCurrent(account, chatId) || !settings.Profiles.Contains(profile) || AgentRoutingStamp.From(settings, profile) != stamp)
+        if (!AgentToolContextCurrent(account, binding) || !settings.Profiles.Contains(profile) || AgentRoutingStamp.From(settings, profile) != stamp)
             return """{"status":"state_changed"}""";
         if (domain != null && profile.Domains.Contains(domain, StringComparer.OrdinalIgnoreCase) ||
             preset != null && preset.Rules.All(rule => profile.Apps.Any(existing => existing.Pattern == rule.Pattern)))

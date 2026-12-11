@@ -61,6 +61,7 @@ internal sealed partial class FluentWindow
 
     void ClearAgentConversation()
     {
+        agentChatRevision++;
         attachmentDraft++;
         pendingAttachments = 0;
         CancelAgentWake();
@@ -88,56 +89,59 @@ internal sealed partial class FluentWindow
         agentWake = null;
     }
 
-    async Task<bool> ConfirmAgentDestination(AgentAccount next, Action commitChoice)
+    async Task<bool> ConfirmAgentDestination(AgentAccount next, Action? commitChoice = null)
     {
-        if (contextAccount == next && !agentContextNeedsReview)
+        bool hasBoundData = agentTurns.Count != 0 || agentQueue.Count != 0 || agentAttachments.Count != 0 ||
+            !string.IsNullOrWhiteSpace(AgentView<TextBox>("Input").Text);
+        if (hasBoundData && (agentContextNeedsReview || contextAccount != null && !next.SameDestination(contextAccount)))
         {
-            commitChoice();
-            return true;
+            string route = next.VpnProfileId == null ? "Системный маршрут" :
+                "Через VPN · " + (settings.Profiles.FirstOrDefault(p => p.Id == next.VpnProfileId)?.Name ?? next.VpnProfileId);
+            string reason = contextAccount switch
+            {
+                null or { CredentialRevision: "" } => "Этот архив создан до проверки аккаунтов.",
+                { } old when old.Id != next.Id => "Вы выбрали другое ИИ-подключение.",
+                { } old when old.BaseUrl != next.BaseUrl => "Изменился адрес API.",
+                { } old when old.VpnProfileId != next.VpnProfileId => "Изменился маршрут запросов.",
+                _ when next.FromEnvironment => "Изменились настройки аккаунта из окружения.",
+                _ when next.ProviderId == "chatgpt" => "Изменился аккаунт ChatGPT.",
+                _ => "Изменился API-ключ."
+            };
+            if (!await AllowAgentHistoryTransfer(next, "Передать историю этому подключению?",
+                reason + " В запрос войдут сообщения чата и вложения. " + route + "."))
+                return false;
         }
-        if (!agentContextNeedsReview && agentTurns.Count == 0 && agentQueue.Count == 0 &&
-            (contextAccount == null || (agentAttachments.Count == 0 && string.IsNullOrWhiteSpace(AgentView<TextBox>("Input").Text))))
-        {
-            commitChoice();
-            contextAccount = next;
-            return true;
-        }
-        static string From(AgentAccount a) => a.Name + " (" + new Uri(a.BaseUrl).Host + ")";
-        var panel = new StackPanel { Spacing = 8 };
-        panel.Children.Add(AgentLabel("Новое подключение — " + From(next) + ". Прежняя история остаётся на этом устройстве. Проверьте очередь и вложения перед отправкой."));
-        var summary = new TextBox
-        {
-            Header = "Сводка для нового подключения (по желанию)",
-            AcceptsReturn = true,
-            MaxLength = 2400,
-            TextWrapping = TextWrapping.Wrap,
-            MinHeight = 56
-        };
-        panel.Children.Add(summary);
-        if (await Dialog("Сменить подключение?", panel, "Переключить", fromAgentChat: true) != ContentDialogResult.Primary)
-            return false;
-        commitChoice();
-        agentTurns.Clear();
-        if (!string.IsNullOrWhiteSpace(summary.Text))
-            agentTurns.Add(new("user", summary.Text));
+        commitChoice?.Invoke();
         contextAccount = next;
         agentContextNeedsReview = false;
-        agentPaused = agentQueue.Count > 0;
-        agentFailure = false;
-        CancelAgentWake();
         return true;
+    }
+
+    async Task<bool> AllowAgentHistoryTransfer(AgentAccount next, string title, string description)
+    {
+        if (agentModuleLifetime == null)
+            return false;
+        var binding = CurrentChatBinding;
+        var token = agentModuleLifetime.Token;
+        if (settings.ConfirmAgentHistoryTransfer && await AskAgentPermission(title,
+            next, description, null, "Передать", false, token, historyTransfer: true) != AgentConsent.Allow)
+            return false;
+        return !token.IsCancellationRequested && CanDispatchChat && binding == CurrentChatBinding &&
+            next.SameDestination(AgentAccounts.GetAccount(next.Id));
     }
 
     async Task SubmitAgentMessage()
     {
-        if (conversationNavigating || pendingAttachments > 0)
+        var binding = CurrentChatBinding;
+        await LoadAgentConversations();
+        if (!CanDispatchChat || binding != CurrentChatBinding || pendingAttachments > 0)
             return;
         var input = AgentView<TextBox>("Input");
         if (string.IsNullOrWhiteSpace(input.Text) && agentAttachments.Count == 0)
             return;
         if (agentAccount == null || agentModel == null)
             await ChooseAgentModel();
-        if (agentAccount == null || agentModel == null)
+        if (!CanDispatchChat || binding != CurrentChatBinding || agentAccount == null || agentModel == null)
             return;
         if (!agentModel.Images && agentAttachments.Any(a => a.Image != null))
             throw new InvalidOperationException("Выбранная модель не принимает изображения.");
@@ -156,14 +160,26 @@ internal sealed partial class FluentWindow
 
     async Task PumpAgent()
     {
-        if (agentPumping || agentEditing || agentPaused || agentAccount == null || agentModel == null || agentModuleLifetime == null)
+        if (!CanDispatchChat || agentPumping || agentEditing || agentPaused || agentAccount == null || agentModel == null || agentModuleLifetime == null)
             return;
         agentPumping = true;
         try
         {
-            while (agentQueue.Count > 0 && !agentPaused && !agentEditing && agentAccount is { } account && agentModel is { } model && agentModuleLifetime is { } module)
+            var binding = CurrentChatBinding;
+            while (CanDispatchChat && binding == CurrentChatBinding && agentQueue.Count > 0 && !agentPaused && !agentEditing &&
+                agentAccount is { } account && agentModel is { } model && agentModuleLifetime is { } module)
             {
                 var draft = agentQueue[0];
+                bool confirmed = await ConfirmAgentDestination(account);
+                if (binding != CurrentChatBinding || !CanDispatchChat)
+                    break;
+                if (!confirmed || agentPaused || !agentQueue.Contains(draft) ||
+                    !account.SameDestination(agentAccount) || module.IsCancellationRequested)
+                {
+                    agentPaused = true;
+                    agentStatus = "Очередь приостановлена.";
+                    break;
+                }
                 if (agentTurns.Count >= MaxTurns * 2 || displayRows >= 150)
                 {
                     agentPaused = true;
@@ -187,7 +203,7 @@ internal sealed partial class FluentWindow
                     string current;
                     lock (deltas)
                     {
-                        if (!dirty || token.IsCancellationRequested)
+                        if (!dirty || token.IsCancellationRequested || binding != CurrentChatBinding)
                             return;
                         current = deltas.ToString();
                         dirty = false;
@@ -199,14 +215,18 @@ internal sealed partial class FluentWindow
                 paint.Tick += (_, _) => Paint();
                 try
                 {
-                    if (AgentAccounts.GetAccount(account.Id) != account)
+                    if (!account.SameDestination(AgentAccounts.GetAccount(account.Id)))
                         throw new InvalidOperationException("Подключение изменилось.");
                     if (!model.Images && (draft.Files.Any(f => f.Image != null) || agentTurns.Any(t => t.Images?.Count > 0)))
                         throw new InvalidOperationException("В сообщении или истории есть изображение. Выберите совместимую модель.");
                     using var route = CancellationTokenSource.CreateLinkedTokenSource(turn.Token, AgentRouteToken(account.VpnProfileId));
                     using var http = CreateAgentHttpClient(account.VpnProfileId);
-                    string bearer = await AgentBearer(account, http, route.Token);
                     var message = draft.Message;
+                    AgentInputMessage[] input = [.. agentTurns, message];
+                    string bearer = await AgentBearer(account, http, route.Token);
+                    route.Token.ThrowIfCancellationRequested();
+                    if (binding != CurrentChatBinding || !account.SameDestination(agentAccount))
+                        throw new OperationCanceledException();
                     if (!draft.Displayed)
                     {
                         string userLine = draft.Text + (draft.Files.Count > 0 ? "\n" + string.Join(" · ", draft.Files.Select(f => f.Name)) : "");
@@ -219,8 +239,8 @@ internal sealed partial class FluentWindow
                     RenderAgentControls();
                     paint.Start();
                     string response = await AgentProviderClient.RunAsync(http, new Uri(account.BaseUrl), bearer, account.ProviderId == "chatgpt",
-                        model.Id, AgentInstructions, [.. agentTurns, message], model.Tools ? AgentTools.Value : [],
-                        (call, ct) => InvokeAgentTool(call, draft.Actions, account, ct), delta =>
+                        model.Id, AgentInstructions, input, model.Tools ? AgentTools.Value : [],
+                        (call, ct) => InvokeAgentTool(call, draft.Actions, account, binding, ct), delta =>
                         {
                             lock (deltas)
                             {
@@ -228,8 +248,10 @@ internal sealed partial class FluentWindow
                                 dirty = true;
                             }
                         }, route.Token, useResponses: model.Protocol == "responses",
-                        onFirstDispatch: () => StartConversationMetadata(draft.Text, account, model));
+                        onFirstDispatch: () => StartConversationMetadata(binding, draft.Text, account, model));
                     route.Token.ThrowIfCancellationRequested();
+                    if (binding != CurrentChatBinding || !account.SameDestination(agentAccount))
+                        throw new OperationCanceledException();
                     Paint();
                     reply ??= AddAgentLine(account.Name + " · " + model.Name, "");
                     reply.Render(response.Length == 0 ? "Провайдер завершил ответ без текста." : response);
@@ -238,11 +260,11 @@ internal sealed partial class FluentWindow
                     NoteConversationRow(account.Name + " · " + model.Name, reply.Text);
                     agentStatus = "";
                 }
-                catch (Exception e) when (!token.IsCancellationRequested)
+                catch (Exception e) when (!token.IsCancellationRequested && binding == CurrentChatBinding)
                 {
                     Paint();
                     agentPaused = true;
-                    bool userStop = turn.IsCancellationRequested && agentAccount == account;
+                    bool userStop = turn.IsCancellationRequested && account.SameDestination(agentAccount);
                     if (reply != null && string.IsNullOrWhiteSpace(reply.Text))
                         reply.Render(userStop ? "Остановлено" : "Ответ прерван");
                     if (reply != null)
@@ -262,7 +284,7 @@ internal sealed partial class FluentWindow
                         agentRetryAt = (e as AgentProviderException)?.RetryAt;
                         agentStatus = e switch
                         {
-                            _ when agentAccount != account => "Подключение «" + account.Name + "» изменено или отключено. Сообщение осталось в очереди.",
+                            _ when !account.SameDestination(agentAccount) => "Подключение «" + account.Name + "» изменено или отключено. Сообщение осталось в очереди.",
                             AgentProviderException failure => failure.Message,
                             InvalidOperationException or InvalidDataException => e.Message,
                             OperationCanceledException when account.VpnProfileId != null => "Связь через выбранный VPN-профиль прервана.",
@@ -273,13 +295,16 @@ internal sealed partial class FluentWindow
                             agentStatus += " Повтор с " + FormatRetry(at) + ".";
                     }
                 }
-                catch (Exception) when (token.IsCancellationRequested) { break; }
+                catch (Exception) when (token.IsCancellationRequested || binding != CurrentChatBinding) { break; }
                 finally
                 {
                     paint.Stop();
-                    activeDraft = null;
-                    agentRun = null;
-                    SaveCurrentConversation();
+                    if (ReferenceEquals(activeDraft, draft))
+                        activeDraft = null;
+                    if (agentRun == turn)
+                        agentRun = null;
+                    if (binding == CurrentChatBinding)
+                        SaveCurrentConversation();
                     RenderAgentControls();
                 }
             }
@@ -334,9 +359,12 @@ internal sealed partial class FluentWindow
 
     async Task ResumeAgentQueue()
     {
+        if (!CanDispatchChat)
+            return;
+        var binding = CurrentChatBinding;
         if (agentAccount == null || agentModel == null)
             await ChooseAgentModel();
-        if (agentAccount == null || agentModel == null)
+        if (!CanDispatchChat || binding != CurrentChatBinding || agentAccount == null || agentModel == null)
             return;
         CancelAgentWake();
         agentPaused = agentFailure = false;
@@ -362,7 +390,7 @@ internal sealed partial class FluentWindow
             RenderAgentControls();
             while (at - DateTimeOffset.UtcNow is var remaining && remaining > TimeSpan.Zero)
                 await Task.Delay(remaining > TimeSpan.FromHours(1) ? TimeSpan.FromHours(1) : remaining, wake.Token);
-            if (agentWake == wake && selected != null && agentAccount == selected)
+            if (agentWake == wake && selected?.SameDestination(agentAccount) == true)
                 await ResumeAgentQueue();
         }
         catch (OperationCanceledException) when (wake.IsCancellationRequested) { }
@@ -371,8 +399,9 @@ internal sealed partial class FluentWindow
 
     async Task EditQueuedAgentMessage(AgentDraft draft)
     {
-        if (!agentQueue.Contains(draft))
+        if (!CanDispatchChat || !agentQueue.Contains(draft))
             return;
+        var binding = CurrentChatBinding;
         agentEditing = true;
         try
         {
@@ -394,7 +423,7 @@ internal sealed partial class FluentWindow
                 return;
             var kept = files.Where(f => f.Include.IsChecked == true).Select(f => f.File).ToList();
             int index = agentQueue.IndexOf(draft);
-            if (index < 0)
+            if (index < 0 || !CanDispatchChat || binding != CurrentChatBinding)
                 return;
             if (kept.Count == 0 && string.IsNullOrWhiteSpace(text.Text))
                 agentQueue.RemoveAt(index);
@@ -405,7 +434,16 @@ internal sealed partial class FluentWindow
                 agentQueue[index] = edited;
             }
         }
-        finally { agentEditing = false; SaveCurrentConversation(); RenderAgentControls(); await PumpAgent(); }
+        finally
+        {
+            agentEditing = false;
+            if (CanDispatchChat && binding == CurrentChatBinding)
+            {
+                SaveCurrentConversation();
+                RenderAgentControls();
+                await PumpAgent();
+            }
+        }
     }
 
     static string FormatRetry(DateTimeOffset instant) => instant.ToLocalTime().ToString(
@@ -415,7 +453,8 @@ internal sealed partial class FluentWindow
     {
         if (agentPane == null)
             return;
-        bool hasInput = pendingAttachments == 0 && (!string.IsNullOrWhiteSpace(AgentView<TextBox>("Input").Text) || agentAttachments.Count > 0);
+        var input = AgentView<TextBox>("Input");
+        bool hasInput = !input.IsReadOnly && pendingAttachments == 0 && (!string.IsNullOrWhiteSpace(input.Text) || agentAttachments.Count > 0);
         AgentView<Button>("Send").IsEnabled = agentRun != null || hasInput;
         AgentView<Button>("Enqueue").IsEnabled = hasInput;
     }
@@ -436,7 +475,7 @@ internal sealed partial class FluentWindow
         AgentView<Button>("Send").Content = running ? "Стоп" : "Отправить";
         UpdateAgentSend();
         AgentView<Button>("Enqueue").Visibility = running ? Visibility.Visible : Visibility.Collapsed;
-        AgentView<Button>("Model").IsEnabled = !running;
+        AgentView<Button>("Model").IsEnabled = !running && !AgentView<TextBox>("Input").IsReadOnly;
         AgentView<TextBlock>("ModelName").Text = agentAccount != null ? agentAccount.Name + " · " + (agentModel?.Name ?? "Выбрать модель") : "Выбрать подключение и модель";
         AgentView<HyperlinkButton>("Plan").Visibility = agentAccount?.ProviderId == "chatgpt" ? Visibility.Visible : Visibility.Collapsed;
         RenderAgentAttachments();
@@ -447,7 +486,8 @@ internal sealed partial class FluentWindow
             string label = draft.Text.Length > 0 ? draft.Text : string.Join(", ", draft.Files.Select(f => f.Name));
             pending.Children.Add(AgentRow("В очереди · " + label, () => EditQueuedAgentMessage(draft), () =>
             {
-                agentQueue.Remove(draft);
+                if (!CanDispatchChat || !agentQueue.Remove(draft))
+                    return;
                 SaveCurrentConversation();
                 if (agentQueue.Count == 0)
                 {

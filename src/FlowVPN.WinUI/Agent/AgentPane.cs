@@ -139,9 +139,19 @@ internal sealed partial class FluentWindow
     {
         void Update()
         {
-            CancelAgentConversationMetadata(id);
             if (!settings.AgentEnabled || windowClosed)
                 return;
+            var current = AgentAccounts.List(true).FirstOrDefault(a => a.Id == id);
+            if (agentAccount?.Id == id && agentAccount.SameDestination(current))
+            {
+                agentAccount = current;
+                if (current!.SameDestination(contextAccount))
+                    contextAccount = current;
+                SaveCurrentConversation();
+                RenderAgentControls();
+                return;
+            }
+            CancelAgentConversationMetadata(id);
             if ((conversationViewLoaded || currentConversation == null) && EmptyAgentEditor() && !agentContextNeedsReview &&
                 (agentAccount == null || agentSelectionFromDefault || agentAccount.Id == id))
             {
@@ -158,8 +168,15 @@ internal sealed partial class FluentWindow
             agentRun?.Cancel();
             agentPaused = true;
             agentStatus = "Подключение изменено. Выберите подключение, чтобы продолжить.";
-            agentAccount = null;
-            agentModel = null;
+            bool retainModel = current != null && agentAccount.ProviderId == current.ProviderId && agentAccount.BaseUrl == current.BaseUrl;
+            agentAccount = retainModel ? current : null;
+            if (!retainModel)
+                agentModel = null;
+            if (retainModel && agentQueue.Count == 0 && agentRun == null)
+            {
+                agentPaused = false;
+                agentStatus = "";
+            }
             agentSelectionFromDefault = false;
             SaveCurrentConversation();
             RenderAgentControls();
@@ -337,8 +354,8 @@ internal sealed partial class FluentWindow
             agentPane.Width = agentCompact ? Math.Max(0, width - AgentOverviewMargin) : width;
             UpdateAgentPaneResize(bounds.Min, bounds.Max, width);
             agentPane.TabFocusNavigation = overlay ? KeyboardNavigationMode.Cycle : KeyboardNavigationMode.Local;
-            if (!agentCompact && !agentLibraryOpen)
-                LoadAgentConversations();
+            if (!agentCompact && !agentLibraryOpen && !conversationViewLoaded && conversationLoader == null)
+                _ = AgentUi(LoadAgentConversations);
             ArrangeAgentWorkspace(hasOverviewSpace);
             if (focusOverview && !measuringAgentOverview && !inTray && !dialogOpen)
                 AgentView<Button>("ExpandOverview").Focus(FocusState.Programmatic);
@@ -429,6 +446,8 @@ internal sealed partial class FluentWindow
         BindAgentButton("Attach", PickAgentAttachment);
         void Starter(string name, string prompt) => BindAgentButton(name, () =>
         {
+            if (!CanDispatchChat)
+                return Task.CompletedTask;
             var input = AgentView<TextBox>("Input");
             if (string.IsNullOrWhiteSpace(input.Text))
                 input.Text = prompt;
@@ -452,8 +471,8 @@ internal sealed partial class FluentWindow
         EnsureConversationIndex();
         if (currentConversation == null)
             ApplyDefaultAgentSelection();
-        if (!agentCompact && !agentLibraryOpen)
-            LoadAgentConversations();
+        if (!agentCompact && !agentLibraryOpen && !conversationViewLoaded && conversationLoader == null)
+            _ = AgentUi(LoadAgentConversations);
         RefreshAgentConversationNavigation();
         AgentView<HyperlinkButton>("Plan").NavigateUri = new Uri("https://chatgpt.com/settings/usage");
         var composer = AgentView<TextBox>("Input");
@@ -556,7 +575,7 @@ internal sealed partial class FluentWindow
 
     async Task<string> AgentBearer(AgentAccount account, HttpClient http, CancellationToken token)
     {
-        if (AgentAccounts.GetAccount(account.Id) != account)
+        if (!account.SameDestination(AgentAccounts.GetAccount(account.Id)))
             throw new InvalidOperationException("Подключение изменено.");
         if (account.ProviderId != "chatgpt")
         {
@@ -566,7 +585,7 @@ internal sealed partial class FluentWindow
         await agentRefreshGate.WaitAsync(token);
         try
         {
-            string saved = AgentAccounts.GetOAuthCredential(account.Id) ?? throw new InvalidOperationException("Войдите через ChatGPT.");
+            string saved = AgentAccounts.GetOAuthCredential(account);
             var session = ChatGptSession.Parse(saved);
             if (session.ExpiresAt < DateTimeOffset.UtcNow.AddMinutes(2))
             {
@@ -574,7 +593,7 @@ internal sealed partial class FluentWindow
                 AgentAccounts.SetOAuthCredential(account.Id, session.Serialize(), saved);
             }
             token.ThrowIfCancellationRequested();
-            if (AgentAccounts.GetAccount(account.Id) != account)
+            if (!account.SameDestination(AgentAccounts.GetAccount(account.Id)))
                 throw new InvalidOperationException("Подключение изменено.");
             if (!session.CanUsePlan)
                 throw new InvalidOperationException("Разрешите использование плана в настройках подключения ChatGPT.");
