@@ -78,9 +78,29 @@ if ($VerifyRestore -and (!(Test-Path -LiteralPath (Join-Path $labDirectory 'data
 }
 $operation = if ($unattended) { 'Проверить AgentDev' } else { 'Открыть AgentDev' }
 if (!$PSCmdlet.ShouldProcess("$exe | $labDirectory", $operation)) { return }
+if (![Environment]::UserInteractive -or [Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0) {
+    throw 'Для проверки окна нужен интерактивный сеанс Windows. Служба в Session 0 не подходит.'
+}
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+try {
+    if ([Security.Principal.WindowsPrincipal]::new($identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw 'Запустите лабораторию в обычном пользовательском сеансе Windows без повышения прав.'
+    }
+} finally { $identity.Dispose() }
+if (!('FlowVPN.TestInputDesktop' -as [type])) {
+    Add-Type -Namespace FlowVPN -Name TestInputDesktop -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+public static extern System.IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern bool CloseDesktop(System.IntPtr desktop);
+'@
+}
+$desktop = [FlowVPN.TestInputDesktop]::OpenInputDesktop(0, $false, 1) # DESKTOP_READOBJECTS
+if ($desktop -eq [IntPtr]::Zero) { throw 'Входной рабочий стол недоступен. Разблокируйте тестовый сеанс Windows.' }
+$null = [FlowVPN.TestInputDesktop]::CloseDesktop($desktop)
 if (!$NoBuild) {
     $dotnet = if ($DotnetPath) { (Get-Item -LiteralPath $DotnetPath -ErrorAction Stop).FullName } else {
-        (Get-Command dotnet -CommandType Application -ErrorAction Stop).Source
+        (Get-Command dotnet -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
     }
     if (!(Test-Path -LiteralPath $dotnet -PathType Leaf)) { throw "Не найден dotnet.exe: $dotnet" }
     if (!(Test-Path -LiteralPath (Join-Path $repo 'outputs/FlowVPN/core/sing-box.exe') -PathType Leaf)) {
