@@ -87,6 +87,35 @@ internal static class CoreTrafficChecks
         sample = state.Snapshot();
         Check(double.IsFinite(sample.UploadedPerSecond) && sample.UploadedTotal == long.MaxValue, "Large valid counters remain finite without adding stream deltas to totals");
         Check(new CoreTrafficState(clock).Snapshot().SessionId != session, "A new core session receives a new non-secret traffic identity");
+        var timeline = new TrafficTimeline(clock);
+        var first = sample;
+        for (int i = 0; i < 5; i++)
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+            state.Record(new(i * 1000, 100));
+            timeline.Publish(state.Snapshot(), "primary", CancellationToken.None);
+        }
+        var recorded = timeline.Copy();
+        Check(recorded.Length == 5 && recorded[2].Uploaded == 2000, "A stalled UI consumer retains all five published samples including the middle peak");
+        long initialAge = timeline.Age(timeline.Latest!, totals: true);
+        var originalNow = timeline.Now;
+        clock.WallOffset = TimeSpan.FromHours(1);
+        clock.Advance(TimeSpan.FromSeconds(8));
+        timeline.Publish(null, "primary", CancellationToken.None);
+        clock.Advance(TimeSpan.FromSeconds(2));
+        Check(timeline.Age(timeline.Latest!, totals: true) == initialAge + 10000 &&
+            timeline.Now == originalNow.AddSeconds(10), "Unavailable telemetry ages its previous totals across a wall-clock change");
+        Check(!timeline.Publish(first, "obsolete", new(canceled: true)) && timeline.Count == 6 &&
+            timeline.Window("obsolete", DateTimeOffset.MinValue, DateTimeOffset.MaxValue).Length == 0,
+            "A cancelled publisher cannot replace history, and readers only receive their requested session");
+        timeline.Clear();
+        Check(timeline.Latest == null && timeline.Count == 0, "Stopping a session releases the last sample and its entire history");
+        clock.WallOffset = TimeSpan.Zero;
+        clock.Advance(TimeSpan.FromSeconds(1));
+        state.BeginStream();
+        clock.Advance(TimeSpan.FromSeconds(1));
+        state.Record(new(1, 2));
+        sample = state.Snapshot();
         var beforeClockChange = sample.SampledAt;
         clock.WallOffset = TimeSpan.FromHours(-1);
         clock.Advance(TimeSpan.FromSeconds(1));

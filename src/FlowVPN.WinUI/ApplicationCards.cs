@@ -383,7 +383,11 @@ internal sealed partial class FluentWindow
             };
             ToolTipService.SetToolTip(remove, "Убрать компонент из профиля");
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(remove, "Убрать компонент: " + rule.Name);
-            remove.Click += (_, _) => { if (Profile != null) { Profile.Apps.Remove(rule); Save(); BindProfile(); } };
+            remove.Click += (_, _) =>
+            {
+                if (Profile is { } current && current.Apps.Contains(rule))
+                    SaveProfileApps(current, current.Apps.FindAll(app => app != rule));
+            };
             Grid.SetColumn(remove, 1);
             component.Children.Add(remove);
             detail.Children.Add(component);
@@ -394,10 +398,23 @@ internal sealed partial class FluentWindow
     {
         if (Profile is not { } profile || profile.Mode == "all" || profile.Id != boundAppsProfileId)
             return;
-        foreach (var group in applicationGroups.Where(group => selectedApplications.Contains(group.Id)))
-            foreach (var rule in group.Rules)
-                profile.Apps.Remove(rule);
-        Save();
+        var removed = applicationGroups.Where(group => selectedApplications.Contains(group.Id)).SelectMany(group => group.Rules).ToHashSet();
+        if (removed.Count != 0) SaveProfileApps(profile, profile.Apps.FindAll(rule => !removed.Contains(rule)));
+    }
+
+    void AddProfileApps(VpnProfile profile, IEnumerable<AppRule> rules)
+    {
+        // Merging an existing pattern can also change its group and display metadata.
+        var candidate = new VpnProfile { Apps = profile.Apps.ConvertAll(rule => rule.Copy()) };
+        ApplicationGroups.Add(candidate, rules);
+        SaveProfileApps(profile, candidate.Apps);
+    }
+
+    void SaveProfileApps(VpnProfile profile, List<AppRule> updated)
+    {
+        var previous = profile.Apps;
+        if (!TrySaveSetting(() => profile.Apps = updated, () => profile.Apps = previous)) return;
         BindProfile();
+        Pending(profile);
     }
 }

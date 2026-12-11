@@ -55,9 +55,55 @@ internal sealed partial class FluentWindow
         }
     }
 
+    async Task CheckUnsentAgentDraft(Action<bool, string> check)
+    {
+        var tabs = conversationTabs.ToArray();
+        var previous = currentConversation;
+        foreach (var id in tabs) await CloseAgentConversation(id);
+        check(currentConversation == null, "Closing the last tab leaves the editor available");
+        var input = AgentView<TextBox>("Input");
+        input.Text = "Черновик с вложениями";
+        string sample = new('я', 50_000);
+        agentAttachments.AddRange([new("первый.txt", sample, null), new("второй.txt", sample, null)]);
+        var draft = new AgentDraft(input.Text, [.. agentAttachments], new());
+        CheckAgentDraftBudget(draft);
+        using (var envelope = JsonDocument.Parse(draft.Message.Text))
+            check(draft.Message.Text.Length < 110_000 &&
+                envelope.RootElement.GetProperty("attachedTextFiles")[1].GetProperty("content").GetString() == sample,
+                "Two valid Cyrillic text attachments retain their content without exhausting the wire text budget");
+        agentTurns.Add(new("assistant", new string('x', AgentProviderClient.MaxHistoryChars - draft.Message.Text.Length)));
+        CheckAgentDraftBudget(draft);
+        bool rejected = false;
+        try { CheckAgentDraftBudget(new(draft.Text + "x", draft.Files, new())); }
+        catch (InvalidOperationException) { rejected = true; }
+        agentTurns.Clear();
+        check(rejected && input.Text == draft.Text && agentAttachments.Count == 2,
+            "A draft over the shared provider text limit remains editable before entering the queue");
+        await NewAgentConversation();
+        string blank = currentConversation!;
+        var unsent = conversationTabs.Single(id => id != blank);
+        await OpenAgentConversation(unsent);
+        check(input.Text == "Черновик с вложениями" && agentAttachments.Count == 2 && conversationLines.Count == 0,
+            "The first unsent draft survives opening another tab without an HTTP request");
+        await CloseAgentConversation(unsent);
+        await CloseAgentConversation(blank);
+        input.Text = "Черновик перед выходом";
+        FlushAgentConversation();
+        conversationIndexLoaded = false;
+        conversations.Clear();
+        conversationTabs.Clear();
+        LoadAgentConversations();
+        check(currentConversation != null && input.Text == "Черновик перед выходом" && agentQueue.Count == 0,
+            "Exiting from a tabless editor restores its nonempty draft on the next launch");
+        await CloseAgentConversation(currentConversation!);
+        foreach (var id in tabs) await OpenAgentConversation(id);
+        if (previous != null) await OpenAgentConversation(previous);
+    }
+
     async Task CheckAgentConversationLibrary(Action<bool, string> check)
     {
         CheckConversationStoreRecovery(check);
+        await CheckUnsentAgentDraft(check);
         var previous = CurrentAgentConversationId;
         var previousTransport = agentTestTransport;
         var originalAccount = agentAccount;
@@ -101,13 +147,15 @@ internal sealed partial class FluentWindow
             var savedModel = agentModel;
             agentAccount = null;
             agentModel = null;
+            AgentAccounts.Save(fixture with { Name = "Переименованное подключение" });
             await RetryAgentConversationMetadata(second);
+            AgentAccounts.Save(fixture);
             agentAccount = fixture;
             agentModel = savedModel;
             check(conversations[second].Title == "Проверка маршрутов" && conversations[second].MessageCount == 2 &&
                 conversations[second].CanRename && !CanRetryConversationMetadata(second) && provider.Titles == 3 &&
                 provider.ChatCalls == 2 && !provider.PrivateAttachmentSentToMetadata,
-                "An explicit retry uses the original account and model, without tools or attachment content, even after the active selection changed");
+                "An explicit retry tolerates a renamed provider while preserving its original model, route and first message");
             await OpenAgentConversation(first);
             check(conversationLines.Count == 2 && conversationLines[1].Text == "Ответ по **маршрутам**" &&
                 agentTurns.Count == 2 && agentTurns[0].Text.Contains("secret-attachment-fixture") && agentAccount == fixture,
@@ -155,10 +203,31 @@ internal sealed partial class FluentWindow
             await SubmitAgentMessage();
             check(!agentFailure && agentTurns.Count == 2 && provider.TitleInputs.Count == priorTitleRequests + 1,
                 "Removing the failed draft and sending a different topic through a second provider cannot replace the first dispatch");
-            await RetryAgentConversationMetadata(empty);
-            check(conversations[empty].CanRename && provider.TitleInputs.Skip(priorTitleRequests).SequenceEqual(
+            provider.FailNextTitle = true;
+            bool retryFailed = false;
+            try { await RetryAgentConversationMetadata(empty); }
+            catch (InvalidOperationException) { retryFailed = true; }
+            check(retryFailed && CanRetryConversationMetadata(empty) && provider.TitleInputs.Skip(priorTitleRequests).SequenceEqual(
                 new[] { ("history-test.invalid", "dev", firstPrompt), ("history-test.invalid", "dev", firstPrompt) }),
                 "Automatic generation and its explicit retry both use the original endpoint and first text");
+            AgentAccounts.SetEnabled(fixture.Id, false);
+            foreach (string buttonName in new[] { "CloseButton", "PrimaryButton" })
+            {
+                var retry = RetryAgentConversationMetadata(empty);
+                Button? button = null;
+                while (button == null)
+                {
+                    await Task.Delay(20, deadline.Token);
+                    if (FindAgentTestDialog("Выбрать другое подключение для названия?") is { } prompt)
+                        button = VisualDescendants<Button>(prompt).FirstOrDefault(b => b.Name == buttonName && b.ActualWidth > 0);
+                }
+                check(provider.TitleInputs.Count == priorTitleRequests + 2, "No text reaches the alternate destination before consent");
+                ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke();
+                await retry.WaitAsync(deadline.Token);
+            }
+            check(conversations[empty].CanRename && provider.TitleInputs.Count == priorTitleRequests + 3 &&
+                provider.TitleInputs[^1] == ("alternate-history.invalid", "dev-alt", firstPrompt),
+                "Only an explicitly approved fallback receives the original first message after disabling its provider");
             check(!TryReadConversationMetadata("""{"title":"X","icon":"not-an-icon"}""", out _, out _) &&
                 !TryReadConversationMetadata("""{"title":"two\nlines","icon":"chat"}""", out _, out _), "Model labels and icon IDs are validated");
         }

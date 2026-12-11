@@ -111,14 +111,20 @@ internal sealed partial class FluentWindow : Window
         C<ComboBox>("ModeCombo").SelectionChanged += (sender, _) => ChangeProfileMode((ComboBox)sender);
         HookApplicationCards();
         C<ListView>("SourceList").SelectionChanged += (_, _) => { C<Button>("RenameSourceButton").IsEnabled = Source != null; C<Button>("DeleteSourceButton").IsEnabled = Source != null; };
-        C<ToggleSwitch>("BaseSwitch").Toggled += (_, _) => { if (binding) return; settings.BaseRulesEnabled = C<ToggleSwitch>("BaseSwitch").IsOn; Save(); UpdateBase(); };
-        C<ToggleSwitch>("AutoUpdateSwitch").Toggled += (_, _) => { if (binding) return; settings.AutoUpdateRules = C<ToggleSwitch>("AutoUpdateSwitch").IsOn; Store.Save(settings); UpdateBaseTiming(); };
-        C<ComboBox>("BaseUpdateTimingCombo").SelectionChanged += (_, _) =>
+        HookSavedToggle("BaseSwitch", () => settings.BaseRulesEnabled, value => settings.BaseRulesEnabled = value, () =>
         {
-            if (binding || C<ComboBox>("BaseUpdateTimingCombo").SelectedIndex is not (>= 0 and <= 2)) return;
-            settings.BaseUpdateTiming = (BaseUpdateTiming)C<ComboBox>("BaseUpdateTimingCombo").SelectedIndex;
-            Store.Save(settings);
-            UpdateBaseTiming();
+            Pending();
+            UpdateBase();
+        });
+        HookSavedToggle("AutoUpdateSwitch", () => settings.AutoUpdateRules, value => settings.AutoUpdateRules = value, UpdateBaseTiming);
+        C<ComboBox>("BaseUpdateTimingCombo").SelectionChanged += (sender, _) =>
+        {
+            var combo = (ComboBox)sender;
+            if (binding || combo.SelectedIndex is not (>= 0 and <= 2)) return;
+            var previous = settings.BaseUpdateTiming;
+            if (TrySaveSetting(() => settings.BaseUpdateTiming = (BaseUpdateTiming)combo.SelectedIndex,
+                () => settings.BaseUpdateTiming = previous, () => combo.SelectedIndex = (int)settings.BaseUpdateTiming))
+                UpdateBaseTiming();
         };
         engine.Changed += EngineChanged;
         root.SizeChanged += (_, _) => Responsive();
@@ -253,14 +259,23 @@ internal sealed partial class FluentWindow : Window
         };
         C<ListView>("AppList").IsEnabled = Profile?.Mode != "all";
     }
-    void Save()
+    void HookSavedToggle(string name, Func<bool> read, Action<bool> write, Action? changed = null)
     {
-        Store.Save(settings);
-        Pending();
+        var toggle = C<ToggleSwitch>(name);
+        toggle.Toggled += (_, _) =>
+        {
+            bool previous = read();
+            if (binding || previous == toggle.IsOn) return;
+            if (TrySaveSetting(() => write(toggle.IsOn), () => write(previous), () => toggle.IsOn = read()))
+                changed?.Invoke();
+        };
     }
-    void Pending()
+
+    string? pendingProfile;
+    void Pending(VpnProfile? changed = null)
     {
-        C<InfoBar>("PendingInfo").IsOpen = engine.Running;
+        if (engine.Running && (changed == null || changed.Id == engine.ActiveProfileId))
+            pendingProfile = engine.ActiveProfileId;
         UpdateState();
     }
     void UpdateBase()
@@ -301,6 +316,8 @@ internal sealed partial class FluentWindow : Window
             return;
         }
         refreshStateOnRestore = false;
+        if (!engine.Running) pendingProfile = null;
+        C<InfoBar>("PendingInfo").IsOpen = pendingProfile != null && pendingProfile == engine.ActiveProfileId && pendingProfile == Profile?.Id;
         if (page == 5)
             RefreshUpdates();
         UpdateProfileDots();
@@ -361,7 +378,8 @@ internal sealed partial class FluentWindow : Window
         finally { preparingConnection = false; if (!windowClosed) UpdateState(); }
         if (windowClosed || !engine.Running)
             return;
-        C<InfoBar>("PendingInfo").IsOpen = false;
+        pendingProfile = engine.AppliedRoutingStamp == AgentRoutingStamp.From(settings, profile) ? null : profile.Id;
+        UpdateState();
         if (BaseRefreshSchedule.AfterConnection(settings) && BaseCheckDue())
         {
             nextUpdate = DateTime.Now.AddMinutes(30);
@@ -371,7 +389,8 @@ internal sealed partial class FluentWindow : Window
     async Task Disconnect()
     {
         await engine.Disconnect();
-        C<InfoBar>("PendingInfo").IsOpen = false;
+        pendingProfile = null;
+        UpdateState();
     }
     void Responsive()
     {
@@ -443,9 +462,9 @@ internal sealed partial class FluentWindow : Window
     }
     void Theme()
     {
-        theme = (theme + 1) % 3;
-        settings.Appearance = theme;
-        Store.Save(settings);
+        int previous = theme, next = (theme + 1) % 3;
+        if (!TrySaveSetting(() => settings.Appearance = next, () => settings.Appearance = previous)) return;
+        theme = next;
         root.RequestedTheme = theme == 1 ? ElementTheme.Light : theme == 2 ? ElementTheme.Dark : ElementTheme.Default;
         UpdateThemeButton();
     }
@@ -507,9 +526,7 @@ internal sealed partial class FluentWindow : Window
     {
         if (Profile == null)
             throw new Exception("Создайте профиль.");
-        ApplicationGroups.Add(Profile, rules);
-        Save();
-        BindProfile();
+        AddProfileApps(Profile, rules);
     }
     void AppMenu()
     {

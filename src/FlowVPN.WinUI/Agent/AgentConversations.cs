@@ -143,13 +143,20 @@ internal sealed partial class FluentWindow
 
     void SaveCurrentConversation()
     {
-        if (!conversationViewLoaded || currentConversation == null || agentPane == null) return;
+        if (!conversationViewLoaded || agentPane == null) return;
+        string text = AgentView<TextBox>("Input").Text;
+        if (currentConversation == null)
+        {
+            if (text.Length == 0 && agentAttachments.Count == 0) return;
+            CreateConversation();
+            RefreshAgentConversationNavigation();
+        }
         var queue = activeDraft != null && !agentQueue.Contains(activeDraft)
             ? agentQueue.Prepend(activeDraft) : agentQueue.AsEnumerable();
         var data = new AgentConversationDocument
         {
             Lines = [.. conversationLines], Turns = [.. agentTurns], Queue = queue.Select(SnapshotDraft).ToArray(),
-            Attachments = [.. agentAttachments], Input = AgentView<TextBox>("Input").Text,
+            Attachments = [.. agentAttachments], Input = text,
             Account = agentAccount, Model = agentModel, Context = contextAccount, NeedsReview = agentContextNeedsReview
         };
         conversationStore!.Save(ConversationIndex(), currentConversation, data);

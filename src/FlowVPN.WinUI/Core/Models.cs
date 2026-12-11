@@ -18,6 +18,7 @@ public sealed class VpnSource
     public ModuleTransportDescriptor? Transport { get; set; }
     public string Origin { get; set; } = "";
     public string Fingerprint { get; set; } = "";
+    internal VpnSource Copy() => (VpnSource)MemberwiseClone();
     public override string ToString() => $"{Name}  ·  {Kind}";
 }
 public sealed class AppRule
@@ -47,6 +48,15 @@ public sealed class VpnProfile
     public int IconColor { get; set; } = -1;
     public List<AppRule> Apps { get; set; } = [];
     public List<string> Domains { get; set; } = [];
+
+    internal VpnProfile CopyForConnection()
+    {
+        var copy = (VpnProfile)MemberwiseClone();
+        copy.Apps = Apps.ConvertAll(rule => rule.Copy());
+        copy.Domains = [.. Domains];
+        return copy;
+    }
+
     public override string ToString() => Name;
 }
 public enum AgentPermissionMode { Ask, Read, Full }

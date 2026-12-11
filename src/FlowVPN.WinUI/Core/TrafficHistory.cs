@@ -5,7 +5,7 @@ internal readonly record struct TrafficPoint(DateTimeOffset At, double? Uploaded
     public bool Available => Uploaded.HasValue && Downloaded.HasValue;
 }
 
-// UI-owned, fixed-size history. Missing telemetry is a gap, never an invented zero.
+// Fixed-size history, synchronized by its owning timeline. Missing telemetry is a gap, never an invented zero.
 internal sealed class TrafficHistory
 {
     public const int Capacity = 900;
@@ -109,6 +109,87 @@ internal sealed class TrafficHistory
     }
     public static bool Continuous(TrafficPoint previous, TrafficPoint current) => previous.Available && current.Available &&
         current.At > previous.At && current.At - previous.At <= TimeSpan.FromMilliseconds(3000);
+}
+
+// The producer records every sample even while the UI dispatcher is busy or the window is hidden.
+internal sealed class TrafficTimeline(TimeProvider? timeProvider = null)
+{
+    readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
+    readonly Lock gate = new();
+    readonly TrafficHistory history = new();
+    CoreTrafficSnapshot? latest;
+    long receivedAt, anchorTick;
+    DateTimeOffset anchorUtc;
+    bool anchored;
+
+    public CoreTrafficSnapshot? Latest { get { lock (gate) return latest; } }
+    public int Count { get { lock (gate) return history.Count; } }
+    public string SessionId { get { lock (gate) return history.SessionId; } }
+    public DateTimeOffset Now { get { lock (gate) return NowAt(clock.GetTimestamp()); } }
+
+    DateTimeOffset NowAt(long tick) => anchored ? anchorUtc + clock.GetElapsedTime(anchorTick, tick) : clock.GetUtcNow();
+
+    public bool Publish(CoreTrafficSnapshot? sample, string profileId, CancellationToken token)
+    {
+        lock (gate)
+        {
+            if (token.IsCancellationRequested || (sample == null && latest == null)) return false;
+            long tick = clock.GetTimestamp();
+            sample ??= latest! with
+            {
+                HasSample = false,
+                SampleAgeMilliseconds = long.MaxValue,
+                TotalsAgeMilliseconds = AgeAt(latest!, totals: true, tick)
+            };
+            if (history.Begin(sample.SessionId, profileId)) anchored = false;
+            latest = sample;
+            receivedAt = tick;
+            if (sample.HasSample && sample.SampleAgeMilliseconds is >= 0 and <= 3000 &&
+                double.IsFinite(sample.UploadedPerSecond) && double.IsFinite(sample.DownloadedPerSecond) &&
+                sample.UploadedPerSecond >= 0 && sample.DownloadedPerSecond >= 0)
+            {
+                if (!anchored)
+                {
+                    anchorUtc = sample.SampledAt.AddMilliseconds(sample.SampleAgeMilliseconds);
+                    anchorTick = tick;
+                    anchored = true;
+                }
+                history.Add(sample.Sequence, sample.SampledAt, sample.UploadedPerSecond, sample.DownloadedPerSecond);
+            }
+            else history.Gap(NowAt(tick));
+            history.Prune(NowAt(tick).AddMinutes(-15));
+            return true;
+        }
+    }
+
+    public long Age(CoreTrafficSnapshot snapshot, bool totals)
+    {
+        lock (gate) return AgeAt(snapshot, totals, clock.GetTimestamp());
+    }
+
+    long AgeAt(CoreTrafficSnapshot snapshot, bool totals, long tick)
+    {
+        long age = totals ? snapshot.TotalsAgeMilliseconds : snapshot.SampleAgeMilliseconds;
+        if (age < 0) return long.MaxValue;
+        return ReferenceEquals(latest, snapshot)
+            ? TrafficConnectionGroups.Sum(age, (long)clock.GetElapsedTime(receivedAt, tick).TotalMilliseconds)
+            : age;
+    }
+
+    public TrafficPoint[] Copy() { lock (gate) return history.Copy(); }
+    public TrafficPoint[] Window(string sessionId, DateTimeOffset start, DateTimeOffset end)
+    {
+        lock (gate) return history.SessionId == sessionId ? history.Window(start, end) : [];
+    }
+    public void Clear()
+    {
+        lock (gate)
+        {
+            latest = null;
+            anchored = false;
+            history.Clear();
+        }
+    }
 }
 
 internal enum TrafficGrouping { Application, Address }

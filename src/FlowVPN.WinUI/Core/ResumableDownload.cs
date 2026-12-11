@@ -10,8 +10,11 @@ internal sealed class DownloadInterruptedException(string message, Exception inn
 // Only hash-pinned artifacts use this cache. Unverified bytes never become installed files.
 internal static class ResumableDownload
 {
-    static readonly SemaphoreSlim gate = new(1, 1);
     const long CacheLimit = 256L * 1024 * 1024;
+    const int CacheSlots = 8;
+    static readonly object cacheLock = new();
+    static readonly Dictionary<string, Dictionary<string, long>> reservations = new(StringComparer.OrdinalIgnoreCase);
+    static TaskCompletionSource spaceAvailable = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public static Task<byte[]> Download(HttpClient client, string url, string sha256, int maxBytes,
         string cacheDirectory, CancellationToken token, IProgress<TransferProgress>? progress = null, string item = "Файл",
         long? exactBytes = null, Action<Uri>? validateUri = null) =>
@@ -33,12 +36,12 @@ internal static class ResumableDownload
             sha256.Length != 64 || !sha256.All(Uri.IsHexDigit)) throw new InvalidDataException("Некорректные ограничения загрузки.");
         var original = BoundedHttp.Https(url);
         validateUri?.Invoke(original);
-        await gate.WaitAsync(token).ConfigureAwait(false);
+        cacheDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(cacheDirectory));
+        using var directory = ModuleFiles.Open(cacheDirectory, true);
+        string name = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(url + "\n" + sha256.ToUpperInvariant()))) + ".part";
+        await Reserve(directory, cacheDirectory, name, exactBytes ?? maxBytes, token).ConfigureAwait(false);
         try
         {
-            using var directory = ModuleFiles.Open(cacheDirectory, true);
-            string name = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(url + "\n" + sha256.ToUpperInvariant()))) + ".part";
-            Prune(directory, cacheDirectory, name);
             using var handle = ModuleFiles.OpenChecked(Path.Combine(cacheDirectory, name), false, deleteAccess: true, resume: true);
             using var file = new FileStream(handle, FileAccess.ReadWrite, 65536);
             if (file.Length > (exactBytes ?? maxBytes)) file.SetLength(0);
@@ -82,7 +85,7 @@ internal static class ResumableDownload
             { throw new DownloadInterruptedException("Сервер загрузки долго не отвечает. Полученные данные сохранены; повторите попытку для продолжения.", error); }
             catch (InvalidDataException) { file.SetLength(0); throw; }
         }
-        finally { gate.Release(); }
+        finally { Release(cacheDirectory, name); }
     }
     static bool Retryable(Exception error) => error is EndOfStreamException or OperationCanceledException ||
         error is HttpRequestException http && (http.StatusCode == null || http.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests || (int?)http.StatusCode >= 500) ||
@@ -161,20 +164,62 @@ internal static class ResumableDownload
         file.Position = 0;
         return Convert.ToHexString(await SHA256.HashDataAsync(file, token).ConfigureAwait(false)).Equals(sha256, StringComparison.OrdinalIgnoreCase);
     }
-    static void Prune(ModuleFiles directory, string path, string keep)
+    // Reserve the full possible size before writing. Only quota bookkeeping and
+    // eviction are serialized; downloads and their consumers run independently.
+    static async Task Reserve(ModuleFiles directory, string path, string name, long maximum, CancellationToken token)
     {
-        long bytes = 0;
-        int count = 0;
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            Task wait;
+            lock (cacheLock)
+            {
+                if (!reservations.TryGetValue(path, out var active))
+                    active = new(StringComparer.OrdinalIgnoreCase);
+                long reserved = active.Values.Sum() + maximum;
+                if (!active.ContainsKey(name) && active.Count < CacheSlots && reserved <= CacheLimit)
+                {
+                    Prune(directory, path, name, active, CacheLimit - reserved, CacheSlots - active.Count - 1);
+                    active.Add(name, maximum);
+                    reservations[path] = active;
+                    return;
+                }
+                wait = spaceAvailable.Task;
+            }
+            await wait.WaitAsync(token).ConfigureAwait(false);
+        }
+    }
+
+    static void Release(string path, string name)
+    {
+        lock (cacheLock)
+        {
+            var active = reservations[path];
+            active.Remove(name);
+            if (active.Count == 0) reservations.Remove(path);
+            spaceAvailable.SetResult();
+            spaceAvailable = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+    }
+
+    static void Prune(ModuleFiles directory, string path, string keep, Dictionary<string, long> active, long freeBytes, int freeSlots)
+    {
+        var oldest = DateTime.UtcNow.AddDays(-7);
         foreach (var entry in new DirectoryInfo(path).EnumerateFiles("*.part").OrderByDescending(f => f.LastWriteTimeUtc))
         {
-            if (entry.Name == keep)
+            if (active.ContainsKey(entry.Name)) continue;
+            if (entry.Name.Equals(keep, StringComparison.OrdinalIgnoreCase))
             {
-                if (DateTime.UtcNow - entry.LastWriteTimeUtc > TimeSpan.FromDays(7)) directory.Delete(entry.Name);
+                if (entry.LastWriteTimeUtc < oldest) directory.Delete(entry.Name);
                 continue;
             }
-            bytes += entry.Length;
-            if (++count > 7 || bytes > CacheLimit - 128L * 1024 * 1024 || DateTime.UtcNow - entry.LastWriteTimeUtc > TimeSpan.FromDays(7))
+            if (freeSlots == 0 || entry.Length > freeBytes || entry.LastWriteTimeUtc < oldest)
                 directory.Delete(entry.Name);
+            else
+            {
+                freeSlots--;
+                freeBytes -= entry.Length;
+            }
         }
     }
 }

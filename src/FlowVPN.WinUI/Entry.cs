@@ -155,7 +155,7 @@ internal static class Entry
                 File.Delete(Path.Combine(Store.Run, "runtime.json"));
                 File.Delete(Path.Combine(Store.Run, "validation.json"));
             }
-            File.WriteAllText(Path.Combine(Store.Data, "winui-startup-trace.txt"), "Store initialized\n");
+            TraceStartup("Store initialized", reset: true);
             if (utility)
             {
                 if (performance)
@@ -187,8 +187,22 @@ internal static class Entry
                 return 0;
             }
             WinRT.ComWrappersSupport.InitializeComWrappers();
-            File.AppendAllText(Path.Combine(Store.Data, "winui-startup-trace.txt"), "COM wrappers ready\n");
-            Application.Start(init => { try { File.AppendAllText(Path.Combine(Store.Data, "winui-startup-trace.txt"), "Application callback\n"); var queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread(); SynchronizationContext.SetSynchronizationContext(new Microsoft.UI.Dispatching.DispatcherQueueSynchronizationContext(queue)); _ = new FluentApp(); } catch (Exception e) { File.WriteAllText(Path.Combine(Store.Data, "winui-initialize-error.txt"), e.ToString()); throw; } });
+            Entry.TraceStartup("COM wrappers ready");
+            Application.Start(_ =>
+            {
+                try
+                {
+                    TraceStartup("Application callback");
+                    var queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+                    SynchronizationContext.SetSynchronizationContext(new Microsoft.UI.Dispatching.DispatcherQueueSynchronizationContext(queue));
+                    new FluentApp();
+                }
+                catch (Exception error)
+                {
+                    WriteDiagnostic("winui-initialize-error.txt", error.ToString());
+                    throw;
+                }
+            });
             return VerificationFailed ? 1 : 0;
         }
         catch (Exception e)
@@ -215,27 +229,48 @@ internal static class Entry
         }
         finally { singleton?.Dispose(); }
     }
+    internal static void TraceStartup(string message, bool reset = false)
+    {
+        bool enabled = VisualTest || ReleaseUiTest || System.Diagnostics.Debugger.IsAttached;
+#if FLOWVPN_AGENT_DEV
+        enabled |= AgentLab;
+#endif
+        if (enabled) WriteDiagnostic("winui-startup-trace.txt", message + "\n", append: !reset);
+    }
+
+    internal static void WriteDiagnostic(string name, string message, bool append = false)
+    {
+        try
+        {
+            string path = Path.Combine(Store.Data, name);
+            if (append) File.AppendAllText(path, message);
+            else File.WriteAllText(path, message);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
 }
 public sealed partial class FluentApp : Application
 {
     Window? window;
     public FluentApp()
     {
-        File.AppendAllText(Path.Combine(Store.Data, "winui-startup-trace.txt"), "Application created\n");
-        UnhandledException += (_, e) => { File.WriteAllText(Path.Combine(Store.Data, "ui-error.txt"), e.Exception.ToString()); };
+        Entry.TraceStartup("Application created");
+        UnhandledException += (_, e) => { Entry.WriteDiagnostic("ui-error.txt", e.Exception.ToString()); };
         InitializeComponent();
-        File.AppendAllText(Path.Combine(Store.Data, "winui-startup-trace.txt"), "Resources ready\n");
+        Entry.TraceStartup("Resources ready");
     }
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         try
         {
-            File.AppendAllText(Path.Combine(Store.Data, "winui-startup-trace.txt"), "Creating window\n");
+            Entry.TraceStartup("Creating window");
             window = new FluentWindow();
             window.Activate();
             ((FluentWindow)window).ApplyStartupVisibility();
-            File.AppendAllText(Path.Combine(Store.Data, "winui-startup-trace.txt"), "Window activated\n");
+            Entry.TraceStartup("Window activated");
         }
-        catch (Exception e) { File.WriteAllText(Path.Combine(Store.Data, "winui-window-error.txt"), e.ToString()); throw; }
+        catch (Exception e) { Entry.WriteDiagnostic("winui-window-error.txt", e.ToString()); throw; }
     }
 }

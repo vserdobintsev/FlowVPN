@@ -69,8 +69,27 @@ internal sealed partial class FluentWindow
     bool CanRetryConversationMetadata(string id) => agentModuleLifetime != null && !conversationMetadata.ContainsKey(id) &&
         conversations.TryGetValue(id, out var info) && !info.MetadataReady && info.MetadataSource != null;
 
-    Task RetryAgentConversationMetadata(string id) => CanRetryConversationMetadata(id)
-        ? GenerateConversationMetadata(id, conversations[id].MetadataSource!, manual: true) : Task.CompletedTask;
+    async Task RetryAgentConversationMetadata(string id)
+    {
+        if (!CanRetryConversationMetadata(id)) return;
+        var seed = conversations[id].MetadataSource!;
+        var original = AgentAccounts.List(enabledOnly: true).FirstOrDefault(account => account.Id == seed.Account.Id);
+        // A label is not a change of destination. Keep the original model and route pinned.
+        if (original != null && original == (seed.Account with { Name = original.Name }))
+        {
+            await GenerateConversationMetadata(id, seed with { Account = original }, manual: true);
+            return;
+        }
+
+        if (agentAccount is not { } account || agentModel is not { } model)
+            throw new InvalidOperationException("Исходное подключение изменилось. Выберите подключение и модель в чате, затем повторите подбор названия.");
+        string route = account.VpnProfileId == null ? "системный маршрут" :
+            "VPN-профиль «" + (settings.Profiles.FirstOrDefault(p => p.Id == account.VpnProfileId)?.Name ?? account.VpnProfileId) + "»";
+        string notice = $"Исходное подключение изменилось. Передать начало первого сообщения чата «{conversations[id].Title}» модели «{model.Name}» через «{account.Name}» ({new Uri(account.BaseUrl).Host}, {route})?";
+        if (await Dialog("Выбрать другое подключение для названия?", AgentLabel(notice), "Передать", fromAgentChat: true)
+            != Microsoft.UI.Xaml.Controls.ContentDialogResult.Primary || !CanRetryConversationMetadata(id)) return;
+        await GenerateConversationMetadata(id, seed with { Account = account, Model = model }, manual: true);
+    }
 
     Task GenerateConversationMetadata(string id, AgentConversationMetadataSeed seed, bool manual)
     {

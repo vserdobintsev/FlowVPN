@@ -35,7 +35,7 @@ internal static class DomainRepositoryChecks
         {
             bool rejected = false;
             try { await action(); }
-            catch (Exception error) when (error is InvalidDataException or OperationCanceledException or IOException) { rejected = true; }
+            catch (Exception error) when (error is InvalidDataException or OperationCanceledException or IOException or UnauthorizedAccessException) { rejected = true; }
             check(rejected, label);
         }
         try
@@ -128,8 +128,9 @@ internal static class DomainRepositoryChecks
                 "Offline fallback rejects a saved selection with a mismatched payload hash");
             File.SetLastWriteTimeUtc(a, at);
             before = compilations;
-            check(await Prepare(["ru-blocked"]) && compilations == before + 1 && File.ReadAllBytes(a).SequenceEqual(savedA),
+            check(await Prepare(["ru-blocked"]) && compilations == before + 1 && File.ReadAllBytes(PathFor("ru-blocked")).SequenceEqual(savedA),
                 "Same-size payload corruption with preserved mtime is hash-detected and repaired");
+            a = PathFor("ru-blocked");
             check(DomainRepository.CurrentPath(a)?.Match("alpha.example") != null, "Repair replaces any stale in-memory coverage");
             await File.WriteAllTextAsync(metaA, new string(' ', 16385));
             before = compilations;
@@ -142,13 +143,27 @@ internal static class DomainRepositoryChecks
 
             await File.WriteAllBytesAsync(archive, Fixture(("ru-blocked", "changed.example"), ("youtube", "video.example"), ("discord", "chat.example")));
             before = compilations;
-            check(await Prepare(["ru-blocked"]) && compilations == before + 1 && DomainRepository.CurrentPath(a)?.Match("changed.example") != null,
+            check(await Prepare(["ru-blocked"]) && compilations == before + 1 && DomainRepository.CurrentPath(PathFor("ru-blocked"))?.Match("changed.example") != null,
                 "Changed archive identity invalidates an otherwise valid prepared category");
+            a = PathFor("ru-blocked");
             await Prepare(["youtube"]);
             check(compilations == before + 2, "An unchanged category payload is revalidated after its source archive changes");
 
             byte[] committed = File.ReadAllBytes(a), committedMeta = File.ReadAllBytes(metaA);
             await File.WriteAllBytesAsync(archive, original);
+            using (File.OpenRead(metaA))
+            {
+                await Reject(() => Prepare(["ru-blocked"]), "A reader may block the atomic generation pointer switch");
+            }
+            check(PathFor("ru-blocked") == a && File.ReadAllBytes(a).SequenceEqual(committed) &&
+                File.ReadAllBytes(metaA).SequenceEqual(committedMeta) &&
+                await DomainRepository.ValidSavedSelection(rules, ["ru-blocked"], default),
+                "Failure between staging rules and publishing metadata preserves the complete offline generation");
+            using (File.Open(metaA, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                await Reject(() => Prepare(["ru-blocked"]), "An unreadable generation pointer cannot be guessed when preparing new rules");
+            }
+            check(File.ReadAllBytes(a).SequenceEqual(committed), "Exclusive metadata access preserves the active payload slot");
             await Reject(() => DomainRepository.Prepare(["ru-blocked"], archive, rules, run,
                 (_, _, _) => throw new IOException("Synthetic compiler failure")), "Compile failure is propagated without publishing the candidate");
             check(File.ReadAllBytes(a).SequenceEqual(committed) && File.ReadAllBytes(metaA).SequenceEqual(committedMeta) &&
@@ -198,9 +213,25 @@ internal static class DomainRepositoryChecks
                 check(await Prepare(["category-11"]), "A selection can be replaced while a reader holds the old snapshot");
                 byte[] oldBytes = new byte[snapshot.Length];
                 await snapshot.ReadExactlyAsync(oldBytes);
-                check(oldBytes.SequenceEqual(previousSnapshot) && DomainRepository.CurrentPath(updatedPath)?.Match("new.example") != null &&
+                check(oldBytes.SequenceEqual(previousSnapshot) && DomainRepository.CurrentPath(PathFor("category-11"))?.Match("new.example") != null &&
                     Directory.GetFiles(rules, "preparing-*").Length == 0, "An active reader sees complete old rules and new readers see the complete replacement");
             }
+            string legacyDirectory = Directory.CreateDirectory(Path.Combine(fixture, "version2")).FullName;
+            string legacyPath = Path.Combine(legacyDirectory, "domains-category-11.json");
+            File.Copy(PathFor("category-11"), legacyPath);
+            var legacy = JsonNode.Parse(File.ReadAllBytes(DomainRepository.MetaPath(rules, ["category-11"])))!.AsObject();
+            legacy["schemaVersion"] = 2;
+            legacy.Remove("slot");
+            Store.WriteJson(DomainRepository.MetaPath(legacyDirectory, ["category-11"]), legacy);
+            check(await DomainRepository.ValidSavedSelection(legacyDirectory, ["category-11"], default) &&
+                DomainRepository.RulePath(legacyDirectory, ["category-11"]) == legacyPath,
+                "Existing version 2 installations retain their original offline rules without a migration write");
+            await File.WriteAllBytesAsync(archive, Fixture(("category-11", "migration.example")));
+            await DomainRepository.Prepare(["category-11"], archive, legacyDirectory, run, Compile);
+            check(DomainRepository.CurrentPath(legacyPath)?.Match("new.example") != null &&
+                DomainRepository.CurrentPath(DomainRepository.RulePath(legacyDirectory, ["category-11"]))?.Match("migration.example") != null &&
+                await DomainRepository.ValidSavedSelection(legacyDirectory, ["category-11"], default),
+                "Refreshing a legacy selection publishes the alternate generation and preserves its previous payload");
         }
         finally { fixtureDirectory.Delete(recursive: true); }
     }

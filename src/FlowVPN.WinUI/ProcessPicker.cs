@@ -171,9 +171,7 @@ internal sealed partial class FluentWindow
                 var fresh = await DiscoverPresets(windowLifetime.Token);
                 if (windowClosed || !settings.Profiles.Contains(profile))
                     return;
-                ApplicationGroups.Add(profile, selection.Resolve(fresh));
-                Save();
-                BindProfile();
+                AddProfileApps(profile, selection.Resolve(fresh));
             }
         }
         finally { finished = true; searchDelay.Stop(); motion.Stop(list); dialog.Hide(); dialogOpen = false; cancel.Cancel(); iconBatch?.Cancel(); iconBatch?.Dispose(); }

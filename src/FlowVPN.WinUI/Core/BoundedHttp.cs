@@ -2,6 +2,8 @@ namespace FlowVPN;
 
 internal static class BoundedHttp
 {
+    internal static string UserAgent { get; } = $"FlowVPN/{typeof(BoundedHttp).Assembly.GetName().Version!.ToString(3)}";
+
     public static HttpClient Client(TimeSpan timeout, CoreProxy? proxy = null) =>
         new(proxy?.CreateHandler() ?? new SocketsHttpHandler { AllowAutoRedirect = false })
         {

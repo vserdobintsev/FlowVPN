@@ -131,7 +131,7 @@ internal sealed class DeveloperAvatarCache(string directory, HttpClient client, 
     static HttpRequestMessage Request(Uri uri, string? etag, bool profile)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        request.Headers.UserAgent.ParseAdd("FlowVPN/1.5");
+        request.Headers.UserAgent.ParseAdd(BoundedHttp.UserAgent);
         if (profile)
         {
             request.Headers.Accept.ParseAdd("application/vnd.github+json");

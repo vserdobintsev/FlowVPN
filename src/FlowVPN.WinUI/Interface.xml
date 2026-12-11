@@ -6,6 +6,24 @@
     <Setter Property="BorderBrush" Value="{ThemeResource DividerStrokeColorDefaultBrush}"/>
     <Setter Property="BorderThickness" Value="1"/>
   </Style>
+  <Style x:Key="DomainRowContainer" TargetType="ListViewItem">
+    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    <Setter Property="Padding" Value="0"/><Setter Property="Margin" Value="0,3"/><Setter Property="BorderThickness" Value="0"/>
+  </Style>
+  <DataTemplate x:Key="DomainRowTemplate">
+    <Border CornerRadius="7">
+      <Grid ColumnSpacing="8" Padding="0,6">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <TextBox x:Name="DomainField" HorizontalAlignment="Stretch" AutomationProperties.Name="Домен профиля"/>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <FontIcon x:Name="Warning" Glyph="&#xE946;" FontSize="15" Visibility="Collapsed"/>
+          <Button x:Name="RemoveDomain" Width="36" Height="32" Padding="0" BorderThickness="0" ToolTipService.ToolTip="Удалить домен">
+            <FontIcon Glyph="&#xE74D;" FontSize="14"/>
+          </Button>
+        </StackPanel>
+      </Grid>
+    </Border>
+  </DataTemplate>
   <Style x:Key="Card" TargetType="Border"><Setter Property="VerticalAlignment" Value="Top"/><Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}"/><Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="16"/><Setter Property="Padding" Value="22"/></Style>
   <Style x:Key="Muted" TargetType="TextBlock"><Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/><Setter Property="FontSize" Value="12"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
   <Style x:Key="SectionTitle" TargetType="TextBlock"><Setter Property="FontSize" Value="19"/><Setter Property="FontWeight" Value="SemiBold"/></Style>

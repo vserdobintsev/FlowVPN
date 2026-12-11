@@ -2,9 +2,11 @@ namespace FlowVPN;
 
 internal static class SettingsEdits
 {
-    static void Persist(Settings settings, Action restore)
+    static void Persist(Settings settings, Action restore) => Persist(() => Store.Save(settings), restore);
+
+    internal static void Persist(Action save, Action restore)
     {
-        try { Store.Save(settings); }
+        try { save(); }
         catch { restore(); throw; }
     }
 

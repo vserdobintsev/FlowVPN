@@ -215,7 +215,11 @@ function Get-DomainCacheSizeLimit { 48MB }
 function Check-DomainCacheMetadata($Meta, [string[]]$Categories) {
     Require-Kind $Meta 'Object'
     Require-Kind $Meta['schemaVersion'] 'Number'
-    if ($Meta['schemaVersion'].ToString() -cne '2') { throw 'Unsupported prepared domain cache schema.' }
+    if ($Meta['schemaVersion'].ToString() -cnotin @('2','3')) { throw 'Unsupported prepared domain cache schema.' }
+    if ($Meta['schemaVersion'].ToString() -ceq '3') {
+        Require-Kind $Meta['slot'] 'Number'
+        if ($Meta['slot'].ToString() -cnotin @('0','1')) { throw 'Invalid prepared domain cache slot.' }
+    }
     Require-Kind $Meta['categories'] 'Array'
     $ids = [Collections.Generic.List[string]]::new()
     foreach ($entry in $Meta['categories'].AsArray()) { Require-Kind $entry 'String'; $ids.Add($entry.ToString()) }
@@ -334,6 +338,9 @@ function Add-SelectedDomainCache($Selection, [bool]$Required) {
     $metaBytes = Read-Limited (Join-Path $rules $metaName) 64KB
     $meta = Parse-Json $metaBytes
     Check-DomainCacheMetadata $meta $Selection.Categories
+    if ($meta['schemaVersion'].ToString() -ceq '3' -and $meta['slot'].ToString() -ceq '1') {
+        $dataName = "domain-generation-$($Selection.RuleKey).json"
+    }
     Add-CacheFile $dataName (Get-DomainCacheSizeLimit) $meta['sha256'].ToString()
     if ($meta['size'].ToString() -cne $plan[$dataName].Length.ToString()) { throw 'Prepared domain cache size mismatch.' }
     Add-CacheFile $metaName 64KB ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($metaBytes)))

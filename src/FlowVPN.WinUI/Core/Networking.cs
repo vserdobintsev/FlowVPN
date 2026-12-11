@@ -172,7 +172,7 @@ public static class RuleRepository
         deadline.CancelAfter(TimeSpan.FromSeconds(45));
         var token = deadline.Token;
         if (!client.DefaultRequestHeaders.UserAgent.Any())
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("FlowVPN/1.4");
+            client.DefaultRequestHeaders.UserAgent.ParseAdd(BoundedHttp.UserAgent);
         var commit = JsonNode.Parse(await BoundedHttp.DownloadRule(client, Api, 1024 * 1024, token, progress, "Версия IP-базы"));
         string revision = commit?["sha"]?.ToString() ?? throw new Exception("GitHub не вернул ревизию списка.");
         if (!System.Text.RegularExpressions.Regex.IsMatch(revision, @"\A[0-9a-f]{40}\z"))
@@ -235,7 +235,7 @@ public sealed class VpnEngine : IDisposable
 {
     internal CoreProxy? Proxy { get; private set; }
     public CoreSnapshot? Snapshot { get; private set; }
-    public CoreTrafficSnapshot? Traffic => traffic;
+    public CoreTrafficSnapshot? Traffic => Timeline.Latest;
     public string ControlError { get; private set; } = "";
     public VpnHealth Health { get; private set; } = VpnHealth.Stopped;
     public bool Healthy => Running && Health == VpnHealth.Online;
@@ -257,8 +257,7 @@ public sealed class VpnEngine : IDisposable
     CancellationTokenSource? session;
     readonly CancellationTokenSource lifetime = new();
     readonly SemaphoreSlim gate = new(1, 1), logGate = new(1, 1);
-    readonly object trafficLock = new();
-    volatile CoreTrafficSnapshot? traffic;
+    internal TrafficTimeline Timeline { get; } = new();
     readonly EventHandler processExit;
     bool running, stopping;
     string? sessionFailure;
@@ -278,12 +277,26 @@ public sealed class VpnEngine : IDisposable
         return BoundedHttp.Client(TimeSpan.FromSeconds(35), proxy);
     }
 
+    internal static (Settings Settings, VpnProfile Profile) CaptureConnectionSettings(Settings settings, VpnProfile profile)
+    {
+        // The selected source may be refreshed in place while connecting. Detach only the inputs used by this launch.
+        var source = settings.Sources.FirstOrDefault(item => item.Id == profile.SourceId);
+        return (new Settings
+        {
+            BaseRulesEnabled = settings.BaseRulesEnabled,
+            BaseDomainCategory = settings.BaseDomainCategory,
+            AdditionalDomainCategories = [.. settings.AdditionalDomainCategories],
+            AutoUpdateRules = settings.AutoUpdateRules,
+            BaseUpdateTiming = settings.BaseUpdateTiming,
+            Sources = source == null ? [] : [source.Copy()]
+        }, profile.CopyForConnection());
+    }
+
     public async Task<bool> Connect(Settings settings, VpnProfile profile, Func<string, CancellationToken, Task<bool>>? prepareModule = null,
         bool reconnect = false)
     {
         var originalSession = session;
-        settings = System.Text.Json.JsonSerializer.Deserialize<Settings>(System.Text.Json.JsonSerializer.Serialize(settings))!;
-        profile = System.Text.Json.JsonSerializer.Deserialize<VpnProfile>(System.Text.Json.JsonSerializer.Serialize(profile))!;
+        (settings, profile) = CaptureConnectionSettings(settings, profile);
         await gate.WaitAsync(lifetime.Token);
         bool keepOriginal = reconnect;
         ModuleProcess? candidate = null;
@@ -371,7 +384,7 @@ public sealed class VpnEngine : IDisposable
                 UpdateSnapshot(state);
                 // Keep the new broker responsive even if flushing the old log or reaping its transport stalls.
                 _ = WatchState(current, profile.Id, token);
-                _ = WatchTraffic(current, token);
+                _ = WatchTraffic(current, profile.Id, token);
             }
             finally
             {
@@ -547,7 +560,7 @@ public sealed class VpnEngine : IDisposable
         }
     }
 
-    async Task WatchTraffic(BrokerClient current, CancellationToken token)
+    async Task WatchTraffic(BrokerClient current, string profileId, CancellationToken token)
     {
         try
         {
@@ -556,14 +569,14 @@ public sealed class VpnEngine : IDisposable
                 try
                 {
                     var sample = await current.Traffic(token).ConfigureAwait(false);
-                    PublishTraffic(sample, token);
+                    PublishTraffic(sample, profileId, token);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
                 catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or System.Text.Json.JsonException or OperationCanceledException)
                 {
                     if (token.IsCancellationRequested || !ReferenceEquals(broker, current)) return;
                     // Telemetry is optional. Health/lifecycle monitoring owns connection failures.
-                    PublishTraffic(null, token);
+                    PublishTraffic(null, profileId, token);
                     if (current.IsClosed) return;
                 }
                 await Task.Delay(TimeSpan.FromSeconds(1), token).ConfigureAwait(false);
@@ -581,15 +594,9 @@ public sealed class VpnEngine : IDisposable
     }
 
     // Telemetry runs on the thread pool. An old response must never populate the new profile's chart.
-    void PublishTraffic(CoreTrafficSnapshot? sample, CancellationToken token)
+    void PublishTraffic(CoreTrafficSnapshot? sample, string profileId, CancellationToken token)
     {
-        lock (trafficLock)
-        {
-            if (token.IsCancellationRequested) return;
-            if (sample == null && traffic == null) return;
-            traffic = sample ?? traffic! with { HasSample = false, SampleAgeMilliseconds = long.MaxValue };
-        }
-        TrafficChanged?.Invoke();
+        if (Timeline.Publish(sample, profileId, token)) TrafficChanged?.Invoke();
     }
 
     async Task EndSession(BrokerClient current, CancellationToken observed, string status)
@@ -707,7 +714,7 @@ public sealed class VpnEngine : IDisposable
         Proxy = null;
         ProxyPort = 0;
         Snapshot = null;
-        lock (trafficLock) traffic = null;
+        Timeline.Clear();
         TrafficChanged?.Invoke();
         Health = VpnHealth.Stopped;
         ControlError = "";
@@ -735,7 +742,7 @@ public sealed class VpnEngine : IDisposable
         running = false;
         Proxy = null;
         Snapshot = null;
-        lock (trafficLock) traffic = null;
+        Timeline.Clear();
     }
 
     async Task WatchModule(BrokerClient current, ModuleProcess module, CancellationToken token)

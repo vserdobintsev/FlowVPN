@@ -9,6 +9,10 @@ namespace FlowVPN;
 public static class GeoSiteArchive
 {
     static readonly SemaphoreSlim updateGate = new(1, 1);
+    internal sealed record VerifiedArchive(FileStream Stream, string Sha256) : IDisposable
+    {
+        public void Dispose() => Stream.Dispose();
+    }
     public static string DataPath => Path.Combine(Store.Rules, "geosite.dat");
     public static Task Update(HttpClient client, bool force, CancellationToken cancellationToken = default, IProgress<TransferProgress>? progress = null) =>
         Update(client, force, Store.Rules, Path.Combine(Store.Data, "downloads"), cancellationToken, progress);
@@ -16,14 +20,24 @@ public static class GeoSiteArchive
     internal static async Task Update(HttpClient client, bool force, string rulesDirectory, string downloadsDirectory,
         CancellationToken cancellationToken, IProgress<TransferProgress>? progress = null)
     {
+        using var archive = await UpdateCore(client, force, rulesDirectory, downloadsDirectory, false, cancellationToken, progress).ConfigureAwait(false);
+    }
+
+    internal static async Task<VerifiedArchive> OpenUpdated(HttpClient client, bool force, string rulesDirectory, string downloadsDirectory,
+        CancellationToken cancellationToken, IProgress<TransferProgress>? progress) =>
+        (await UpdateCore(client, force, rulesDirectory, downloadsDirectory, true, cancellationToken, progress).ConfigureAwait(false))!;
+
+    static async Task<VerifiedArchive?> UpdateCore(HttpClient client, bool force, string rulesDirectory, string downloadsDirectory,
+        bool needArchive, CancellationToken cancellationToken, IProgress<TransferProgress>? progress)
+    {
         // Category refresh and rule preparation share the archive, the catalog and its metadata.
         await updateGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try { await UpdateArchive(client, force, rulesDirectory, downloadsDirectory, cancellationToken, progress).ConfigureAwait(false); }
+        try { return await UpdateArchive(client, force, rulesDirectory, downloadsDirectory, needArchive, cancellationToken, progress).ConfigureAwait(false); }
         finally { updateGate.Release(); }
     }
 
-    static async Task UpdateArchive(HttpClient client, bool force, string rulesDirectory, string downloadsDirectory,
-        CancellationToken cancellationToken, IProgress<TransferProgress>? progress)
+    static async Task<VerifiedArchive?> UpdateArchive(HttpClient client, bool force, string rulesDirectory, string downloadsDirectory,
+        bool needArchive, CancellationToken cancellationToken, IProgress<TransferProgress>? progress)
     {
         string archivePath = Path.Combine(rulesDirectory, "geosite.dat");
         string metaPath = Path.Combine(rulesDirectory, "geosite-metadata.json");
@@ -40,21 +54,31 @@ public static class GeoSiteArchive
         }
         catch (IOException) { }
         catch (JsonException) { }
-        bool validCache = old != null && await ValidateCache(archivePath, catalogPath, metaPath, old, token);
-        if (!force && validCache && DateTimeOffset.TryParse(old!["fetched"]?.ToString(), out var at) && BaseRefreshSchedule.Fresh(at, DateTimeOffset.UtcNow))
-            return;
-        if (!client.DefaultRequestHeaders.UserAgent.Any())
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("FlowVPN/1.4");
-        var revisionJson = JsonNode.Parse(Encoding.UTF8.GetString(await BoundedHttp.DownloadRule(client, "https://api.github.com/repos/runetfreedom/russia-blocked-geosite/commits/release", 1024 * 1024, token, progress, "Версия доменной базы")));
-        string revision = revisionJson?["sha"]?.ToString() ?? "";
-        if (!Regex.IsMatch(revision, @"\A[0-9a-f]{40}\z"))
-            throw new InvalidDataException("GitHub не вернул ревизию GeoSite.");
-        if (old?["revision"]?.ToString() == revision && validCache)
+        var cached = old == null ? null : await OpenVerified(archivePath, old["sha256"]?.ToString(), token).ConfigureAwait(false);
+        string revision;
+        try
         {
-            old["fetched"] = DateTimeOffset.UtcNow.ToString("O");
-            Store.WriteJson(metaPath, old);
-            return;
+            if (cached != null)
+            {
+                await ValidateCatalog(cached.Stream, catalogPath, metaPath, old!, token).ConfigureAwait(false);
+                if (!force && DateTimeOffset.TryParse(old!["fetched"]?.ToString(), out var at) && BaseRefreshSchedule.Fresh(at, DateTimeOffset.UtcNow))
+                    return cached;
+            }
+            if (!client.DefaultRequestHeaders.UserAgent.Any())
+                client.DefaultRequestHeaders.UserAgent.ParseAdd(BoundedHttp.UserAgent);
+            var revisionJson = JsonNode.Parse(Encoding.UTF8.GetString(await BoundedHttp.DownloadRule(client, "https://api.github.com/repos/runetfreedom/russia-blocked-geosite/commits/release", 1024 * 1024, token, progress, "Версия доменной базы")));
+            revision = revisionJson?["sha"]?.ToString() ?? "";
+            if (!Regex.IsMatch(revision, @"\A[0-9a-f]{40}\z"))
+                throw new InvalidDataException("GitHub не вернул ревизию GeoSite.");
+            if (cached != null && old!["revision"]?.ToString() == revision)
+            {
+                old["fetched"] = DateTimeOffset.UtcNow.ToString("O");
+                Store.WriteJson(metaPath, old);
+                return cached;
+            }
         }
+        catch { cached?.Dispose(); throw; }
+        cached?.Dispose();
         string url = $"https://raw.githubusercontent.com/runetfreedom/russia-blocked-geosite/{revision}/geosite.dat";
         string checksum = Encoding.UTF8.GetString(await BoundedHttp.DownloadRule(client, url + ".sha256sum", 4096, token, progress, "Контрольная сумма доменной базы")).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
         if (!Regex.IsMatch(checksum, @"\A[a-fA-F0-9]{64}\z"))
@@ -85,6 +109,9 @@ public static class GeoSiteArchive
         { throw new IOException("Истекло время загрузки доменной базы. Полученные данные сохранены; повторите попытку.", error); }
         var metadata = new JsonObject { ["revision"] = revision, ["url"] = url, ["sha256"] = checksum.ToUpperInvariant(), ["fetched"] = DateTimeOffset.UtcNow.ToString("O") };
         SaveCatalog(catalog, catalogPath, metaPath, metadata, null);
+        if (!needArchive) return null;
+        return await OpenVerified(archivePath, checksum, token).ConfigureAwait(false) ??
+            throw new InvalidDataException("Опубликованный архив GeoSite не прошёл проверку.");
     }
 
     static Task<GeoSiteData> ReadCatalog(Stream archive, CancellationToken token) => Task.Run(() =>
@@ -103,16 +130,29 @@ public static class GeoSiteArchive
         Store.WriteJson(metaPath, metadata);
     }
 
-    static async Task<bool> ValidateCache(string archivePath, string catalogPath, string metaPath, JsonObject metadata, CancellationToken token)
+    static async Task<VerifiedArchive?> OpenVerified(string archivePath, string? expectedHash, CancellationToken token)
     {
-        FileStream archive;
-        try { archive = new FileStream(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, true); }
-        catch (FileNotFoundException) { return false; }
-        catch (DirectoryNotFoundException) { return false; }
-        await using var source = archive;
-        if (source.Length is 0 or > 128 * 1024 * 1024 ||
-            !Convert.ToHexString(await SHA256.HashDataAsync(source, token)).Equals(metadata["sha256"]?.ToString(), StringComparison.OrdinalIgnoreCase))
-            return false;
+        if (expectedHash?.Length != 64) return null;
+        FileStream source;
+        try { source = new(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan); }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+        try
+        {
+            if (source.Length is > 0 and <= 128 * 1024 * 1024)
+            {
+                string hash = Convert.ToHexString(await SHA256.HashDataAsync(source, token).ConfigureAwait(false));
+                if (hash.Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
+                    return new(source, hash);
+            }
+        }
+        catch { source.Dispose(); throw; }
+        source.Dispose();
+        return null;
+    }
+
+    static async Task ValidateCatalog(FileStream source, string catalogPath, string metaPath, JsonObject metadata, CancellationToken token)
+    {
         string? savedHash = null;
         try
         {
@@ -121,11 +161,10 @@ public static class GeoSiteArchive
                 savedHash = Convert.ToHexString(await SHA256.HashDataAsync(file, token));
         }
         catch (FileNotFoundException) { }
-        if (savedHash != null && savedHash == metadata["catalogSha256"]?.ToString()) return true;
+        if (savedHash != null && savedHash == metadata["catalogSha256"]?.ToString()) return;
         // A missing catalog or a pre-hash installation only needs the verified local archive.
         var index = await ReadCatalog(source, token);
         token.ThrowIfCancellationRequested();
         SaveCatalog(index, catalogPath, metaPath, metadata, savedHash);
-        return true;
     }
 }

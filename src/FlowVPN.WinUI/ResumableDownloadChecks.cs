@@ -46,6 +46,8 @@ internal static class ResumableDownloadChecks
         try
         {
             await CheckGeoSitePublication(directory.FullName, check);
+            await CheckIndependentTransfers(directory.FullName, bytes, hash, check);
+            await CheckReservedQuota(directory.FullName, bytes, hash, check);
             int requests = 0;
             using (var client = new HttpClient(new Handler(request =>
             {
@@ -170,6 +172,75 @@ internal static class ResumableDownloadChecks
         finally { directory.Delete(true); }
     }
 
+    static async Task CheckIndependentTransfers(string root, byte[] bytes, string hash, Action<bool, string> check)
+    {
+        string directory = Path.Combine(root, "parallel");
+        using var client = new HttpClient(new Handler(_ => Response(bytes, bytes.Length)));
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = ResumableDownload.WithVerifiedFile(client, "https://example.test/base", hash, bytes.Length, directory,
+            async (_, token) =>
+            {
+                reading.SetResult();
+                await release.Task.WaitAsync(token);
+                return true;
+            }, default);
+        try
+        {
+            await reading.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var module = await ResumableDownload.Download(client, "https://example.test/module", hash, bytes.Length, directory, timeout.Token);
+            check(module.SequenceEqual(bytes) && !first.IsCompleted, "Module download completes while a different verified artifact is in use");
+            using var stop = new CancellationTokenSource();
+            var same = ResumableDownload.Download(client, "https://example.test/base", hash, bytes.Length, directory, stop.Token);
+            stop.Cancel();
+            bool cancelled = false;
+            try { await same; }
+            catch (OperationCanceledException) { cancelled = true; }
+            check(cancelled && Directory.GetFiles(directory, "*.part").Length == 1,
+                "An identical transfer waits without disturbing its active partial when cancelled");
+        }
+        finally { release.TrySetResult(); await first; }
+    }
+
+    static async Task CheckReservedQuota(string root, byte[] bytes, string hash, Action<bool, string> check)
+    {
+        const int reserveBytes = 128 * 1024 * 1024;
+        string directory = Path.Combine(root, "quota");
+        int requests = 0;
+        using var client = new HttpClient(new Handler(_ =>
+        {
+            Interlocked.Increment(ref requests);
+            return Response(bytes, bytes.Length);
+        }));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var firstReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<bool> Hold(string name, TaskCompletionSource ready) => ResumableDownload.WithVerifiedFile(client,
+            "https://example.test/" + name, hash, reserveBytes, directory, async (_, token) =>
+            {
+                ready.SetResult();
+                await finish.Task.WaitAsync(token);
+                return true;
+            }, timeout.Token);
+        var first = Hold("first", firstReady);
+        var second = Hold("second", secondReady);
+        try
+        {
+            await Task.WhenAll(firstReady.Task, secondReady.Task).WaitAsync(timeout.Token);
+            var third = ResumableDownload.Download(client, "https://example.test/third", hash, reserveBytes, directory, timeout.Token);
+            check(Volatile.Read(ref requests) == 2, "Two full-size reservations prevent another HTTP request from overcommitting the partial cache");
+            finish.SetResult();
+            check((await third).SequenceEqual(bytes) && requests == 3, "Releasing a reservation admits a waiting download");
+        }
+        finally
+        {
+            finish.TrySetResult();
+            await Task.WhenAll(first, second);
+        }
+    }
+
     static async Task CheckGeoSitePublication(string directory, Action<bool, string> check)
     {
         string rules = Path.Combine(directory, "rules"), parts = Path.Combine(directory, "downloads");
@@ -257,6 +328,15 @@ internal static class ResumableDownloadChecks
         await GeoSiteArchive.Update(offline, false, rules, parts, default);
         check(File.ReadAllBytes(catalog).SequenceEqual(verifiedCatalog) && DomainCategories.Read(catalog).Any(c => c.Id == "sample"),
             "Fresh cache repair detects a same-length, same-count catalog substitution without HTTP and restores the picker");
+        using (var pinned = await GeoSiteArchive.OpenUpdated(offline, false, rules, parts, default, null))
+        {
+            Store.Atomic(archive, original);
+            pinned.Stream.Position = 0;
+            check(pinned.Sha256 == Convert.ToHexString(await SHA256.HashDataAsync(pinned.Stream)) &&
+                pinned.Sha256 == Convert.ToHexString(SHA256.HashData(replacement)),
+                "Preparation receives the verified archive handle even when its filesystem name is atomically replaced");
+        }
+        Store.Atomic(archive, replacement);
         var legacy = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllBytes(metadata))!.AsObject();
         legacy.Remove("catalogSha256");
         Store.WriteJson(metadata, legacy);

@@ -16,7 +16,6 @@ internal sealed record AgentAttachment(string Name, string? Text, AgentImage? Im
 {
     const uint MaxFileBytes = 5 * 1024 * 1024;
     const uint MaxPixels = 12_000_000;
-    public int Cost => Image?.Bytes.Length ?? (Text?.Length ?? 0) * 2;
     internal static bool HasImageExtension(string path) => Path.GetExtension(path).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg";
 
     internal static async Task<AgentAttachment> Read(string path, CancellationToken token)
@@ -209,7 +208,7 @@ internal sealed partial class FluentWindow
             finally { attachmentReader.Release(); }
             if (!Current()) return;
             CheckModel();
-            CheckAgentAttachmentBudget(attachments);
+            CheckAgentDraftBudget(new(AgentView<TextBox>("Input").Text.Trim(), [.. agentAttachments, .. attachments], new()));
             agentAttachments.AddRange(attachments);
             SaveCurrentConversation();
         }

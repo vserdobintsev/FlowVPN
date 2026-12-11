@@ -12,12 +12,24 @@ internal sealed partial class FluentWindow
 {
     string? visualDialogName;
     Exception? visualDialogError;
-    void ReviewDialog(ContentDialog dialog, Action? beforeCapture = null)
+    void ReviewDialog(ContentDialog dialog, Action? beforeCapture = null, Func<Task>? afterCapture = null)
     {
         if (!Entry.VisualTest || visualDialogName == null)
             return;
         string name = visualDialogName;
-        dialog.Opened += async (_, _) => { try { await Task.Delay(700); dialog.UpdateLayout(); beforeCapture?.Invoke(); await CaptureElement(dialog, name); } catch (Exception e) { visualDialogError = e; } finally { dialog.Hide(); } };
+        dialog.Opened += async (_, _) =>
+        {
+            try
+            {
+                await Task.Delay(700);
+                dialog.UpdateLayout();
+                beforeCapture?.Invoke();
+                await CaptureElement(dialog, name);
+                if (afterCapture != null) await afterCapture();
+            }
+            catch (Exception error) { visualDialogError = error; }
+            finally { dialog.Hide(); }
+        };
     }
     async Task CaptureElement(UIElement element, string name)
     {
@@ -46,6 +58,7 @@ internal sealed partial class FluentWindow
         // not a partially transparent frame of its entrance animation.
         motion.TestEnabled = false;
         File.Delete(Path.Combine(Store.Data, "visual-error.txt"));
+        CheckTrafficRowReuse();
         await FeatureChecks.Run(detectedPresets);
         await UpdateChecks.Run();
         var reports = new List<object>();
@@ -229,6 +242,8 @@ internal sealed partial class FluentWindow
         await ShowCoreConnections();
         visualDialogName = "domains";
         await EditDomains();
+        visualDialogName = "domains-large";
+        await EditDomains();
         if (Profile is { } domainProfile)
         {
             visualDialogName = "domains-active";
@@ -284,6 +299,23 @@ internal sealed partial class FluentWindow
         }
         if (visualDialogError != null)
             throw visualDialogError;
+    }
+
+    static void CheckTrafficRowReuse()
+    {
+        var first = new CoreConnection("a", "first.example", "app.exe", "vpn", 10, 20);
+        var second = first with { Id = "b", Host = "second.example" };
+        var duplicate = second with { Host = "third.example" };
+        var row = new TrafficGroupRow { Group = new("app", "App", "", 0, 0, [first, second, duplicate]) };
+        FillTrafficGroup(row, TrafficGrouping.Application);
+        var firstControl = row.Connections.Children[0];
+        var secondControl = (StackPanel)row.Connections.Children[1];
+        row.Group = row.Group with { Connections = [second with { Downloaded = 123 }, first] };
+        FillTrafficGroup(row, TrafficGrouping.Application);
+        if (row.Items.Count != 2 || row.Connections.Children.Count != 2 ||
+            row.Connections.Children[0] != secondControl || row.Connections.Children[1] != firstControl ||
+            !((TextBlock)secondControl.Children[1]).Text.Contains("123", StringComparison.Ordinal))
+            throw new InvalidOperationException("Traffic refresh must retain controls, reorder them, remove departed connections and update counters.");
     }
 
     async Task CheckProfileActions(double scale, string folder)

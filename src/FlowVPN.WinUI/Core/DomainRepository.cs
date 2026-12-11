@@ -13,19 +13,23 @@ public static class DomainRepository
     internal const int MaximumPreparedBytes = 48 * 1024 * 1024;
     internal const int MaximumPreparedSelections = 8;
     const long MaximumCacheBytes = 256L * 1024 * 1024;
-    const int SchemaVersion = 2;
+    const int SchemaVersion = 3;
     static readonly SemaphoreSlim updateGate = new(1, 1);
     static readonly object cacheGate = new();
     static readonly LinkedList<CoverageEntry> coverageCache = new();
     internal static volatile bool CacheCoverage = true;
     static readonly Dictionary<string, DateTimeOffset> accesses = new(StringComparer.OrdinalIgnoreCase);
     sealed record CoverageEntry(string Path, DateTime Modified, long Size, DomainCoverage Coverage);
-    sealed record PreparedEntry(string Path, string MetadataPath, long Size, DateTimeOffset Accessed);
+    sealed record PreparedEntry(string Path, string Alternate, string MetadataPath, long Size, DateTimeOffset Accessed);
 
     public static string CategoryId(string id) => Regex.IsMatch(id, @"\A[a-z0-9][a-z0-9_!@.-]{0,100}\z") ? id : throw new InvalidDataException("Некорректная категория базы.");
     public static string RulePath(string category) => RulePath([category]);
     public static string RulePath(IReadOnlyCollection<string> categories) => RulePath(Store.Rules, BaseDomainSelection.CanonicalCategories(categories));
-    internal static string RulePath(string directory, string[] categories) => Path.Combine(directory, categories.Length switch
+    internal static string RulePath(string directory, string[] categories) =>
+        PayloadPath(directory, categories, Slot(SelectionMetadata(directory, categories)));
+
+    static string PayloadPath(string directory, string[] categories, int slot) => Path.Combine(directory, slot == 1
+        ? "domain-generation-" + BaseDomainSelection.CategoryIdentity(categories) + ".json" : categories.Length switch
     {
         0 => throw new InvalidOperationException("Не выбраны доменные категории."),
         1 => "domains-" + categories[0] + ".json",
@@ -88,7 +92,8 @@ public static class DomainRepository
         try
         {
             var canonical = BaseDomainSelection.CanonicalCategories(categories);
-            var file = new FileInfo(RulePath(directory, canonical));
+            var metadata = SelectionMetadata(directory, canonical);
+            var file = new FileInfo(PayloadPath(directory, canonical, Slot(metadata)));
             if (!file.Exists) return "Доменная база ещё не загружена";
             var meta = new FileInfo(MetaPath(directory, canonical));
             int? count = null;
@@ -97,7 +102,6 @@ public static class DomainRepository
                 // Display only. Routing and fallback validation always read the actual rules.
                 try
                 {
-                    var metadata = ReadMetadata(meta.FullName);
                     if (MatchesSelection(metadata, canonical) && metadata!["repository"]?.GetValue<string>() == Repository &&
                         metadata["size"]?.GetValue<long>() == file.Length && file.Length is > 0 and <= MaximumPreparedBytes &&
                         metadata["rules"] is JsonValue value && value.TryGetValue<int>(out int saved) && saved is > 0 and <= 2_000_000)
@@ -127,8 +131,8 @@ public static class DomainRepository
             string sourceHash = archive?["sha256"]?.GetValue<string>() ?? "";
             // Freshness belongs to the checked source archive. A reusable prepared selection
             // can be much older and must not be rewritten just to advance its timestamp.
-            if (!File.Exists(RulePath(directory, categories)) || !File.Exists(Path.Combine(directory, "geosite.dat"))
-                || !MatchesSelection(prepared, categories) || !Regex.IsMatch(sourceHash, @"\A[a-fA-F0-9]{64}\z")
+            if (!MatchesSelection(prepared, categories) || !File.Exists(PayloadPath(directory, categories, Slot(prepared))) ||
+                !File.Exists(Path.Combine(directory, "geosite.dat")) || !Regex.IsMatch(sourceHash, @"\A[a-fA-F0-9]{64}\z")
                 || !sourceHash.Equals(prepared?["sourceSha256"]?.GetValue<string>(), StringComparison.OrdinalIgnoreCase)
                 || !DateTimeOffset.TryParse(archive?["fetched"]?.ToString(), out var at)) return true;
             return !BaseRefreshSchedule.Fresh(at, DateTimeOffset.UtcNow);
@@ -146,8 +150,8 @@ public static class DomainRepository
         await updateGate.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            await GeoSiteArchive.Update(client, checkRevision, token, progress).ConfigureAwait(false);
-            return await Prepare(canonical, GeoSiteArchive.DataPath, Store.Rules, Store.Run,
+            using var archive = await GeoSiteArchive.OpenUpdated(client, checkRevision, Store.Rules, Path.Combine(Store.Data, "downloads"), token, progress).ConfigureAwait(false);
+            return await Prepare(canonical, archive.Stream, archive.Sha256, Store.Rules, Store.Run,
                 async (input, output, cancellation) => { await CoreCli.Run(cancellation, "rule-set", "compile", input, "-o", output).ConfigureAwait(false); }, token, progress,
                 preserve.Length == 0 ? null : RulePath(Store.Rules, preserve)).ConfigureAwait(false);
         }
@@ -160,13 +164,22 @@ public static class DomainRepository
     {
         string[] canonical = BaseDomainSelection.CanonicalCategories(categories);
         if (canonical.Length == 0) return false;
-        string path = RulePath(rulesDirectory, canonical), metadataPath = MetaPath(rulesDirectory, canonical);
-        progress?.Report(new("Доменные правила", TransferStage.Verifying));
         // Hash and parse the same immutable file handle. The parser buffers one small window.
         await using var source = new FileStream(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
         if (source.Length is 0 or > 128 * 1024 * 1024) throw new InvalidDataException("Некорректный размер каталога GeoSite.");
         string sourceHash = Convert.ToHexString(await SHA256.HashDataAsync(source, token).ConfigureAwait(false));
-        if (await ValidPrepared(path, metadataPath, canonical, sourceHash, token).ConfigureAwait(false))
+        return await Prepare(canonical, source, sourceHash, rulesDirectory, scratchDirectory, compile, token, progress, protectedPath).ConfigureAwait(false);
+    }
+
+    static async Task<bool> Prepare(string[] canonical, FileStream source, string sourceHash, string rulesDirectory, string scratchDirectory,
+        Func<string, string, CancellationToken, Task> compile, CancellationToken token, IProgress<TransferProgress>? progress, string? protectedPath)
+    {
+        var metadata = SelectionMetadata(rulesDirectory, canonical, publishing: true);
+        int slot = Slot(metadata);
+        string path = PayloadPath(rulesDirectory, canonical, slot), metadataPath = MetaPath(rulesDirectory, canonical);
+        string alternate = PayloadPath(rulesDirectory, canonical, 1 - slot);
+        progress?.Report(new("Доменные правила", TransferStage.Verifying));
+        if (await ValidPrepared(path, metadata, sourceHash, token).ConfigureAwait(false))
         {
             lock (cacheGate) RememberAccess(path);
             return false;
@@ -218,25 +231,38 @@ public static class DomainRepository
             token.ThrowIfCancellationRequested();
             progress?.Report(new("Доменные правила", TransferStage.Applying));
             token.ThrowIfCancellationRequested();
-            Prune(rulesDirectory, path, length, protectedPath);
+            // The old descriptor keeps pointing at its complete payload until the single
+            // atomic metadata write commits the other slot. A crash leaves at most one
+            // unused slot per selection. The validated candidate always replaces that slot.
+            long retainedSize = new FileInfo(changed ? path : alternate) is { Exists: true } retained ? retained.Length : 0;
+            Prune(rulesDirectory, metadataPath, length + retainedSize, protectedPath);
             if (changed)
             {
-                try { ModuleFiles.Rename(verified.SafeFileHandle, path); removeCandidate = false; }
-                catch (IOException error) when (error.InnerException is System.ComponentModel.Win32Exception { NativeErrorCode: 5 or 32 } && File.Exists(path))
+                try
                 {
-                    // A reader sharing delete may require ReplaceFile. Keep the checked payload available.
+                    ModuleFiles.Rename(verified.SafeFileHandle, alternate);
+                    removeCandidate = false;
+                }
+                catch (IOException error) when (error.InnerException is System.ComponentModel.Win32Exception { NativeErrorCode: 5 or 32 } && File.Exists(alternate))
+                {
+                    // A reader of an older slot can still hold its file with delete sharing.
                     verified.Position = 0;
-                    Store.Atomic(path, ReadBounded(verified, MaximumPreparedBytes));
+                    Store.Atomic(alternate, ReadBounded(verified, MaximumPreparedBytes));
                 }
             }
             Store.WriteJson(metadataPath, new JsonObject
             {
                 ["schemaVersion"] = SchemaVersion, ["repository"] = Repository,
+                ["slot"] = changed ? 1 - slot : slot,
                 ["categories"] = new JsonArray(canonical.Select(value => JsonValue.Create(value)).ToArray()),
                 ["sourceSha256"] = sourceHash, ["sha256"] = hash, ["size"] = length,
                 ["fetched"] = DateTimeOffset.UtcNow.ToString("O"), ["rules"] = ruleCount
             });
-            lock (cacheGate) RememberAccess(path);
+            lock (cacheGate)
+            {
+                if (changed) ForgetCoverage(alternate);
+                RememberAccess(changed ? alternate : path);
+            }
             return changed;
         }
         finally { if (removeCandidate) File.Delete(candidate); File.Delete(binary); }
@@ -251,23 +277,39 @@ public static class DomainRepository
     internal static Task<bool> ValidSavedSelection(string directory, IReadOnlyCollection<string> categories, CancellationToken token)
     {
         var canonical = BaseDomainSelection.CanonicalCategories(categories);
-        return canonical.Length == 0 ? Task.FromResult(true) :
-            ValidPrepared(RulePath(directory, canonical), MetaPath(directory, canonical), canonical, null, token);
+        if (canonical.Length == 0) return Task.FromResult(true);
+        var metadata = SelectionMetadata(directory, canonical);
+        return ValidPrepared(PayloadPath(directory, canonical, Slot(metadata)), metadata, null, token);
     }
 
-    static async Task<bool> ValidPrepared(string path, string metadataPath, string[] categories, string? sourceHash, CancellationToken token)
+    static async Task<bool> ValidPrepared(string path, JsonObject? metadata, string? sourceHash, CancellationToken token)
     {
         try
         {
-            var metadata = ReadMetadata(metadataPath);
-            return MatchesSelection(metadata, categories) && metadata!["sourceSha256"]?.GetValue<string>() is { } savedHash
+            return metadata?["sourceSha256"]?.GetValue<string>() is { } savedHash
                 && (sourceHash == null ? Regex.IsMatch(savedHash, @"\A[0-9a-fA-F]{64}\z") : savedHash == sourceHash)
                 && metadata["size"] is JsonValue size && size.TryGetValue<long>(out long length)
                 && await MatchesFile(path, length, metadata["sha256"]?.GetValue<string>() ?? "", token).ConfigureAwait(false);
         }
         catch (Exception error) when (CacheError(error)) { return false; }
     }
-    static bool MatchesSelection(JsonObject? metadata, string[] categories) => metadata?["schemaVersion"]?.GetValue<int>() == SchemaVersion
+    static JsonObject? SelectionMetadata(string directory, string[] categories, bool publishing = false)
+    {
+        try
+        {
+            var meta = ReadMetadata(MetaPath(directory, categories));
+            return MatchesSelection(meta, categories) ? meta : null;
+        }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+        // A writer must never guess the inactive slot when a temporary lock hides the pointer.
+        catch (Exception error) when (CacheError(error) && (!publishing || error is not (IOException or UnauthorizedAccessException))) { return null; }
+    }
+    static int Slot(JsonObject? metadata) => metadata?["schemaVersion"]?.GetValue<int>() == SchemaVersion
+        ? metadata["slot"]!.GetValue<int>() : 0;
+    static bool MatchesSelection(JsonObject? metadata, string[] categories) => metadata != null &&
+        (metadata["schemaVersion"]?.GetValue<int>() == 2 || metadata["schemaVersion"]?.GetValue<int>() == SchemaVersion &&
+         metadata["slot"] is JsonValue slot && slot.TryGetValue<int>(out int number) && number is 0 or 1)
         && metadata["categories"] is JsonArray entries && entries.Count == categories.Length
         && entries.Select(entry => entry?.GetValue<string>()).SequenceEqual(categories, StringComparer.Ordinal);
     static async Task<bool> MatchesFile(string path, long expectedSize, string expectedHash, CancellationToken token)
@@ -319,9 +361,28 @@ public static class DomainRepository
     }
     static void Prune(string directory, string keep, long incomingBytes, string? protectedPath)
     {
-        // Only exact v2 metadata/payload pairs are eligible. Never recurse or follow reparse points.
+        // Only known selections are eligible. Never recurse or follow reparse points.
         if (!LocalPathPolicy.TryDirectory(directory, out _, allowLocalLinks: false))
             throw new IOException("Каталог кэша доменных правил недоступен или является ссылкой.");
+        // If the very first publication was interrupted, no descriptor owns its staged slot.
+        foreach (var orphan in Directory.EnumerateFiles(directory, "domain-generation-*.json"))
+        {
+            string identity = Path.GetFileNameWithoutExtension(orphan)["domain-generation-".Length..];
+            if (identity.Length != 64 || !identity.All(Uri.IsHexDigit)) continue;
+            try
+            {
+                File.GetAttributes(Path.Combine(directory, "domain-cache-" + identity + ".json"));
+                continue;
+            }
+            catch (FileNotFoundException) { }
+            catch (Exception error) when (CacheError(error)) { continue; }
+            try
+            {
+                using var abandoned = ModuleFiles.OpenChecked(orphan, directory: false, deleteAccess: true);
+                ModuleFiles.MarkDeleted(abandoned);
+            }
+            catch (Exception error) when (CacheError(error)) { }
+        }
         var entries = new List<PreparedEntry>();
         foreach (string metadataPath in Directory.EnumerateFiles(directory, "domain-cache-*.json", SearchOption.TopDirectoryOnly))
         {
@@ -332,12 +393,17 @@ public static class DomainRepository
                 if (metadata?["categories"] is not JsonArray values) continue;
                 string[] categories = BaseDomainSelection.CanonicalCategories(values.Select(value => value?.GetValue<string>() ?? throw new InvalidDataException("Некорректная категория кэша.")));
                 if (categories.Length == 0 || !MatchesSelection(metadata, categories) || metadataPath != MetaPath(directory, categories)) continue;
-                string path = RulePath(directory, categories);
-                if (path.Equals(keep, StringComparison.OrdinalIgnoreCase) || !File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) continue;
+                if (metadataPath.Equals(keep, StringComparison.OrdinalIgnoreCase)) continue;
+                int slot = Slot(metadata);
+                string path = PayloadPath(directory, categories, slot);
+                string alternate = PayloadPath(directory, categories, 1 - slot);
+                if (!File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 ||
+                    File.Exists(alternate) && (File.GetAttributes(alternate) & FileAttributes.ReparsePoint) != 0) continue;
                 var file = new FileInfo(path);
                 DateTimeOffset.TryParse(metadata["fetched"]?.ToString(), out var accessed);
                 lock (cacheGate) if (accesses.TryGetValue(path, out var recent)) accessed = recent;
-                entries.Add(new(path, metadataPath, file.Length, accessed));
+                entries.Add(new(path, alternate, metadataPath,
+                    file.Length + (new FileInfo(alternate) is { Exists: true } other ? other.Length : 0), accessed));
             }
             catch (Exception error) when (CacheError(error)) { }
         }
@@ -346,9 +412,10 @@ public static class DomainRepository
         foreach (var entry in entries.OrderBy(entry => entry.Accessed))
         {
             if (count <= MaximumPreparedSelections && bytes <= MaximumCacheBytes) break;
-            if (entry.Path.Equals(protectedPath, StringComparison.OrdinalIgnoreCase)) continue;
-            File.Delete(entry.Path);
+            if (entry.Path.Equals(protectedPath, StringComparison.OrdinalIgnoreCase) || entry.Alternate.Equals(protectedPath, StringComparison.OrdinalIgnoreCase)) continue;
+            File.Delete(entry.Alternate);
             File.Delete(entry.MetadataPath);
+            File.Delete(entry.Path);
             bytes -= entry.Size;
             count--;
             lock (cacheGate) { ForgetCoverage(entry.Path); accesses.Remove(entry.Path); }

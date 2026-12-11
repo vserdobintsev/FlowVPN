@@ -1,7 +1,11 @@
+using System.Buffers;
+using System.Buffers.Text;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace FlowVPN;
 
@@ -22,9 +26,40 @@ internal static partial class AgentProviderClient
 {
     internal const int MaxCalls = 12;
     internal const int MaxImageHistoryBytes = 10 * 1024 * 1024;
+    internal const int MaxHistoryChars = 512 * 1024;
     private const int MaxRounds = 8;
     private const int MaxRequestBytes = 16 * 1024 * 1024;
     internal static readonly Uri ChatGptBase = new("https://api.openai.com/v1");
+
+    // Only for JSON sent to a provider. This content is never inserted into HTML.
+    internal static readonly JsonSerializerOptions WireJson = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    [JsonConverter(typeof(ImageUrlConverter))]
+    private sealed record ImageUrl(AgentImage Image);
+
+    private sealed class ImageUrlConverter : JsonConverter<ImageUrl>
+    {
+        public override ImageUrl Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+            throw new NotSupportedException();
+
+        public override void Write(Utf8JsonWriter writer, ImageUrl value, JsonSerializerOptions options)
+        {
+            writer.WriteStringValueSegment(Encoding.ASCII.GetBytes($"data:{value.Image.MediaType};base64,"), false);
+            ReadOnlySpan<byte> remaining = value.Image.Bytes;
+            // A multiple of three keeps padding confined to the last segment.
+            Span<byte> encoded = stackalloc byte[4096];
+            while (!remaining.IsEmpty)
+            {
+                int take = Math.Min(3072, remaining.Length);
+                Base64.EncodeToUtf8(remaining[..take], encoded, out _, out int written);
+                remaining = remaining[take..];
+                writer.WriteStringValueSegment(encoded[..written], remaining.IsEmpty);
+            }
+        }
+    }
 
     // The host owns the client, binds its route for this turn, and disables HTTP redirects.
     public static async Task<string> RunAsync(HttpClient http, Uri baseUri, string bearer, bool chatGptPlan,
@@ -36,7 +71,7 @@ internal static partial class AgentProviderClient
         Uri endpoint = Endpoint(baseUri, chatGptPlan, responses ? "responses" : "chat/completions");
         if (string.IsNullOrWhiteSpace(model) || model.Length > 256)
             throw new ArgumentException("Выберите модель.", nameof(model));
-        var input = BuildHistory(history, instructions, responses);
+        var input = BuildHistory(history, instructions, responses, out int base64Bytes);
         var allowed = tools.ToDictionary(tool => tool.Name, StringComparer.Ordinal);
         var completed = new Dictionary<string, (AgentToolCall Call, string Result)>(StringComparer.Ordinal);
         int callCount = 0;
@@ -66,12 +101,12 @@ internal static partial class AgentProviderClient
                     ? new[] { new { type = "namespace", name = "flowvpn", description = "Approved operations in FlowVPN.", tools = funcs } }
                     : responses ? funcs : (object)tools.Select(t => new { type = "function", function = new { name = t.Name, description = t.Description, parameters = t.Parameters } }).ToArray();
             }
-            byte[] json = JsonSerializer.SerializeToUtf8Bytes(body);
-            if (json.Length > MaxRequestBytes)
-                throw InvalidResponse("История и вложения превышают допустимый размер запроса.");
+            // Resume on the calling context for the first dispatch and its host callback.
+            var json = await Task.Run(() => SerializeRequest(body, base64Bytes), ct);
+            ct.ThrowIfCancellationRequested();
             using var request = Request(HttpMethod.Post, endpoint, bearer);
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
-            request.Content = new ByteArrayContent(json);
+            request.Content = new ReadOnlyMemoryContent(json);
             request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
             var sending = SendAsync(http, request, ct);
             // The first dispatch is synchronous on the host's calling thread, after all local validation.
@@ -114,8 +149,21 @@ internal static partial class AgentProviderClient
         throw InvalidResponse("Достигнут предел действий за один запрос.");
     }
 
-    private static List<object> BuildHistory(IReadOnlyList<AgentInputMessage> messages, string instructions, bool plan)
+    private static ReadOnlyMemory<byte> SerializeRequest(Dictionary<string, object> body, int base64Bytes)
     {
+        var buffer = new ArrayBufferWriter<byte>(base64Bytes == 0 ? 4096 : base64Bytes + 32 * 1024);
+        using var writer = new Utf8JsonWriter(buffer, new() { Encoder = WireJson.Encoder });
+        JsonSerializer.Serialize(writer, body, WireJson);
+        writer.Flush();
+        if (buffer.WrittenCount > MaxRequestBytes)
+            throw InvalidResponse("История и вложения превышают допустимый размер запроса.");
+        return buffer.WrittenMemory;
+    }
+
+    private static List<object> BuildHistory(IReadOnlyList<AgentInputMessage> messages, string instructions, bool plan,
+        out int base64Bytes)
+    {
+        base64Bytes = 0;
         if (messages.Count is 0 or > 256 || instructions.Length > 64 * 1024)
             throw InvalidResponse("История диалога превышает допустимый объём или пуста.");
         var input = new List<object>();
@@ -124,7 +172,7 @@ internal static partial class AgentProviderClient
         foreach (var message in messages)
         {
             textSize += message.Text.Length;
-            if (message.Role is not ("user" or "assistant") || textSize > 512 * 1024)
+            if (message.Role is not ("user" or "assistant") || textSize > MaxHistoryChars)
                 throw InvalidResponse("История содержит неподдерживаемые данные или слишком много текста.");
             if (message.Images is null or { Count: 0 })
             {
@@ -140,7 +188,8 @@ internal static partial class AgentProviderClient
                 if (image.MediaType is not ("image/jpeg" or "image/png" or "image/webp" or "image/gif") ||
                     image.Bytes.Length == 0 || imageBytes > MaxImageHistoryBytes)
                     throw InvalidResponse("Размер или формат изображения не поддерживается.");
-                string url = "data:" + image.MediaType + ";base64," + Convert.ToBase64String(image.Bytes);
+                base64Bytes += Base64.GetMaxEncodedToUtf8Length(image.Bytes.Length);
+                var url = new ImageUrl(image);
                 content.Add(plan ? new { type = "input_image", image_url = url }
                     : (object)new { type = "image_url", image_url = new { url } });
             }

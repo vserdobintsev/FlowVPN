@@ -45,19 +45,29 @@ internal sealed partial class FluentWindow
         UpdateVisibility();
         item.ContextFlyout = ProfileActions(profile);
     }
-    bool TrySaveProfileOption(Action edit, Action rollback)
+    bool TrySaveSetting(Action edit, Action rollback, Action? restoreControls = null)
     {
         edit();
-        try { Store.Save(settings); return true; }
+        try
+        {
+            SettingsEdits.Persist(() => Store.Save(settings), rollback);
+            return true;
+        }
         catch (Exception error)
         {
-            rollback();
             // Finish the native selection callback before restoring its controls or showing a dialog.
             DispatcherQueue.TryEnqueue(async () =>
             {
                 if (windowClosed) return;
-                SelectPage(page);
-                await Message(ProfileSaveError(error), "Не удалось сохранить настройки профиля");
+                if (restoreControls == null) SelectPage(page);
+                else
+                {
+                    bool previous = binding;
+                    binding = true;
+                    try { restoreControls(); }
+                    finally { binding = previous; }
+                }
+                await Message(ProfileSaveError(error), "Не удалось сохранить настройки");
             });
             return false;
         }
@@ -76,7 +86,7 @@ internal sealed partial class FluentWindow
     {
         if (windowClosed || !settings.Profiles.Contains(profile)) return;
         string previous = settings.SelectedProfileId;
-        if (previous != profile.Id && !TrySaveProfileOption(() => settings.SelectedProfileId = profile.Id, () => settings.SelectedProfileId = previous))
+        if (previous != profile.Id && !TrySaveSetting(() => settings.SelectedProfileId = profile.Id, () => settings.SelectedProfileId = previous))
             return;
         SelectPage(destination);
         UpdateTray();
@@ -87,7 +97,7 @@ internal sealed partial class FluentWindow
         if (binding || windowClosed || Profile is not { } profile || sender.SelectedIndex is < 0 or > 2) return;
         string mode = sender.SelectedIndex switch { 1 => "exclude", 2 => "all", _ => "include" };
         string previous = profile.Mode;
-        if (previous == mode || !TrySaveProfileOption(() => profile.Mode = mode, () => profile.Mode = previous)) return;
+        if (previous == mode || !TrySaveSetting(() => profile.Mode = mode, () => profile.Mode = previous)) return;
         BindProfile();
         if (engine.ActiveProfileId == profile.Id) Pending();
     }
@@ -200,8 +210,7 @@ internal sealed partial class FluentWindow
     {
         string previous = profile.SourceId;
         profile.SourceId = sourceId;
-        try { persist(); }
-        catch { profile.SourceId = previous; throw; }
+        SettingsEdits.Persist(persist, () => profile.SourceId = previous);
     }
 
     void ChangeProfileSource(ComboBox sender)
@@ -225,7 +234,7 @@ internal sealed partial class FluentWindow
         }
         BindProfileSourceSelection(profile);
         RefreshProfileSourceLabel(profile);
-        Pending(); // Updates connection commands and the existing tray items without rebuilding either list.
+        Pending(profile);
     }
 
     void RefreshProfileSourceLabel(VpnProfile profile)

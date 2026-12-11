@@ -18,6 +18,7 @@ internal static class AgentProviderChecks
     {
         await ChatTools();
         await ResponsesTools();
+        await StreamFramingAndImages();
         await ErrorsAndModels();
         await Login();
     }
@@ -39,6 +40,44 @@ internal static class AgentProviderChecks
     }
     private static async Task<JsonDocument> Body(HttpRequestMessage request, CancellationToken ct) =>
         JsonDocument.Parse(await request.Content!.ReadAsByteArrayAsync(ct));
+
+    private sealed class BytewiseStream(byte[] bytes) : MemoryStream(bytes)
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            base.ReadAsync(buffer[..Math.Min(1, buffer.Length)], cancellationToken);
+    }
+
+    private static async Task StreamFramingAndImages()
+    {
+        // Includes '+' and '/', padding, and a remainder across several Base64 segments.
+        byte[] image = Enumerable.Repeat((byte)0xfb, 6200).ToArray();
+        const string text = "кавычки \"\", эмодзи 🌍 и перенос\n";
+        foreach (bool responses in new[] { false, true })
+        foreach (string newline in new[] { "\r", "\n", "\r\n" })
+        {
+            using var http = new HttpClient(new Fake(async (request, token) =>
+            {
+                using var body = await Body(request, token);
+                var parts = body.RootElement.GetProperty(responses ? "input" : "messages")[0].GetProperty("content");
+                var url = parts[1].GetProperty("image_url");
+                string? value = responses ? url.GetString() : url.GetProperty("url").GetString();
+                Check(value == "data:image/png;base64," + Convert.ToBase64String(image) &&
+                    parts[0].GetProperty("text").GetString() == text, "Encoded request preserves text and image bytes");
+                string first = responses ? Event(new { type = "response.output_text.delta", delta = "ответ" }) :
+                    Choice(new { content = "ответ" });
+                string last = responses ? Event(new { type = "response.completed", response = new { status = "completed",
+                    output = new[] { new { type = "message", role = "assistant", content = new[] { new { type = "output_text", text = "ответ" } } } } } }) :
+                    Choice(new { }, "stop");
+                byte[] bytes = Encoding.UTF8.GetBytes("\uFEFF" + (first + last).Replace("\r\n", newline));
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new BytewiseStream(bytes)) };
+            }));
+            int dispatches = 0;
+            string answer = await AgentProviderClient.RunAsync(http, Example, "", false, "m", "",
+                [new("user", text, [new("image/png", image)])], [], (_, _) => throw new Exception(), _ => { }, default,
+                useResponses: responses, onFirstDispatch: () => dispatches++);
+            Check(answer == "ответ" && dispatches == 1, "Fragmented UTF-8 BOM and SSE line boundaries preserve the first event");
+        }
+    }
 
     private static async Task ChatTools()
     {

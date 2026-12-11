@@ -174,6 +174,8 @@ $metadata.categories=@('github','github'); Check-DomainMetadataFixture 'Duplicat
 $metadata.categories=@('github','youtube'); $metadata.size=48MB; Check-DomainMetadataFixture 'Extended prepared cache up to 48 MiB can migrate' $metadata @('github','youtube') $true
 $metadata.size=48MB+1; Check-DomainMetadataFixture 'Oversized prepared cache is rejected' $metadata @('github','youtube') $false
 $metadata.size=123; $metadata.schemaVersion=1; Check-DomainMetadataFixture 'Unknown prepared cache schema is rejected' $metadata @('github','youtube') $false
+$metadata.schemaVersion=3; $metadata.slot=1; Check-DomainMetadataFixture 'Current published domain generation is accepted' $metadata @('github','youtube') $true
+$metadata.slot=2; Check-DomainMetadataFixture 'Unknown domain generation slot is rejected' $metadata @('github','youtube') $false
 if ($IsWindows) {
     $fixture = [IO.Directory]::CreateTempSubdirectory('flowvpn-import-cache-')
     try {

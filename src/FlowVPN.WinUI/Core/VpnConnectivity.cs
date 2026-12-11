@@ -9,10 +9,12 @@ public enum VpnHealth
 
 public static class VpnConnectivity
 {
+    static readonly string[] endpoints = ["https://api.ipify.org", "https://www.cloudflare.com/cdn-cgi/trace"];
+
     // A process being alive is not evidence of a working tunnel. Probe through its private SOCKS inbound.
     public static async Task<string?> Probe(HttpClient client, CancellationToken token)
     {
-        foreach (string url in new[] { "https://api.ipify.org", "https://www.cloudflare.com/cdn-cgi/trace" })
+        foreach (string url in endpoints)
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(TimeSpan.FromSeconds(8));
@@ -34,7 +36,7 @@ public static class VpnConnectivity
                 if (ip != null)
                     return ip;
             }
-            catch (Exception e) when (e is HttpRequestException or IOException or OperationCanceledException)
+            catch (Exception e) when (e is HttpRequestException or IOException or InvalidDataException or OperationCanceledException)
             {
                 token.ThrowIfCancellationRequested();
             }
@@ -45,12 +47,23 @@ public static class VpnConnectivity
     public static string? ParseAddress(string response)
     {
         string value = response.Trim();
-        if (IPAddress.TryParse(value, out var address))
-            return address.ToString();
+        if (Literal(value) is { } address)
+            return address;
         foreach (string line in value.Split('\n'))
-            if (line.StartsWith("ip=", StringComparison.Ordinal) && IPAddress.TryParse(line[3..].Trim(), out address))
-                return address.ToString();
+            if (line.StartsWith("ip=", StringComparison.Ordinal) && Literal(line[3..].Trim()) is { } traceAddress)
+                return traceAddress;
         return null;
+    }
+
+    static string? Literal(string value)
+    {
+        if (!IPAddress.TryParse(value, out var address))
+            return null;
+        string normalized = address.ToString();
+        // TryParse also accepts numeric HTTP status codes, abbreviated IPv4 and octal notation.
+        if (address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+            return value == normalized ? normalized : null;
+        return value.Contains(':') && value.IndexOfAny(['[', ']', '%']) < 0 ? normalized : null;
     }
 
     public static VpnHealth Assess(bool physicalNetwork, bool sameInterface, bool probeSucceeded) =>

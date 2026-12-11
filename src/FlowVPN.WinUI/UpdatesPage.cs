@@ -32,16 +32,17 @@ internal sealed partial class FluentWindow
         C<ToggleSwitch>("CheckUpdatesSwitch").IsOn = settings.Updates.CheckWhileOpen;
         C<ComboBox>("UpdateChannelCombo").SelectionChanged += (_, _) =>
         {
-            if (Channel == null)
-                return;
-            settings.Updates.Channel = Channel.Id;
+            if (binding || Channel is not { } channel || settings.Updates.Channel == channel.Id) return;
+            string previous = settings.Updates.Channel;
+            if (!TrySaveSetting(() => settings.Updates.Channel = channel.Id, () => settings.Updates.Channel = previous,
+                () => C<ComboBox>("UpdateChannelCombo").SelectedItem =
+                    updateChannels.Channels.FirstOrDefault(item => item.Id == settings.Updates.Channel) ?? updateChannels.Channels.FirstOrDefault())) return;
             offeredRelease = null;
             nextAppUpdateCheck = DateTimeOffset.MinValue;
-            updateStatus = Channel.FeedUrl.Length == 0 ? "Канал обновлений ещё не настроен." : "Можно проверить наличие обновлений.";
-            Store.Save(settings);
+            updateStatus = channel.FeedUrl.Length == 0 ? "Канал обновлений ещё не настроен." : "Можно проверить наличие обновлений.";
             RefreshUpdates();
         };
-        C<ToggleSwitch>("CheckUpdatesSwitch").Toggled += (_, _) => { settings.Updates.CheckWhileOpen = C<ToggleSwitch>("CheckUpdatesSwitch").IsOn; Store.Save(settings); };
+        HookSavedToggle("CheckUpdatesSwitch", () => settings.Updates.CheckWhileOpen, value => settings.Updates.CheckWhileOpen = value);
         Hook("CheckAppUpdateButton", () => CheckAppUpdate(true));
         Hook("PrepareUpdateButton", PrepareUpdate);
         Hook("CancelAppUpdateButton", () => { updateCancellation?.Cancel(); return Task.CompletedTask; });

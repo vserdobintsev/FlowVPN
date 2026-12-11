@@ -164,6 +164,7 @@ internal static partial class AgentProviderClient
         var buffer = new byte[8192];
         var data = new StringBuilder();
         int size = 0;
+        bool firstLine = true, skipLineFeed = false;
         const int maxEvent = 2 * 1024 * 1024;
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
         while (true)
@@ -181,28 +182,40 @@ internal static partial class AgentProviderClient
             int start = 0;
             while (start < count)
             {
-                int newline = Array.IndexOf(buffer, (byte)'\n', start, count - start);
-                int end = newline < 0 ? count : newline;
+                if (skipLineFeed)
+                {
+                    skipLineFeed = false;
+                    if (buffer[start] == '\n')
+                    {
+                        start++;
+                        continue;
+                    }
+                }
+                int delimiter = buffer.AsSpan(start, count - start).IndexOfAny((byte)'\r', (byte)'\n');
+                int end = delimiter < 0 ? count : start + delimiter;
                 if (line.Length + end - start > maxEvent) throw InvalidResponse("Слишком большой фрагмент ответа.");
                 line.Write(buffer, start, end - start);
-                if (newline < 0) break;
+                if (delimiter < 0) break;
                 int length = (int)line.Length;
                 byte[] bytes = line.GetBuffer();
-                if (length > 0 && bytes[length - 1] == '\r') length--;
-                if (length == 0 && data.Length > 0)
+                int field = firstLine && bytes.AsSpan(0, length).StartsWith("\uFEFF"u8) ? 3 : 0;
+                firstLine = false;
+                skipLineFeed = buffer[end] == '\r';
+                if (length == field && data.Length > 0)
                 {
                     string frame = data.ToString(0, data.Length - 1);
                     data.Clear();
                     yield return frame;
                 }
-                else if (length >= 5 && bytes.AsSpan(0, 5).SequenceEqual("data:"u8))
+                else if (bytes.AsSpan(field, length - field).StartsWith("data:"u8))
                 {
-                    int offset = length > 5 && bytes[5] == ' ' ? 6 : 5;
+                    int offset = field + 5;
+                    if (offset < length && bytes[offset] == ' ') offset++;
                     if (data.Length + length > maxEvent) throw InvalidResponse("Слишком большое событие ответа.");
                     data.Append(utf8.GetString(bytes, offset, length - offset)).Append('\n');
                 }
                 line.SetLength(0);
-                start = newline + 1;
+                start = end + 1;
             }
         }
     }

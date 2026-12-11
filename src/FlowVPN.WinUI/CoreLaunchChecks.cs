@@ -6,6 +6,29 @@ internal static class CoreLaunchChecks
 {
     public static void Run(Action<bool, string> check)
     {
+        var source = new VpnSource { Id = "selected", ConnectionJson = "original" };
+        var profile = new VpnProfile { SourceId = source.Id, Apps = [new() { Pattern = "original" }], Domains = ["before.example"] };
+        var settings = new Settings
+        {
+            Sources = [new() { Id = "other" }, source], Profiles = [new() { Id = profile.Id }],
+            BaseRulesEnabled = false, BaseDomainCategory = "none", AdditionalDomainCategories = ["category"]
+        };
+        var launch = VpnEngine.CaptureConnectionSettings(settings, profile);
+        source.ConnectionJson = "updated";
+        profile.Apps[0].Pattern = "updated";
+        profile.Domains.Clear();
+        settings.AdditionalDomainCategories.Clear();
+        check(launch.Settings.Sources.Count == 1 && launch.Settings.Sources[0].ConnectionJson == "original" &&
+            !launch.Settings.BaseRulesEnabled && launch.Settings.AdditionalDomainCategories.SequenceEqual(["category"]) &&
+            launch.Profile.Id == profile.Id && launch.Profile.Apps.Single().Pattern == "original" &&
+            launch.Profile.Domains.SequenceEqual(["before.example"]), "Connection snapshots isolate the selected source, caller's profile and domain lists");
+        bool restored = false;
+        try
+        {
+            SettingsEdits.Persist(() => throw new IOException("Synthetic write failure"), () => restored = true);
+        }
+        catch (IOException) { }
+        check(restored, "A failed settings write rolls back the value before the UI rebinds its controls");
         bool shellRejected = false, commandRejected = false;
         try { using var _ = CoreIntegrity.Start(new ProcessStartInfo { UseShellExecute = true }); }
         catch (InvalidOperationException) { shellRejected = true; }

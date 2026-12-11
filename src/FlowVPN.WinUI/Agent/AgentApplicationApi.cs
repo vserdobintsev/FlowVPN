@@ -103,10 +103,14 @@ internal sealed partial class FluentWindow
                 if (!int.TryParse(Arg("minutes"), out int minutes) || minutes is not (1 or 5 or 15)) return """{"status":"invalid_range"}""";
                 var traffic = engine.Traffic;
                 if (engine.ActiveProfileId != profile!.Id || traffic == null) { result = new { status = "no_current_sample" }; break; }
-                var points = trafficHistory.SessionId == traffic.SessionId
-                    ? trafficHistory.Window(DateTimeOffset.UtcNow.AddMinutes(-minutes), DateTimeOffset.UtcNow) : [];
+                var now = TrafficNow;
+                var points = trafficHistory.Window(traffic.SessionId, now.AddMinutes(-minutes), now);
                 var rates = points.Where(p => p.Available).ToArray();
+                long? totalsAge = traffic.HasTotals ? TrafficAge(traffic, totals: true) : null;
                 result = new { traffic.StartedAt, traffic.SampledAt, traffic.HasTotals, traffic.UploadedTotal, traffic.DownloadedTotal,
+                    totalsAgeMilliseconds = totalsAge, totalsFresh = totalsAge is >= 0 and <= 10_000,
+                    totalsSampledAt = totalsAge is >= 0 && totalsAge < (now - DateTimeOffset.MinValue).TotalMilliseconds
+                        ? (DateTimeOffset?)now.AddMilliseconds(-totalsAge.Value) : null,
                     requestedMinutes = minutes, sampleCount = rates.Length, firstSample = rates.Length == 0 ? (DateTimeOffset?)null : rates[0].At,
                     lastSample = rates.Length == 0 ? (DateTimeOffset?)null : rates[^1].At,
                     meanUploadedBytesPerSecond = rates.Length == 0 ? (double?)null : rates.Average(p => p.Uploaded),

@@ -439,9 +439,7 @@ internal sealed partial class FluentWindow
                 var rules = selection.Resolve(fresh);
                 if (windowClosed || !settings.Profiles.Contains(profile))
                     return;
-                ApplicationGroups.Add(profile, rules);
-                Save();
-                BindProfile();
+                AddProfileApps(profile, rules);
             }
         }
         finally
