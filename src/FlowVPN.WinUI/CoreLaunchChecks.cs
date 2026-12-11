@@ -105,6 +105,10 @@ internal static class CoreLaunchChecks
                 "A fake engine in the data root cannot replace the bundled executable or its working directory");
             if (exited)
             {
+                bool stillPinned = false;
+                try { using var exclusive = File.Open(originalBinary, FileMode.Open, FileAccess.Read, FileShare.None); }
+                catch (IOException ex) when ((ex.HResult & 0xffff) == 32) { stillPinned = true; }
+                check(stillPinned, "The verified binary remains locked between child processes");
                 var next = new ProcessStartInfo { UseShellExecute = false, CreateNoWindow = true };
                 next.ArgumentList.Add("version");
                 core.StartNext(next);
