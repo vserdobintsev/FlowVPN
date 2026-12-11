@@ -106,8 +106,7 @@ internal sealed class AgentConversationStore(string directory, Action<Exception>
 
     internal AgentConversationDocument ReadChat(string id)
     {
-        var data = Read<AgentConversationDocument>(FileName(id), 72 * 1024 * 1024);
-        if (data == null) throw new InvalidDataException("Файл переписки отсутствует.");
+        var data = Read<AgentConversationDocument>(FileName(id), 72 * 1024 * 1024) ?? throw new InvalidDataException("Файл переписки отсутствует.");
         if (data.Version != 1 || data.Lines == null || data.Turns == null || data.Queue == null ||
             data.Attachments == null || data.Input == null)
             throw new InvalidDataException("Формат сохранённого чата не поддерживается.");

@@ -1,11 +1,11 @@
-using System.Text;
 using System.Runtime.InteropServices;
-using Windows.ApplicationModel.DataTransfer;
+using System.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 using Forms = System.Windows.Forms;
@@ -101,7 +101,7 @@ internal sealed partial class FluentWindow
             try
             {
                 work = TryPasteAgentImage(Clipboard.GetContent(), repeated,
-                    () => Forms.Clipboard.GetFileDropList().Cast<string>().ToArray());
+                    () => [.. Forms.Clipboard.GetFileDropList().Cast<string>()]);
             }
             catch (Exception error) when (error is ExternalException or UnauthorizedAccessException or InvalidOperationException) { return false; }
             if (work == null) return false;

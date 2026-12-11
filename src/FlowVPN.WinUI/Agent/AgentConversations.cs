@@ -155,7 +155,7 @@ internal sealed partial class FluentWindow
             ? agentQueue.Prepend(activeDraft) : agentQueue.AsEnumerable();
         var data = new AgentConversationDocument
         {
-            Lines = [.. conversationLines], Turns = [.. agentTurns], Queue = queue.Select(SnapshotDraft).ToArray(),
+            Lines = [.. conversationLines], Turns = [.. agentTurns], Queue = [.. queue.Select(SnapshotDraft)],
             Attachments = [.. agentAttachments], Input = text,
             Account = agentAccount, Model = agentModel, Context = contextAccount, NeedsReview = agentContextNeedsReview
         };

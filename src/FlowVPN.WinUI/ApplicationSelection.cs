@@ -38,9 +38,9 @@ internal sealed class ApplicationSelection(VpnProfile profile)
     }
     public List<AppRule> Resolve(IReadOnlyCollection<DetectedPreset> fresh)
     {
-        return chosen.Values.SelectMany(v => (v.App.PresetId.Length > 0
+        return [.. chosen.Values.SelectMany(v => (v.App.PresetId.Length > 0
             ? fresh.FirstOrDefault(p => p.Definition.Id == v.App.PresetId)?.Rules ?? []
             : File.Exists(v.App.Path) ? v.App.Rules : [])
-            .Where(r => v.Patterns.Contains(r.Pattern))).ToList();
+            .Where(r => v.Patterns.Contains(r.Pattern)))];
     }
 }

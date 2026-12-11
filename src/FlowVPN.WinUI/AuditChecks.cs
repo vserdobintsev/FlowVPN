@@ -162,7 +162,7 @@ internal static class AuditChecks
         Store.Save(settings);
         using (var reader = new FileStream(Store.SettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
-            void Fails(Action edit)
+            static void Fails(Action edit)
             {
                 try { edit(); }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return; }

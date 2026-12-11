@@ -81,7 +81,7 @@ internal sealed partial class FluentWindow
         var extra = Rule(MaxEagerApplicationGroups);
         try
         {
-            profile.Apps = Enumerable.Range(0, MaxEagerApplicationGroups).Select(Rule).ToList();
+            profile.Apps = [.. Enumerable.Range(0, MaxEagerApplicationGroups).Select(Rule)];
             var anchor = profile.Apps[anchorIndex];
             SelectPage(0);
             await Task.Delay(180);
@@ -447,13 +447,13 @@ internal sealed partial class FluentWindow
             binding = true;
             foreach (int count in new[] { 10, 15 })
             {
-                settings.Profiles = Enumerable.Range(1, count).Select(i => new VpnProfile
+                settings.Profiles = [.. Enumerable.Range(1, count).Select(i => new VpnProfile
                 {
                     Name = $"{i:00} · " + (i % 3 == 0 ? "Очень длинное название профиля для проверки обрезки текста" : i % 3 == 1 ? "Работа и приложения" : "Браузеры и расширения"),
                     Icon = Icons[1 + (i - 1) % (Icons.Length - 1)].Key,
                     IconColor = (i - 1) % Palette.Length,
                     SourceId = settings.Sources.FirstOrDefault()?.Id ?? ""
-                }).ToList();
+                })];
                 settings.SelectedProfileId = settings.Profiles[^1].Id;
                 BindAll();
                 SelectPage(0);

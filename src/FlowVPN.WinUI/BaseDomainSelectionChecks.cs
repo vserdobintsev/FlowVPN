@@ -66,7 +66,7 @@ internal static class BaseDomainSelectionChecks
     {
         var fields = new List<byte>(Field(10, Encoding.UTF8.GetBytes(id)));
         foreach (var term in terms) fields.AddRange(Field(18, [8, (byte)term.Kind, .. Field(18, Encoding.UTF8.GetBytes(term.Value))]));
-        return Field(10, fields.ToArray());
+        return Field(10, [.. fields]);
     }
     static byte[] Field(byte tag, byte[] value)
     {
@@ -74,6 +74,6 @@ internal static class BaseDomainSelectionChecks
         uint size = (uint)value.Length;
         do { bytes.Add((byte)((size & 0x7fu) | (size > 0x7fu ? 0x80u : 0u))); size >>= 7; } while (size != 0);
         bytes.AddRange(value);
-        return bytes.ToArray();
+        return [.. bytes];
     }
 }

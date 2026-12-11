@@ -321,7 +321,7 @@ internal sealed partial class FluentWindow
         string instruction = "";
         if (sets.Composing)
         {
-            var operation = (sets.Operation.SelectedItem as ComboBoxItem)?.Tag is ProfileSetOperation selected ? selected : ProfileSetOperation.Union;
+            var operation = sets.Operation.SelectedItem is ComboBoxItem { Tag: ProfileSetOperation selected } ? selected : ProfileSetOperation.Union;
             sets.OperationHint.Text = operation switch
             {
                 ProfileSetOperation.Intersection => "Только приложения, которые есть в каждом наборе.",

@@ -85,7 +85,7 @@ internal static class DeveloperAvatarChecks
                 catch (InvalidDataException) { rejected = true; }
                 Check(rejected, "Avatar address rejects an untrusted scheme, host, credentials, port or fragment " + passed.Count);
             }
-            byte[] hugeDimensions = first.ToArray();
+            byte[] hugeDimensions = [.. first];
             BinaryPrimitives.WriteUInt32BigEndian(hugeDimensions.AsSpan(16, 4), 1025);
             bool dimensionsRejected = false;
             try { DeveloperAvatarCache.ValidateImageHeader(hugeDimensions, 1024); }

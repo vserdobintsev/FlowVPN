@@ -17,7 +17,8 @@ internal sealed partial class FluentWindow
             var bounds = VisualBounds(combo, parent);
             if (bounds.Width <= 100 || bounds.Width > maximum + 1 || bounds.Left < -1 || bounds.Right > parent.ActualWidth + 1 || Math.Abs(bounds.Left) > 1)
                 throw new InvalidOperationException("Settings selector width or alignment differs: " + name);
-            reports.Add(new { Control = name, Width = bounds.Width, Cap = maximum, ParentWidth = parent.ActualWidth });
+            reports.Add(new { Control = name,
+                bounds.Width, Cap = maximum, ParentWidth = parent.ActualWidth });
         }
         try
         {

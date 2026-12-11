@@ -14,7 +14,7 @@ internal static class SecurityChecks
         bool rejected = false;
         try
         {
-            CoreIntegrity.Verify(altered, Convert.ToHexString(SHA256.HashData(new byte[] { 1, 2, 3 })));
+            CoreIntegrity.Verify(altered, Convert.ToHexString(SHA256.HashData([1, 2, 3])));
         }
         catch (InvalidDataException) { rejected = true; }
         check(rejected, "Changing even one core byte causes an integrity failure");
@@ -42,11 +42,11 @@ internal static class SecurityChecks
             return stream.ToArray();
         }
         byte[] Text(byte tag, string text) => Field(tag, Encoding.UTF8.GetBytes(text));
-        var categoryBytes = Text(10, "FIXTURE").Concat(Enumerable.Range(0, 4).SelectMany(type => Field(18, new byte[] { 8, (byte)type }.Concat(Text(18, "example.com")).ToArray()))).ToArray();
+        var categoryBytes = Text(10, "FIXTURE").Concat(Enumerable.Range(0, 4).SelectMany(type => Field(18, [8, (byte)type, .. Text(18, "example.com")]))).ToArray();
         var fixture = Field(10, categoryBytes);
         var parsed = GeoSiteReader.Read(fixture, "fixture");
         check(parsed.Categories.SequenceEqual(new[] { "fixture" }) && parsed.Selected.Select(t => (int)t.Kind).SequenceEqual(Enumerable.Range(0, 4)), "GeoSite protobuf reads all four rule kinds and case-normalized category names");
-        foreach (var bad in new[] { new byte[] { 10, 127, 1 }, new byte[] { 0 }, fixture.Concat(fixture).ToArray() })
+        foreach (var bad in new[] { new byte[] { 10, 127, 1 }, [0], [.. fixture, .. fixture] })
         {
             rejected = false;
             try
@@ -78,7 +78,7 @@ internal static class SecurityChecks
         finally { File.Delete(file); }
         check(LevelStore.Snappy([5, 16, 104, 101, 108, 108, 111], new()).SequenceEqual(Encoding.ASCII.GetBytes("hello")), "Snappy literal block is decoded correctly");
         check(LevelStore.Snappy([5, 0, 97, 1, 1], new()).SequenceEqual(Encoding.ASCII.GetBytes("aaaaa")), "Overlapping Snappy back-references preserve their semantics");
-        foreach (var bad in new[] { new byte[] { 5, 16, 104 }, new byte[] { 5, 1, 0 }, new byte[] { 0x81, 0x80, 0x80, 0x20 }, new byte[] { 0, 1 } })
+        foreach (var bad in new[] { new byte[] { 5, 16, 104 }, [5, 1, 0], [0x81, 0x80, 0x80, 0x20], [0, 1] })
         {
             rejected = false;
             try

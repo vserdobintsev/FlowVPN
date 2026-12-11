@@ -74,8 +74,7 @@ internal sealed partial class FluentWindow
             trayToggle.Image = engine.Running ? trayDisconnectImage : trayConnectImage;
             trayToggle.ToolTipText = engine.Running ? "Активный профиль: " + engine.ActiveProfile : "Выбран: " + (Profile?.Name ?? "нет профиля");
         }
-        if (trayStatus != null)
-            trayStatus.Text = Entry.Preview ? "Предпросмотр · VPN не запускается" : engine.Running ? (engine.Healthy ? "Подключено: " : "Нет связи: ") + engine.ActiveProfile : "Выбран: " + (Profile?.Name ?? "нет профиля");
+        trayStatus?.Text = Entry.Preview ? "Предпросмотр · VPN не запускается" : engine.Running ? (engine.Healthy ? "Подключено: " : "Нет связи: ") + engine.ActiveProfile : "Выбран: " + (Profile?.Name ?? "нет профиля");
         foreach (var (profileItem, item) in trayProfiles)
         {
             item.Checked = profileItem.Id == settings.SelectedProfileId;

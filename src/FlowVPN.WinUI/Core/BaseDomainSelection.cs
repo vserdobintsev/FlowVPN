@@ -41,13 +41,13 @@ public sealed class BaseDomainSelection
             category = "none";
         }
         if (extras.Count > MaxAdditionalCategories) throw new InvalidDataException($"Можно выбрать не больше {MaxAdditionalCategories} дополнительных категорий.");
-        return new(category, extras.Order(StringComparer.Ordinal).ToArray());
+        return new(category, [.. extras.Order(StringComparer.Ordinal)]);
     }
 
     public void ApplyTo(Settings settings)
     {
         settings.BaseDomainCategory = BaseCategory;
-        settings.AdditionalDomainCategories = AdditionalCategories.ToList();
+        settings.AdditionalDomainCategories = [.. AdditionalCategories];
     }
 
     public static string[] CanonicalCategories(IEnumerable<string> categories)
@@ -61,7 +61,7 @@ public sealed class BaseDomainSelection
             if (category == "none") throw new InvalidDataException("Пустая база не является категорией GeoSite.");
             result.Add(category);
         }
-        return result.Order(StringComparer.Ordinal).ToArray();
+        return [.. result.Order(StringComparer.Ordinal)];
     }
 
     public static string CategoryIdentity(IEnumerable<string> categories) => Store.Hash(string.Join("\n", CanonicalCategories(categories)));

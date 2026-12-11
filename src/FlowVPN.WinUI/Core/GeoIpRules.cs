@@ -104,7 +104,7 @@ internal static class GeoIpRules
             if (reader.TokenType != JsonTokenType.EndArray) throw Invalid();
         }
         if (reader.TokenType != JsonTokenType.EndObject || reader.Read() || cidrs.Count == 0) throw Invalid();
-        return cidrs.ToArray();
+        return [.. cidrs];
 
         void Add(ref Utf8JsonReader item)
         {

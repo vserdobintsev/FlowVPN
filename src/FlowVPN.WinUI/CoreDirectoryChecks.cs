@@ -1,5 +1,5 @@
-using Microsoft.Win32.SafeHandles;
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace FlowVPN;
 
@@ -17,8 +17,8 @@ internal static class CoreDirectoryChecks
             using (var writer = WriteHandle(directory))
                 check(writer.IsInvalid && Marshal.GetLastWin32Error() == 32,
                     "Core directory lease rejects concurrent GENERIC_WRITE with a Windows sharing violation");
-            using (var released = WriteHandle(directory))
-                check(!released.IsInvalid, "Core directory lease releases its Windows sharing guard after disposal");
+            using var released = WriteHandle(directory);
+            check(!released.IsInvalid, "Core directory lease releases its Windows sharing guard after disposal");
         }
         finally { Directory.Delete(directory); }
     }

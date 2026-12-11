@@ -114,8 +114,8 @@ internal sealed partial class FluentWindow
                 {
                     Name = name,
                     Inside = inside,
-                    X = point.X,
-                    Y = point.Y,
+                    point.X,
+                    point.Y,
                     Width = element.ActualWidth,
                     Height = element.ActualHeight
                 });
@@ -158,7 +158,7 @@ internal sealed partial class FluentWindow
             });
         File.WriteAllText(Path.Combine(folder, "catalog-checks.json"), JsonSerializer.Serialize(new
         {
-            Count = catalog.Count,
+            catalog.Count,
             Running = catalog.Count(a => a.Running),
             Known = known
         }, Store.JsonOptions));
@@ -168,7 +168,7 @@ internal sealed partial class FluentWindow
             var bytes = await AppIcons.Load(app);
             iconDiagnostics.Add(new
             {
-                Name = app.Name,
+                app.Name,
                 Exe = Path.GetFileName(app.Path),
                 Available = bytes != null,
                 Hash = bytes == null ? "" : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes))

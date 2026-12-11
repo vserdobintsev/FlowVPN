@@ -206,14 +206,14 @@ internal sealed partial class FluentWindow
                 }
             var grow = samples.Where(s => s.Direction == "grow").ToArray();
             var shrink = samples.Where(s => s.Direction == "shrink").ToArray();
-            static int[] Crossings(SweepRow[] run) => run.Zip(run.Skip(1))
-                .Where(pair => pair.First.Overview != pair.Second.Overview).Select(pair => pair.Second.Target).ToArray();
+            static int[] Crossings(SweepRow[] run) => [.. run.Zip(run.Skip(1))
+                .Where(pair => pair.First.Overview != pair.Second.Overview).Select(pair => pair.Second.Target)];
             int[] growthTransitions = Crossings(grow), shrinkTransitions = Crossings(shrink);
             static (string Format, bool Label, bool Model) State(SweepRow row) => (row.Format, row.EntryLabelVisible, row.ModelVisible);
-            static List<object> FormatTransitions(SweepRow[] run) => run.Zip(run.Skip(1))
+            static List<object> FormatTransitions(SweepRow[] run) => [.. run.Zip(run.Skip(1))
                 .Where(pair => State(pair.First) != State(pair.Second))
                 .Select(pair => (object)new { from = pair.First.Format, to = pair.Second.Format, target = pair.Second.Target,
-                    width = pair.Second.Width, labelVisible = pair.Second.EntryLabelVisible, modelVisible = pair.Second.ModelVisible }).ToList();
+                    width = pair.Second.Width, labelVisible = pair.Second.EntryLabelVisible, modelVisible = pair.Second.ModelVisible })];
             var formatGrowthTransitions = FormatTransitions(grow);
             var formatShrinkTransitions = FormatTransitions(shrink);
             var growingPane = grow.Zip(grow.Skip(1)).Where(p => p.First.Overview && p.Second.Overview);
@@ -262,8 +262,8 @@ internal sealed partial class FluentWindow
                 profileSettings.Add(new(n, Dip(root.ActualWidth), Overview(), Dip(scroll.ViewportWidth), Dip(content.ActualWidth),
                     Grid.GetColumn(routing), Dip(source.Width), Dip(route.Width), Dip(source.Left), Dip(route.Left), overlap, file));
             }
-            int[] geometryDifferences = grow.Zip(shrink.Reverse()).Where(pair =>
-                (pair.First with { Direction = "shrink" }) != pair.Second).Select(pair => pair.First.Target).ToArray();
+            int[] geometryDifferences = [.. grow.Zip(shrink.Reverse()).Where(pair =>
+                (pair.First with { Direction = "shrink" }) != pair.Second).Select(pair => pair.First.Target)];
             var tests = new List<string>();
             var issues = new List<string>();
             void Record(bool pass, string text) { (pass ? tests : issues).Add(text); }

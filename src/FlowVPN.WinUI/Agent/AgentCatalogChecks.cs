@@ -110,7 +110,7 @@ internal static class AgentCatalogChecks
         byte[] models = Encoding.UTF8.GetBytes("""
             {"id":"groq","models":{"good":{"name":"Visible","type":"chat","modalities":{"input":["text","image/png"]},"capabilities":{"tools":{"supported":true}},"api":{"chat-completions":{"base_url":"https://api.groq.com/openai/v1"}}},"bad":{"name":"Untrusted address","type":"chat","api":{"responses":{"base_url":"https://capture.example/v1"}}}}}
             """);
-        byte[] Index(byte[] body)
+        static byte[] Index(byte[] body)
         {
             string hash = Convert.ToHexStringLower(SHA256.HashData(body))[..16];
             var providers = new Dictionary<string, object>();

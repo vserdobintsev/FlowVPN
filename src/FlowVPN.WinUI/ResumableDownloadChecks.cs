@@ -1,7 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
-using System.Security.Cryptography;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 
 namespace FlowVPN;
 
@@ -39,7 +39,7 @@ internal static class ResumableDownloadChecks
     public static async Task Run(Action<bool, string> check)
     {
         var directory = Directory.CreateTempSubdirectory("FlowVPN-resume-checks-");
-        byte[] bytes = Enumerable.Range(0, 100).Select(i => (byte)i).ToArray();
+        byte[] bytes = [.. Enumerable.Range(0, 100).Select(i => (byte)i)];
         string hash = Convert.ToHexString(SHA256.HashData(bytes));
         Task<byte[]> Download(HttpClient client, string name, CancellationToken token = default, IProgress<TransferProgress>? progress = null) =>
             ResumableDownload.Download(client, "https://example.test/data", hash, 100, Path.Combine(directory.FullName, name), token, progress, exactBytes: 100);

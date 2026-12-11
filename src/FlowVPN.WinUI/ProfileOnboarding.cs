@@ -315,7 +315,7 @@ internal sealed partial class FluentWindow
             _ = LoadCatalogIcons([new(app.Id, image)], [app], token);
         }
         else
-            grid.Children.Add(ProfileGlyph(new VpnProfile { Icon = suggestion.Icon, Apps = suggestion.Apps.ToList() }, track: false, adaptToTheme: true));
+            grid.Children.Add(ProfileGlyph(new VpnProfile { Icon = suggestion.Icon, Apps = [.. suggestion.Apps] }, track: false, adaptToTheme: true));
         var title = new TextBlock { Text = suggestion.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(title, 1);
         grid.Children.Add(title);

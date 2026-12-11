@@ -104,7 +104,7 @@ internal sealed partial class FluentWindow
                 var traffic = engine.Traffic;
                 if (engine.ActiveProfileId != profile!.Id || traffic == null) { result = new { status = "no_current_sample" }; break; }
                 var now = TrafficNow;
-                var points = trafficHistory.Window(traffic.SessionId, now.AddMinutes(-minutes), now);
+                var points = Timeline.Window(traffic.SessionId, now.AddMinutes(-minutes), now);
                 var rates = points.Where(p => p.Available).ToArray();
                 long? totalsAge = traffic.HasTotals ? TrafficAge(traffic, totals: true) : null;
                 result = new { traffic.StartedAt, traffic.SampledAt, traffic.HasTotals, traffic.UploadedTotal, traffic.DownloadedTotal,
@@ -227,7 +227,7 @@ internal sealed partial class FluentWindow
         else
         {
             var original = profile.Apps;
-            profile.Apps = original.Select(a => a.Copy()).ToList();
+            profile.Apps = [.. original.Select(a => a.Copy())];
             try { ApplicationGroups.Add(profile, preset!.Rules.Select(r => r.Copy())); Store.Save(settings); }
             catch { profile.Apps = original; throw; }
         }

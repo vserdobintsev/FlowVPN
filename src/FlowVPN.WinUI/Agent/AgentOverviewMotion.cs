@@ -121,7 +121,7 @@ internal sealed partial class FluentWindow
         if (overviewMotionBatch == null) return;
         overviewMotionBatch = null;
         motion.AnimationsDisabled -= StopAgentOverviewMotion;
-        if (pendingOverviewFrame != null) pendingOverviewFrame.SizeChanged -= AnimateOverviewFrameSize;
+        pendingOverviewFrame?.SizeChanged -= AnimateOverviewFrameSize;
         pendingOverviewFrame = null;
         if (overviewFrameVisual != null)
         {

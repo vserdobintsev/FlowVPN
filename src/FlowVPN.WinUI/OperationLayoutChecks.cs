@@ -1,6 +1,6 @@
+using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using System.Text.Json;
 using Windows.Foundation;
 
 namespace FlowVPN;
@@ -20,7 +20,7 @@ internal sealed partial class FluentWindow
         var previousTheme = root.RequestedTheme;
         bool? previousMotion = motion.TestEnabled;
         motion.TestEnabled = false;
-        void Require(bool condition, string label) { if (!condition) throw new InvalidOperationException("Operation layout: " + label); }
+        static void Require(bool condition, string label) { if (!condition) throw new InvalidOperationException("Operation layout: " + label); }
         try
         {
             foreach (var spec in new[] { (Name: "status-desktop", Width: 1180, Height: 840, Theme: ElementTheme.Light), (Name: "status-compact", Width: 800, Height: 620, Theme: ElementTheme.Dark) })

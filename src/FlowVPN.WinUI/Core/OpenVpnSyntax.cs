@@ -102,7 +102,7 @@ internal static class OpenVpnSyntax
                 throw new InvalidDataException("Некорректные кавычки в OpenVPN-профиле.");
             tokens.Add(value.ToString());
         }
-        return tokens.ToArray();
+        return [.. tokens];
     }
     internal static string Network(string value) => value switch
     {

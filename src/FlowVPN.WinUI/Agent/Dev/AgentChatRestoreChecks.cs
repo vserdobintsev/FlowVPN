@@ -27,10 +27,10 @@ internal sealed partial class FluentWindow
             _ => ""
         };
         root.UpdateLayout();
-        return AgentView<StackPanel>("Transcript").Children.Select(row =>
+        return [.. AgentView<StackPanel>("Transcript").Children.Select(row =>
             string.Join("\n", VisualDescendants<TextBlock>(row).Select(label =>
                 label.Inlines.Count > 0 ? string.Concat(label.Inlines.Select(InlineText)) : label.Text)
-                .Where(text => text.Length > 0))).ToArray();
+                .Where(text => text.Length > 0)))];
     }
 
     static DateTime RestoreProcessStarted()

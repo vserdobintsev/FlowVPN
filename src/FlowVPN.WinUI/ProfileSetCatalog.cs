@@ -48,7 +48,7 @@ internal static class ProfileSetCatalog
         {
             var definition = preset.Definition;
             entries.Add(new("preset:" + definition.Id, QualifiedName(preset, map), definition.Description, definition.ProfileIcon,
-                Array.AsReadOnly(new[] { definition.Id }), available.Contains(definition.Id) ? 1 : 0));
+                Array.AsReadOnly([definition.Id]), available.Contains(definition.Id) ? 1 : 0));
         }
         return entries.AsReadOnly();
     }
@@ -65,7 +65,7 @@ internal static class ProfileSetCatalog
     public static IReadOnlyList<string> Evaluate(IReadOnlyCollection<ProfileSetEntry> entries, IEnumerable<string> selectedEntryIds,
         ProfileSetOperation operation, string? baseSetId = null)
     {
-        string[] selected = selectedEntryIds.Take(MaximumSets + MaximumMembers + 2).Distinct(StringComparer.Ordinal).ToArray();
+        string[] selected = [.. selectedEntryIds.Take(MaximumSets + MaximumMembers + 2).Distinct(StringComparer.Ordinal)];
         if (selected.Length < 2 || selected.Length > MaximumSets + MaximumMembers + 1)
             throw new InvalidDataException("Выберите не меньше двух различных наборов.");
         if (!Enum.IsDefined(operation))
@@ -98,7 +98,7 @@ internal static class ProfileSetCatalog
         var members = NormalizeMembers(presetIds, allowEmpty: false);
         string requestedName = ValidateName(name), requestedIcon = ValidateIcon(icon);
         var names = settings.ApplicationSets.Select(set => set.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var created = new ApplicationSet { Name = UniqueNames.Reserve(requestedName, names, MaximumNameLength), Icon = requestedIcon, PresetIds = members.ToList() };
+        var created = new ApplicationSet { Name = UniqueNames.Reserve(requestedName, names, MaximumNameLength), Icon = requestedIcon, PresetIds = [.. members] };
         settings.ApplicationSets.Add(created);
         return created;
     }

@@ -280,7 +280,7 @@ internal sealed partial class FluentWindow
             rows.Add(new(index, name, card.Selection.IsChecked == true, card.Card.IsExpanded,
                 !card.Card.IsExpanded || card.Card.Content is StackPanel { Children.Count: 1 }, card.Icon.Source != null, inner.Top));
         }
-        return new(scroll.VerticalOffset, outer.VerticalOffset, viewportHeight, realized, rows.ToArray());
+        return new(scroll.VerticalOffset, outer.VerticalOffset, viewportHeight, realized, [.. rows]);
     }
 
     static string AppCardBenchmarkName(int index) => $"Приложение {index + 1:000}";

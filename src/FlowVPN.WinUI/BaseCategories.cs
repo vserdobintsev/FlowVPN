@@ -1,8 +1,8 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Markup;
-using System.ComponentModel;
 
 namespace FlowVPN;
 
@@ -142,14 +142,19 @@ internal sealed partial class FluentWindow
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(group, "Группа доменных категорий");
         var count = new TextBlock { FontSize = 12, Opacity = .75 };
         var warning = new InfoBar { IsOpen = false, IsClosable = false, Severity = InfoBarSeverity.Warning };
-        var list = new ListView { SelectionMode = ListViewSelectionMode.None, HorizontalContentAlignment = HorizontalAlignment.Stretch, Height = Math.Clamp(root.ActualHeight - 454, 160, 380) };
-        list.ItemTemplate = (DataTemplate)XamlReader.Load("""
+        var list = new ListView
+        {
+            SelectionMode = ListViewSelectionMode.None,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Height = Math.Clamp(root.ActualHeight - 454, 160, 380),
+            ItemTemplate = (DataTemplate)XamlReader.Load("""
             <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
              <CheckBox IsChecked="{Binding Selected, Mode=TwoWay}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" MinHeight="48" AutomationProperties.Name="{Binding Name}" AutomationProperties.HelpText="{Binding SelectionHint}" Padding="0">
               <StackPanel Spacing="4" Margin="12,8,8,8"><TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"/><TextBlock Text="{Binding SelectionHint}" Visibility="{Binding HintVisibility}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/></StackPanel>
              </CheckBox>
             </DataTemplate>
-            """);
+            """)
+        };
         ContentDialog? modal = null;
         bool pickerClosed = false;
         CategoryChoice[] choices = [];
@@ -157,7 +162,7 @@ internal sealed partial class FluentWindow
         void Count()
         {
             count.Text = $"Выбрано: {selected.Count} из {BaseDomainSelection.MaxAdditionalCategories}. Изменения применяются на странице базы.";
-            if (modal != null) modal.PrimaryButtonText = selected.Count == 0 ? "Сохранить выбор" : $"Выбрать · {selected.Count}";
+            modal?.PrimaryButtonText = selected.Count == 0 ? "Сохранить выбор" : $"Выбрать · {selected.Count}";
         }
         bool Change(CategoryChoice choice, bool value)
         {
@@ -175,9 +180,9 @@ internal sealed partial class FluentWindow
                 DispatcherQueue.TryEnqueue(() => { if (!windowClosed && !pickerClosed) Filter(); });
             return true;
         }
-        choices = catalog.Where(c => !PrimaryDomainCategory(c.Id) && c.Id != "none" && c.Id != draft.BaseCategory).Concat(selected.Select(DomainCategories.Describe))
+        choices = [.. catalog.Where(c => !PrimaryDomainCategory(c.Id) && c.Id != "none" && c.Id != draft.BaseCategory).Concat(selected.Select(DomainCategories.Describe))
             .DistinctBy(c => c.Id).OrderByDescending(c => selected.Contains(c.Id)).ThenBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase)
-            .Select(c => new CategoryChoice(c, selected.Contains(c.Id), Change)).ToArray();
+            .Select(c => new CategoryChoice(c, selected.Contains(c.Id), Change))];
         void Filter()
         {
             string query = search.Text.Trim();

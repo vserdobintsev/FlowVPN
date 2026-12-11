@@ -299,6 +299,6 @@ internal static class LevelStore
             else
                 Log(b, map, budget);
         }
-        return map.Values.Where(e => e.Type == 1).Select(e => Decode(e.Value)).ToList();
+        return [.. map.Values.Where(e => e.Type == 1).Select(e => Decode(e.Value))];
     }
 }

@@ -43,7 +43,7 @@ internal sealed partial class FluentWindow
             RefreshUpdates();
         };
         HookSavedToggle("CheckUpdatesSwitch", () => settings.Updates.CheckWhileOpen, value => settings.Updates.CheckWhileOpen = value);
-        Hook("CheckAppUpdateButton", () => CheckAppUpdate(true));
+        Hook("CheckAppUpdateButton", CheckAppUpdate);
         Hook("PrepareUpdateButton", PrepareUpdate);
         Hook("CancelAppUpdateButton", () => { updateCancellation?.Cancel(); return Task.CompletedTask; });
         Hook("FinishUpdateButton", FinishUpdate);
@@ -132,7 +132,7 @@ internal sealed partial class FluentWindow
         Grid.SetColumn(C<StackPanel>("CoreVersionInfo"), sideBySide ? 1 : 0);
         Grid.SetRow(C<StackPanel>("CoreVersionInfo"), sideBySide ? 0 : 1);
     }
-    async Task CheckAppUpdate(bool manual)
+    async Task CheckAppUpdate()
     {
         var channel = Channel;
         if (checkingUpdate || stagingUpdate || channel == null || channel.FeedUrl.Length == 0 || channel.PackageName != updateIdentity.Name)
@@ -165,7 +165,7 @@ internal sealed partial class FluentWindow
             return;
         if (settings.Updates.LastCheckedUtc is DateTimeOffset at && settings.Updates.LastCheckedChannel == Channel?.Id && DateTimeOffset.UtcNow - at < TimeSpan.FromHours(8))
             return;
-        await CheckAppUpdate(false);
+        await CheckAppUpdate();
     }
     async Task PrepareUpdate()
     {

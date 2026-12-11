@@ -60,8 +60,7 @@ internal sealed partial class FluentWindow
             detection = CancellationTokenSource.CreateLinkedTokenSource(windowLifetime.Token);
             var token = detection.Token;
             string snapshot = input;
-            if (activeDialog != null)
-                activeDialog.IsPrimaryButtonEnabled = false;
+            activeDialog?.IsPrimaryButtonEnabled = false;
             try
             {
                 await Task.Delay(250, token);
@@ -77,8 +76,7 @@ internal sealed partial class FluentWindow
                     ConnectionInputKind.OutlineKey or ConnectionInputKind.ShadowsocksJson => "Формат распознан. Параметры будут проверены при добавлении; VPN сейчас не запускается.",
                     _ => "Вставьте ключ или полную конфигурацию. Если у вас только адрес, порт и пароль, откройте «Параметры сервера…»."
                 };
-                if (activeDialog != null)
-                    activeDialog.IsPrimaryButtonEnabled = kind != ConnectionInputKind.Unknown;
+                activeDialog?.IsPrimaryButtonEnabled = kind != ConnectionInputKind.Unknown;
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception)
@@ -325,7 +323,7 @@ internal sealed partial class FluentWindow
                 }
                 if (sources.Count == 0)
                     throw new InvalidDataException("Не удалось проверить файлы: " + string.Join(", ", failures.Take(8)) + ". Проверьте конфигурации и связанные сертификаты.");
-                return sources.ToArray();
+                return [.. sources];
             });
             if (result.Sources is { Length: > 0 } && !windowClosed)
                 await SaveConnections(result.Sources, unreadable.Concat(failures).ToArray());

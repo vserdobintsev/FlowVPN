@@ -316,7 +316,7 @@ internal sealed partial class FluentWindow
                 saveError.IsOpen = true;
                 return false;
             }
-            try { Store.SaveDomains(settings, profile, entries.Select(entry => entry.Host!).Distinct(StringComparer.OrdinalIgnoreCase).ToList()); }
+            try { Store.SaveDomains(settings, profile, [.. entries.Select(entry => entry.Host!).Distinct(StringComparer.OrdinalIgnoreCase)]); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
             {
                 saveError.Message = "Не удалось записать настройки. Изменения остались в редакторе. Повторите сохранение.";

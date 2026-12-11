@@ -6,8 +6,8 @@ internal static class ImportChecks
 {
     public static void Run(Action<bool, string> check)
     {
-        check(OpenVpnSyntax.Tokens("remote example.test 1194 # note").SequenceEqual(new[] { "remote", "example.test", "1194" }), "Inline comments do not turn a TCP remote into UDP");
-        check(OpenVpnSyntax.Tokens("ca \"C:\\\\Example App\\\\ca.pem\"").SequenceEqual(new[] { "ca", @"C:\Example App\ca.pem" }), "Quoted OpenVPN Windows paths decode doubled backslashes");
+        check(OpenVpnSyntax.Tokens("remote example.test 1194 # note").SequenceEqual(["remote", "example.test", "1194"]), "Inline comments do not turn a TCP remote into UDP");
+        check(OpenVpnSyntax.Tokens("ca \"C:\\\\Example App\\\\ca.pem\"").SequenceEqual(["ca", @"C:\Example App\ca.pem"]), "Quoted OpenVPN Windows paths decode doubled backslashes");
         check(OpenVpnSyntax.Tokens(@"ca Example\ App/ca.pem")[1] == "Example App/ca.pem", "Escaped whitespace remains in one OpenVPN argument");
         check(OpenVpnSyntax.Tokens("verify-x509-name 'CN=Example #1' subject ; note")[1] == "CN=Example #1", "Comment markers inside quoted certificate names are preserved");
         foreach (string line in new[] { "ca \"unterminated", "ca invalid\\q", "ca \"a\"b" })
@@ -58,7 +58,7 @@ internal static class ImportChecks
         var emptyPrefix = Importers.DynamicPayload(basicOutline.Replace("}", ",\"prefix\":\"\"}"));
         check(emptyPrefix.ConnectionJson == withoutPrefix.ConnectionJson && emptyPrefix.Fingerprint == withoutPrefix.Fingerprint &&
             JsonNode.Parse(emptyPrefix.ConnectionJson)!["prefix"] == null, "An exactly empty Outline prefix is a no-op and is never forwarded to the engine");
-        string Failure(string payload)
+        static string Failure(string payload)
         {
             try { Importers.DynamicPayload(payload); }
             catch (InvalidDataException error) { return error.Message; }

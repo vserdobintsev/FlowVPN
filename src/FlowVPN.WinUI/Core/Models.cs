@@ -215,7 +215,7 @@ public static class Store
             if (f.Length > 100000)
                 f.Seek(-100000, SeekOrigin.End);
             using var r = new StreamReader(f);
-            return r.ReadToEnd().Split('\n').TakeLast(count).ToArray();
+            return [.. r.ReadToEnd().Split('\n').TakeLast(count)];
         }
         catch { return []; }
     }

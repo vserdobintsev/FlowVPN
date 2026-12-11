@@ -50,7 +50,7 @@ internal static class AgentProviderChecks
     private static async Task StreamFramingAndImages()
     {
         // Includes '+' and '/', padding, and a remainder across several Base64 segments.
-        byte[] image = Enumerable.Repeat((byte)0xfb, 6200).ToArray();
+        byte[] image = [.. Enumerable.Repeat((byte)0xfb, 6200)];
         const string text = "кавычки \"\", эмодзи 🌍 и перенос\n";
         foreach (bool responses in new[] { false, true })
         foreach (string newline in new[] { "\r", "\n", "\r\n" })

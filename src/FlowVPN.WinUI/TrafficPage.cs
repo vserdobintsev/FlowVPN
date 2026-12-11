@@ -1,11 +1,11 @@
+using System.Diagnostics;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
-using Microsoft.UI.Windowing;
-using System.Diagnostics;
 using Windows.Foundation;
 using Windows.System;
 using ShapePath = Microsoft.UI.Xaml.Shapes.Path;
@@ -14,7 +14,7 @@ namespace FlowVPN;
 
 internal sealed partial class FluentWindow
 {
-    TrafficTimeline trafficHistory => engine.Timeline;
+    TrafficTimeline Timeline => engine.Timeline;
     readonly DispatcherTimer trafficTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     readonly Dictionary<string, TrafficGroupRow> trafficRows = new(StringComparer.OrdinalIgnoreCase);
     TrafficPoint[] trafficPlotPoints = [], pausedTrafficPoints = [];
@@ -29,7 +29,7 @@ internal sealed partial class FluentWindow
     bool? trafficPauseRendered;
     readonly record struct TrafficChartKey(string Session, bool Paused, TrafficPoint[]? FrozenPoints, int Minutes, double Width, double Height, long EndSecond);
     TrafficChartKey? renderedTrafficChart;
-    DateTimeOffset TrafficNow => trafficHistory.Now;
+    DateTimeOffset TrafficNow => Timeline.Now;
     bool TrafficVisible => trafficHooked && !windowClosed && page == 10 && AppWindow.IsVisible &&
         AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized };
 
@@ -40,7 +40,7 @@ internal sealed partial class FluentWindow
         public readonly TextBlock Name = new() { FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
         public readonly TextBlock Summary = new() { FontSize = 12, Opacity = .75, TextWrapping = TextWrapping.Wrap };
         public readonly StackPanel Connections = new() { Spacing = 10 };
-        public readonly Dictionary<(string Id, int Occurrence), TrafficConnectionRow> Items = new();
+        public readonly Dictionary<(string Id, int Occurrence), TrafficConnectionRow> Items = [];
     }
 
     sealed class TrafficConnectionRow
@@ -89,7 +89,7 @@ internal sealed partial class FluentWindow
                 pausedConnectionsAge = ConnectionAge(pausedConnections);
                 pausedControlError = engine.ControlError;
                 renderedConnections = null;
-                pausedTrafficPoints = trafficHistory.Copy();
+                pausedTrafficPoints = Timeline.Copy();
                 pausedTrafficEnd = TrafficNow;
                 trafficPaused = true;
             }
@@ -147,13 +147,13 @@ internal sealed partial class FluentWindow
             Interlocked.Exchange(ref trafficQueued, 0);
             if (windowClosed || !trafficHooked) return;
             CaptureTraffic();
-            if (trafficHistory.Count <= 1 || engine.Traffic == null) UpdateTrafficPage();
+            if (Timeline.Count <= 1 || engine.Traffic == null) UpdateTrafficPage();
         })) Interlocked.Exchange(ref trafficQueued, 0);
     }
 
     void CaptureTraffic()
     {
-        string session = trafficHistory.SessionId;
+        string session = Timeline.SessionId;
         if (session == displayedTrafficSession) return;
         displayedTrafficSession = session;
         ResumeTraffic();
@@ -163,7 +163,7 @@ internal sealed partial class FluentWindow
         trafficPlotPoints = [];
     }
 
-    long TrafficAge(CoreTrafficSnapshot snapshot, bool totals = false) => trafficHistory.Age(snapshot, totals);
+    long TrafficAge(CoreTrafficSnapshot snapshot, bool totals = false) => Timeline.Age(snapshot, totals);
 
     bool FreshTraffic(CoreTrafficSnapshot snapshot) => snapshot.HasSample && TrafficAge(snapshot) <= 3000 &&
         double.IsFinite(snapshot.UploadedPerSecond) && double.IsFinite(snapshot.DownloadedPerSecond) && snapshot.UploadedPerSecond >= 0 && snapshot.DownloadedPerSecond >= 0;
@@ -251,7 +251,7 @@ internal sealed partial class FluentWindow
         if (width <= 0 || height <= 0) return;
         int minutes = C<ComboBox>("TrafficRange").SelectedIndex switch { 0 => 1, 2 => 15, _ => 5 };
         var end = trafficPaused ? pausedTrafficEnd : TrafficNow;
-        var key = new TrafficChartKey(trafficHistory.SessionId, trafficPaused, trafficPaused ? pausedTrafficPoints : null,
+        var key = new TrafficChartKey(Timeline.SessionId, trafficPaused, trafficPaused ? pausedTrafficPoints : null,
             minutes, width, height, end.UtcTicks / TimeSpan.TicksPerSecond);
         if (renderedTrafficChart == key) return;
         renderedTrafficChart = key;
@@ -259,7 +259,7 @@ internal sealed partial class FluentWindow
         trafficPlotStart = trafficPlotEnd.AddMinutes(-minutes);
         DateTimeOffset? hovered = trafficHoverIndex >= 0 && trafficHoverIndex < trafficPlotPoints.Length ? trafficPlotPoints[trafficHoverIndex].At : null;
         trafficPlotPoints = trafficPaused ? TrafficHistory.Window(pausedTrafficPoints, trafficPlotStart, trafficPlotEnd) :
-            trafficHistory.Window(key.Session, trafficPlotStart, trafficPlotEnd);
+            Timeline.Window(key.Session, trafficPlotStart, trafficPlotEnd);
         double maximum = 1024;
         foreach (var point in trafficPlotPoints)
             if (point.Available) maximum = Math.Max(maximum, Math.Max(point.Uploaded!.Value, point.Downloaded!.Value));
@@ -269,7 +269,7 @@ internal sealed partial class FluentWindow
         C<TextBlock>("TrafficAxisEnd").Text = trafficPaused ? trafficPlotEnd.ToLocalTime().ToString("HH:mm:ss") : "Сейчас";
         bool hasValues = trafficPlotPoints.Any(p => p.Available);
         C<TextBlock>("TrafficChartHint").Visibility = hasValues ? Visibility.Collapsed : Visibility.Visible;
-        C<TextBlock>("TrafficChartHint").Text = trafficHistory.Count == 0 ? "Ожидаем измерения…" : "В этом интервале нет измерений";
+        C<TextBlock>("TrafficChartHint").Text = Timeline.Count == 0 ? "Ожидаем измерения…" : "В этом интервале нет измерений";
         (PathGeometry down, PathGeometry downFill) = TrafficGeometry(trafficPlotPoints, false, width, height, scale);
         (PathGeometry up, PathGeometry upFill) = TrafficGeometry(trafficPlotPoints, true, width, height, scale);
         C<ShapePath>("TrafficDownloadLine").Data = down;

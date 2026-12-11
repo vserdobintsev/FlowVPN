@@ -91,7 +91,7 @@ internal sealed partial class FluentWindow
         if (!agentContextNeedsReview && agentTurns.Count == 0 && agentQueue.Count == 0 &&
             (contextAccount == null || (agentAttachments.Count == 0 && string.IsNullOrWhiteSpace(AgentView<TextBox>("Input").Text))))
         { commitChoice(); contextAccount = next; return true; }
-        string From(AgentAccount a) => a.Name + " (" + new Uri(a.BaseUrl).Host + ")";
+        static string From(AgentAccount a) => a.Name + " (" + new Uri(a.BaseUrl).Host + ")";
         var panel = new StackPanel { Spacing = 8 };
         panel.Children.Add(AgentLabel("Новое подключение — " + From(next) + ". Прежняя история остаётся на этом устройстве. Проверьте очередь и вложения перед отправкой."));
         var summary = new TextBox { Header = "Сводка для нового подключения (по желанию)", AcceptsReturn = true, MaxLength = 2400,
@@ -412,7 +412,7 @@ internal sealed partial class FluentWindow
             options.Add(("Добавить подключение", () => OpenAgentAccountsAsync(fromAgentChat: true)));
             if (agentFailureKind is AgentProviderError.Quota or AgentProviderError.RateLimit && agentWake == null) options.Add(("Подождать", WaitForAgentLimit));
             if (agentWake != null) options.Add(("Отменить ожидание", () => { CancelAgentWake(); agentStatus = "Очередь приостановлена."; RenderAgentControls(); return Task.CompletedTask; }));
-            var more = new Button { Content = "Ещё", Flyout = Menu(true, options.ToArray()) };
+            var more = new Button { Content = "Ещё", Flyout = Menu(true, [.. options]) };
             AutomationProperties.SetName(more, "Другие действия с очередью");
             recovery.Children.Add(more);
         }

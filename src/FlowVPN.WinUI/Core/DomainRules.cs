@@ -34,18 +34,18 @@ public sealed class DomainCoverage
         var exact = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var uniqueKeywords = new HashSet<string>(StringComparer.Ordinal);
         var uniqueExpressions = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var term in terms)
+        foreach (var (kind, value) in terms)
         {
             token.ThrowIfCancellationRequested();
-            switch (term.Kind)
+            switch (kind)
             {
-                case DomainTermKind.Suffix: suffixes.Add(Normalize(term.Value)); break;
-                case DomainTermKind.Exact: exact.Add(Normalize(term.Value)); break;
-                case DomainTermKind.Keyword: uniqueKeywords.Add(term.Value); break;
-                case DomainTermKind.Regex: uniqueExpressions.Add(term.Value); break;
+                case DomainTermKind.Suffix: suffixes.Add(Normalize(value)); break;
+                case DomainTermKind.Exact: exact.Add(Normalize(value)); break;
+                case DomainTermKind.Keyword: uniqueKeywords.Add(value); break;
+                case DomainTermKind.Regex: uniqueExpressions.Add(value); break;
             }
         }
-        keywords = uniqueKeywords.ToArray();
+        keywords = [.. uniqueKeywords];
         Count = suffixes.Count + exact.Count + keywords.Length + uniqueExpressions.Count;
     }
     public static string Normalize(string domain)

@@ -443,10 +443,10 @@ internal sealed partial class FluentWindow : Window
                 grid.Width = compact ? 40 : double.NaN;
             }
         }
-        foreach (var pair in profileLabels)
+        foreach (var (normalLabel, compactLabel) in profileLabels)
         {
-            pair.Normal.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-            pair.Compact.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+            normalLabel.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+            compactLabel.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
         }
         mainArea.Padding = new Thickness(contentInset, 20, contentInset + shortcutSpace, 14);
         ArrangeAgentShortcut(shortcutSpace, contentInset);

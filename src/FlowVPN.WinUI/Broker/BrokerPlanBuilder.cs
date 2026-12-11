@@ -21,12 +21,12 @@ internal static class BrokerPlanBuilder
             ConnectionJson = source.ConnectionJson,
             LocalTransport = transport,
             Mode = profile.Mode,
-            ProcessPatterns = profile.Apps.Select(a => a.Pattern).Distinct(StringComparer.Ordinal).ToArray(),
+            ProcessPatterns = [.. profile.Apps.Select(a => a.Pattern).Distinct(StringComparer.Ordinal)],
             BaseEnabled = settings.BaseRulesEnabled
         };
         // Capture editable values before yielding; a profile can be edited while rules are prepared.
         var categories = plan.BaseEnabled ? BaseDomainSelection.From(settings).Categories : Array.Empty<string>();
-        string[] domains = profile.Domains.ToArray();
+        string[] domains = [.. profile.Domains];
         return await Task.Run(() => PrepareRules(plan, categories, domains, token), token).ConfigureAwait(false);
     }
 
@@ -44,7 +44,7 @@ internal static class BrokerPlanBuilder
                 (plan.BaseDomains, coverage) = ReadDomainRules(data, token);
             }
         }
-        plan.Domains = DomainCoverage.Effective(domains, coverage, token).ToArray();
+        plan.Domains = [.. DomainCoverage.Effective(domains, coverage, token)];
         token.ThrowIfCancellationRequested();
         return plan;
     }
@@ -91,7 +91,7 @@ internal static class BrokerPlanBuilder
         }
         if (exact.Count + suffix.Count + keywords.Count + expressions.Count == 0)
             throw new InvalidDataException("Пустая доменная база.");
-        var result = new BrokerDomainRules { Domain = exact.ToArray(), Suffix = suffix.ToArray(), Keyword = keywords.ToArray(), Regex = expressions.ToArray() };
+        var result = new BrokerDomainRules { Domain = [.. exact], Suffix = [.. suffix], Keyword = [.. keywords], Regex = [.. expressions] };
         return (result, new DomainCoverage(suffix, result.Keyword, exact.Count + expressions.Count));
     }
     internal static async Task<byte[]> ReadBounded(string path, int limit, CancellationToken token)

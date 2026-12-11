@@ -443,7 +443,7 @@ internal static class BrokerHost
         {
             lock (gate)
             {
-                string[] result = dropped == 0 ? lines.ToArray() : ["Пропущено старых строк журнала: " + dropped, .. lines];
+                string[] result = dropped == 0 ? [.. lines] : ["Пропущено старых строк журнала: " + dropped, .. lines];
                 lines.Clear(); dropped = 0;
                 return result;
             }

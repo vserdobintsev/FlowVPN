@@ -98,8 +98,9 @@ internal static class OnboardingChecks
             "Equivalent suggestions on another source receive distinct sidebar names");
 
         var scoped = SettingsWithSources();
-        scoped.Profiles.Add(new() { SourceId = "second", Mode = "exclude", Apps = firstChoice.Apps.Select(a => a.Copy()).ToList() });
-        scoped.Profiles.Add(new() { SourceId = "second", Apps = firstChoice.Apps.Select(a => a.Copy()).ToList(), Domains = ["example.org"] });
+        scoped.Profiles.Add(new() { SourceId = "second", Mode = "exclude", Apps = [.. firstChoice.Apps.Select(a => a.Copy())]
+        });
+        scoped.Profiles.Add(new() { SourceId = "second", Apps = [.. firstChoice.Apps.Select(a => a.Copy())], Domains = ["example.org"] });
         check(PresetProfileFactory.CreateSelected(scoped, "second", ["preset:alpha"], catalog).Added == 1,
             "Different routing modes or additional domains do not suppress a requested profile");
         var disappeared = PresetProfileFactory.CreateSelected(SettingsWithSources(), "first", ["preset:alpha", combined.Id], [second]);

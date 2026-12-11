@@ -82,7 +82,7 @@ internal sealed partial class FluentWindow
             bool hasAccount = Current() != null;
             search.IsEnabled = models.IsEnabled = hasAccount;
             refresh.IsEnabled = hasAccount && !fetching;
-            if (picker != null) picker.IsPrimaryButtonEnabled = hasAccount && id.Length != 0;
+            picker?.IsPrimaryButtonEnabled = hasAccount && id.Length != 0;
             models.ItemsSource = available.Where(m => m.Id.Contains(id, StringComparison.OrdinalIgnoreCase) ||
                 m.Name.Contains(id, StringComparison.OrdinalIgnoreCase)).DistinctBy(m => m.Id).Take(80).ToArray();
             var match = available.FirstOrDefault(m => m.Id == id);

@@ -19,7 +19,7 @@ internal static class BrokerConfig
     // without allocating a separate JsonValue for each rule.
     public static byte[] EncodeForCore(BrokerPlan plan, Uplink uplink, int proxyPort, CoreControl control, ProxyAccess access) =>
         JsonSerializer.SerializeToUtf8Bytes(Build(plan, uplink, proxyPort, control, access,
-            static values => JsonValue.Create(values as string[] ?? values.ToArray())!));
+            static values => JsonValue.Create(values as string[] ?? [.. values])!));
 
     static JsonObject Build(BrokerPlan plan, Uplink uplink, int proxyPort, CoreControl control, ProxyAccess access,
         Func<IEnumerable<string>, JsonNode> createRuleArray)

@@ -14,7 +14,7 @@ internal sealed partial class FluentWindow
         Icon IDs and their meanings:
 
         """ + AgentChatIcons.Choices;
-    readonly Dictionary<string, (string Account, CancellationTokenSource Cancel)> conversationMetadata = new();
+    readonly Dictionary<string, (string Account, CancellationTokenSource Cancel)> conversationMetadata = [];
 
     static string FallbackConversationTitle(string prompt)
     {
@@ -135,6 +135,7 @@ internal sealed partial class FluentWindow
 
     void CancelAgentConversationMetadata(string accountId)
     {
-        foreach (var work in conversationMetadata.Values.Where(w => w.Account == accountId).ToArray()) work.Cancel.Cancel();
+        foreach (var (_, cancellation) in conversationMetadata.Values.Where(w => w.Account == accountId).ToArray())
+            cancellation.Cancel();
     }
 }

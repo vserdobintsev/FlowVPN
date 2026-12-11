@@ -71,7 +71,7 @@ internal sealed partial class FluentWindow
             Version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(),
             Passed = passed.Count,
             ProfilesValidated = validatedProfiles,
-            Preview = Entry.Preview,
+            Entry.Preview,
             TUNStarted = engine.Running,
             Tests = passed
         }, Store.JsonOptions));

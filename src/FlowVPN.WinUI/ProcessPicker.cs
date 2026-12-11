@@ -8,9 +8,7 @@ internal sealed partial class FluentWindow
 {
     async Task PickProcesses()
     {
-        var profile = Profile;
-        if (profile == null)
-            throw new InvalidOperationException("Создайте профиль.");
+        var profile = Profile ?? throw new InvalidOperationException("Создайте профиль.");
         if (dialogOpen)
             return;
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(windowLifetime.Token);
@@ -111,7 +109,7 @@ internal sealed partial class FluentWindow
             if (hiddenSelection > 0)
                 status.Text += $"\nВыбрано вне текущего списка: {hiddenSelection}";
             ToolTipService.SetToolTip(status, $"Проверено процессов: {inventory.Inspected}. Недоступных или завершившихся: {inventory.Unavailable}.\nКатегория определяется по наличию окна и расположению файла.");
-            _ = LoadCatalogIcons(images.ToArray(), visible.Select(a => a.App).ToList(), iconBatch.Token);
+            _ = LoadCatalogIcons([.. images], [.. visible.Select(a => a.App)], iconBatch.Token);
             UpdateCount();
         }
         async Task Refresh()
@@ -277,8 +275,8 @@ internal sealed partial class FluentWindow
                 return;
             changing = true;
             selection.SetApplication(app, check.IsChecked == true);
-            foreach (var component in components)
-                component.Check.IsChecked = selection.Existing(component.Rule) || selection.Contains(app, component.Rule);
+            foreach (var (rule, componentCheck) in components)
+                componentCheck.IsChecked = selection.Existing(rule) || selection.Contains(app, rule);
             check.IsChecked = existing || selection.Selected(app) > 0;
             changing = false;
             updateCount();

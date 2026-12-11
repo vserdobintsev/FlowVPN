@@ -89,8 +89,8 @@ internal static class DomainRuleChecks
             Kind = source.Kind,
             ConnectionJson = source.ConnectionJson,
             Mode = profile.Mode,
-            Domains = DomainCoverage.Effective(profile.Domains, null).ToArray(),
-            ProcessPatterns = profile.Apps.Select(app => app.Pattern).ToArray()
+            Domains = [.. DomainCoverage.Effective(profile.Domains, null)],
+            ProcessPatterns = [.. profile.Apps.Select(app => app.Pattern)]
         }, new("test", "127.0.0.1"), 12346, control, new ProxyAccess());
         var config = Build();
         var users = config["inbounds"]![1]!["users"]!.AsArray();

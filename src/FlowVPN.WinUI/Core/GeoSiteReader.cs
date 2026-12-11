@@ -118,7 +118,7 @@ public static class GeoSiteReader
         }
         if (categories.Count == 0 || !wanted.IsSubsetOf(categories))
             throw new InvalidDataException("Выбранной категории нет в каталоге GeoSite.");
-        return categories.OrderBy(c => c, StringComparer.Ordinal).ToArray();
+        return [.. categories.OrderBy(c => c, StringComparer.Ordinal)];
     }
 
     // Nested protobuf messages are offsets, including when a category name follows its domains.
@@ -146,8 +146,8 @@ public static class GeoSiteReader
         readonly StreamWindow? window = window;
         readonly int end = end;
         int position = start;
-        public bool End => position == end;
-        ReadOnlySpan<byte> Slice(int offset, int count) =>
+        public readonly bool End => position == end;
+        readonly ReadOnlySpan<byte> Slice(int offset, int count) =>
             window == null ? data.Slice(offset, count) : window.Slice(offset, count);
         public ulong Number()
         {

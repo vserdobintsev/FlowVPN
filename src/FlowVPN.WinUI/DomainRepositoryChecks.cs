@@ -256,9 +256,9 @@ internal static class DomainRepositoryChecks
         int count = terms.Write(output, 1024, default);
         var bytes = output.ToArray();
         var (rules, brokerIndex) = BrokerPlanBuilder.ReadDomainRules(bytes, default);
-        check(!bytes.Contains((byte)'\n') && rules.Suffix.SequenceEqual(new[] { "parent.example" })
-            && rules.Domain.SequenceEqual(new[] { "api.other.example" }) && rules.Keyword.SequenceEqual(new[] { "Other" })
-            && rules.Regex.SequenceEqual(new[] { "^mail$" }) && count == 4 && brokerIndex.Count == 4,
+        check(!bytes.Contains((byte)'\n') && rules.Suffix.SequenceEqual(["parent.example"])
+            && rules.Domain.SequenceEqual(["api.other.example"]) && rules.Keyword.SequenceEqual(["Other"])
+            && rules.Regex.SequenceEqual(["^mail$"]) && count == 4 && brokerIndex.Count == 4,
             "Compact publication preserves route semantics, typed exact hosts and the same count as the broker");
         bool tooLarge = false;
         try { terms.Write(Stream.Null, bytes.Length - 1, default); }
@@ -284,7 +284,7 @@ internal static class DomainRepositoryChecks
         using var root = new MemoryStream();
         using var entry = new MemoryStream();
         using var domain = new MemoryStream();
-        string keyword = new string('я', 16000);
+        string keyword = new('я', 16000);
         Field(domain, 18, Encoding.UTF8.GetBytes(keyword));
         Field(entry, 26, new byte[63000]); // Unknown field; string crosses the first window.
         Field(entry, 18, domain.ToArray());

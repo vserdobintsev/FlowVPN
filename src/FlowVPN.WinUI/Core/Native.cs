@@ -26,8 +26,7 @@ public static class Native
         try
         {
             Marshal.Copy(bytes, 0, b.data, bytes.Length);
-            Blob result;
-            bool ok = protect ? CryptProtectData(ref b, "FlowVPN", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 1, out result) : CryptUnprotectData(ref b, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 1, out result);
+            bool ok = protect ? CryptProtectData(ref b, "FlowVPN", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 1, out Blob result) : CryptUnprotectData(ref b, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 1, out result);
             if (!ok)
                 throw new Win32Exception(Marshal.GetLastWin32Error());
             try

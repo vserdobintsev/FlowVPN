@@ -34,7 +34,7 @@ internal static class PerformanceChecks
         ApplicationGroups.Add(new VpnProfile(), [AppRule.File(@"D:\Warmup\app.exe")]);
         foreach (int size in new[] { 1000, 10000 })
         {
-            var profile = new VpnProfile { Apps = Enumerable.Range(0, size).Select(i => AppRule.File($@"D:\App{i}\app.exe")).ToList() };
+            var profile = new VpnProfile { Apps = [.. Enumerable.Range(0, size).Select(i => AppRule.File($@"D:\App{i}\app.exe"))] };
             var input = Enumerable.Range(size / 2, size).Select(i => AppRule.File($@"D:\App{i}\app.exe")).ToArray();
             long before = GC.GetAllocatedBytesForCurrentThread();
             var timer = Stopwatch.StartNew();
@@ -70,7 +70,7 @@ internal static class PerformanceChecks
         {
             rules = new[] { new { domain_suffix = Enumerable.Range(0, 100000).Select(i => $"site{i}.example") } }
         });
-        object MeasureIndex(string parser, Func<DomainCoverage> read)
+        static object MeasureIndex(string parser, Func<DomainCoverage> read)
         {
             long before = GC.GetAllocatedBytesForCurrentThread();
             var elapsed = Stopwatch.StartNew();
@@ -88,7 +88,7 @@ internal static class PerformanceChecks
         Store.Atomic(Path.Combine(Store.Data, "performance-checks.json"), JsonSerializer.SerializeToUtf8Bytes(new
         {
             Runtime = Environment.Version.ToString(),
-            ProcessorCount = Environment.ProcessorCount,
+            Environment.ProcessorCount,
             Results = results,
             DomainIndex = indexReads,
             ApplicationRules = appResults,

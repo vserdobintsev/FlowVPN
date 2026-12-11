@@ -8,9 +8,7 @@ internal sealed partial class FluentWindow
 {
     async Task PickApplications()
     {
-        var profile = Profile;
-        if (profile == null)
-            throw new Exception("Создайте профиль.");
+        var profile = Profile ?? throw new Exception("Создайте профиль.");
         if (dialogOpen)
             return;
         C<Button>("AddApp").IsEnabled = false;
@@ -239,8 +237,8 @@ internal sealed partial class FluentWindow
                         return;
                     changing = true;
                     selection.SetApplication(app, checkbox.IsChecked == true);
-                    foreach (var component in componentChecks)
-                        component.Check.IsChecked = selection.Existing(component.Rule) || selection.Contains(app, component.Rule);
+                    foreach (var (rule, componentCheck) in componentChecks)
+                        componentCheck.IsChecked = selection.Existing(rule) || selection.Contains(app, rule);
                     checkbox.IsChecked = existing || selection.Selected(app) > 0;
                     changing = false;
                     UpdateCount();
@@ -292,7 +290,7 @@ internal sealed partial class FluentWindow
             iconBatch?.Cancel();
             iconBatch?.Dispose();
             iconBatch = CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
-            _ = LoadCatalogIcons(imageRows.ToArray(), visible, iconBatch.Token);
+            _ = LoadCatalogIcons([.. imageRows], visible, iconBatch.Token);
         }
         back.Click += (_, _) => { browser.Back(); query.Text = ""; Fill(); motion.Enter(list, backwards: true, horizontal: true); };
         HookPickerSearch(query, searchDelay, Fill, cancel.Token);
