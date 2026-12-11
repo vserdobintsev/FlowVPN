@@ -10,7 +10,8 @@ internal static class CoreTrafficChecks
         var passed = new List<string>();
         void Check(bool condition, string label)
         {
-            if (!condition) throw new InvalidOperationException(label);
+            if (!condition)
+                throw new InvalidOperationException(label);
             passed.Add(label);
         }
         static CoreTrafficDelta Parse(string json) => CoreTrafficMonitor.ParseFrame(Encoding.UTF8.GetBytes(json));
@@ -25,7 +26,10 @@ internal static class CoreTrafficChecks
         })
         {
             bool rejected = false;
-            try { _ = Parse(invalid); }
+            try
+            {
+                _ = Parse(invalid);
+            }
             catch (Exception error) when (error is InvalidDataException or JsonException) { rejected = true; }
             Check(rejected, "Traffic parser rejects malformed or ambiguous frame " + passed.Count);
         }
@@ -34,14 +38,20 @@ internal static class CoreTrafficChecks
         using (var fragmented = new FragmentedStream(Encoding.UTF8.GetBytes("{\"up\":1,\"down\":2}\n{\"up\":3,\"down\":4}\n")))
         {
             bool ended = false;
-            try { await CoreTrafficMonitor.ReadFrames(fragmented, frames.Add, CancellationToken.None); }
+            try
+            {
+                await CoreTrafficMonitor.ReadFrames(fragmented, frames.Add, CancellationToken.None);
+            }
             catch (EndOfStreamException) { ended = true; }
             Check(ended && frames.SequenceEqual(new[] { new CoreTrafficDelta(1, 2), new CoreTrafficDelta(3, 4) }), "Fragmented NDJSON frames parse independently and EOF is a stream gap");
         }
         using (var oversized = new MemoryStream(new byte[257]))
         {
             bool rejected = false;
-            try { await CoreTrafficMonitor.ReadFrames(oversized, _ => { }, CancellationToken.None); }
+            try
+            {
+                await CoreTrafficMonitor.ReadFrames(oversized, _ => { }, CancellationToken.None);
+            }
             catch (InvalidDataException) { rejected = true; }
             Check(rejected, "An unterminated traffic frame is bounded to 256 bytes");
         }
@@ -51,7 +61,10 @@ internal static class CoreTrafficChecks
             Task reading = CoreTrafficMonitor.ReadFrames(blocked, _ => { }, cancellation.Token);
             cancellation.Cancel();
             bool cancelled = false;
-            try { await reading; }
+            try
+            {
+                await reading;
+            }
             catch (OperationCanceledException) { cancelled = true; }
             Check(cancelled, "Traffic read cancellation owns and completes its pending read");
         }
@@ -124,10 +137,14 @@ internal static class CoreTrafficChecks
 
         var metadata = CoreControl.ParseSnapshot("{\"uploadTotal\":1,\"downloadTotal\":2,\"connections\":[{\"id\":\"" + Guid.NewGuid() + "\",\"metadata\":{\"destinationIP\":\"127.0.0.1\"}}]}", "test");
         Check(metadata.Connections.Single().DestinationIp == "127.0.0.1", "Connection snapshots preserve the destination address independently of hostname");
-        Check(metadata.TotalConnectionCount == 1 && (metadata with { Connections = [] }).TotalConnectionCount == 1, "IPC detail truncation preserves the authoritative active-connection count");
+        Check(metadata.TotalConnectionCount == 1 && (metadata with
+        {
+            Connections = []
+        }).TotalConnectionCount == 1, "IPC detail truncation preserves the authoritative active-connection count");
         var many = CoreControl.ParseSnapshot(JsonSerializer.Serialize(new
         {
-            uploadTotal = 1, downloadTotal = 2,
+            uploadTotal = 1,
+            downloadTotal = 2,
             connections = Enumerable.Range(0, 300).Select(_ => new { id = Guid.NewGuid(), metadata = new { host = new string('a', 400) } }).ToArray()
         }), "test");
         Check(many.TotalConnectionCount == 300 && many.Connections.Count == 256 && many.Connections.All(c => c.Host.Length == 253),
@@ -135,26 +152,38 @@ internal static class CoreTrafficChecks
         foreach (string invalid in new[] { "{}", "{\"uploadTotal\":-1,\"downloadTotal\":0}", "{\"uploadTotal\":9223372036854775808,\"downloadTotal\":0}" })
         {
             bool rejected = false;
-            try { _ = CoreControl.ParseSnapshot(invalid, "test"); }
+            try
+            {
+                _ = CoreControl.ParseSnapshot(invalid, "test");
+            }
             catch (InvalidDataException) { rejected = true; }
             Check(rejected, "Authoritative connection totals reject missing, negative or overflowing values " + passed.Count);
         }
         BrokerHost.ValidateRequest(new BrokerRequest { Command = "traffic" }, alreadyStarted: true);
         bool beforeStartRejected = false;
-        try { BrokerHost.ValidateRequest(new BrokerRequest { Command = "traffic" }, alreadyStarted: false); }
+        try
+        {
+            BrokerHost.ValidateRequest(new BrokerRequest { Command = "traffic" }, alreadyStarted: false);
+        }
         catch (InvalidDataException) { beforeStartRejected = true; }
         Check(beforeStartRejected, "Traffic IPC is read-only and only available after a core session starts");
 
         Store.Atomic(Path.Combine(Store.Data, "core-traffic-checks.json"), JsonSerializer.SerializeToUtf8Bytes(new
         {
-            Passed = passed.Count, Tests = passed, UsesTun = false, ExternalTraffic = false
+            Passed = passed.Count,
+            Tests = passed,
+            UsesTun = false,
+            ExternalTraffic = false
         }, Store.JsonOptions));
     }
 
     sealed class ManualClock : TimeProvider
     {
         long ticks;
-        public TimeSpan WallOffset { get; set; }
+        public TimeSpan WallOffset
+        {
+            get; set;
+        }
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
         public override long GetTimestamp() => ticks;
         public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch.AddTicks(ticks) + WallOffset;

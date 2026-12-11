@@ -27,7 +27,8 @@ internal sealed partial class FluentWindow
     // Deliver a real Windows key pair only to this fixture's focus HWND. Never use global keyboard injection.
     void PostAgentLabEscape()
     {
-        if (!Entry.AgentLabVerify || !Entry.Preview) throw new InvalidOperationException("Expected an isolated test window.");
+        if (!Entry.AgentLabVerify || !Entry.Preview)
+            throw new InvalidOperationException("Expected an isolated test window.");
         var window = WinRT.Interop.WindowNative.GetWindowHandle(this);
         var focused = AgentLabKeys.GetFocus();
         if (focused == 0 || focused != window && !AgentLabKeys.IsChild(window, focused))
@@ -43,7 +44,11 @@ internal sealed partial class FluentWindow
             throw new InvalidOperationException("Model dialog checks require the isolated chat.");
         var presenter = AppWindow.Presenter as OverlappedPresenter;
         bool maximized = presenter?.State == OverlappedPresenterState.Maximized;
-        if (maximized) { presenter!.Restore(); await Task.Delay(200); }
+        if (maximized)
+        {
+            presenter!.Restore();
+            await Task.Delay(200);
+        }
         var originalSize = AppWindow.Size;
         double scale = root.XamlRoot.RasterizationScale;
         int chrome = originalSize.Width - (int)Math.Round(root.ActualWidth * scale);
@@ -62,7 +67,14 @@ internal sealed partial class FluentWindow
         async Task WaitFor(Func<bool> ready, string step)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
-            try { while (!ready()) { root.UpdateLayout(); await Task.Delay(18, timeout.Token); } }
+            try
+            {
+                while (!ready())
+                {
+                    root.UpdateLayout();
+                    await Task.Delay(18, timeout.Token);
+                }
+            }
             catch (OperationCanceledException)
             {
                 var focus = FocusManager.GetFocusedElement(root.XamlRoot) as FrameworkElement;
@@ -75,7 +87,9 @@ internal sealed partial class FluentWindow
         {
             AppWindow.Resize(new((int)Math.Round(width * scale) + chrome, originalSize.Height));
             await WaitFor(() => Math.Abs(root.ActualWidth - width) < 2, $"resize window to {width} DIP");
-            root.UpdateLayout(); Responsive(); root.UpdateLayout();
+            root.UpdateLayout();
+            Responsive();
+            root.UpdateLayout();
         }
         static void Press(Button button) =>
             ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke();
@@ -84,7 +98,8 @@ internal sealed partial class FluentWindow
         bool FocusWithin(DependencyObject element)
         {
             for (var current = FocusManager.GetFocusedElement(root.XamlRoot) as DependencyObject; current != null; current = VisualTreeHelper.GetParent(current))
-                if (ReferenceEquals(current, element)) return true;
+                if (ReferenceEquals(current, element))
+                    return true;
             return false;
         }
         async Task<ContentDialog> Open()
@@ -153,9 +168,11 @@ internal sealed partial class FluentWindow
             Picker()?.Hide();
             editor.Text = savedInput;
             AppWindow.Resize(originalSize);
-            if (maximized) presenter!.Maximize();
+            if (maximized)
+                presenter!.Maximize();
             await Task.Delay(150);
-            Responsive(); root.UpdateLayout();
+            Responsive();
+            root.UpdateLayout();
         }
     }
 }

@@ -16,7 +16,11 @@ internal sealed partial class FluentWindow
         var originalTheme = root.RequestedTheme;
         int originalPage = page;
         string lastChanged = "";
-        void Track(string id) { lastChanged = id; created.Add(id); }
+        void Track(string id)
+        {
+            lastChanged = id;
+            created.Add(id);
+        }
 
         async Task Visit(AgentAccount? account, Func<ContentDialog, StackPanel, Task> inspect, bool submit = false)
         {
@@ -27,17 +31,26 @@ internal sealed partial class FluentWindow
             {
                 var host = (ContentControl)((ScrollViewer)dialog.Content).Content;
                 await inspect(dialog, (StackPanel)host.Content);
-                if (submit) await showing.WaitAsync(TimeSpan.FromSeconds(6));
+                if (submit)
+                    await showing.WaitAsync(TimeSpan.FromSeconds(6));
             }
             finally
             {
-                if (!showing.IsCompleted) dialog.Hide();
+                if (!showing.IsCompleted)
+                    dialog.Hide();
                 await showing.WaitAsync(TimeSpan.FromSeconds(6));
             }
         }
 
         static T Field<T>(StackPanel form, string header) where T : Control => VisualDescendants<T>(form).Single(control =>
-            (control switch { TextBox t => t.Header, ComboBox c => c.Header, AutoSuggestBox a => a.Header, ToggleSwitch t => t.Header, _ => null }) as string == header);
+            (control switch
+            {
+                TextBox t => t.Header,
+                ComboBox c => c.Header,
+                AutoSuggestBox a => a.Header,
+                ToggleSwitch t => t.Header,
+                _ => null
+            }) as string == header);
 
         async Task Submit(ContentDialog dialog)
         {
@@ -47,7 +60,8 @@ internal sealed partial class FluentWindow
             var peer = new ButtonAutomationPeer(button);
             ((IInvokeProvider)peer.GetPattern(PatternInterface.Invoke)).Invoke();
             // UI Automation dispatches invocation to the view. Let it run before observing the store.
-            for (int i = 0; lastChanged.Length == 0 && i < 100; i++) await Task.Delay(20);
+            for (int i = 0; lastChanged.Length == 0 && i < 100; i++)
+                await Task.Delay(20);
             check(lastChanged.Length > 0, "The connection editor commits through its primary action");
         }
 
@@ -104,7 +118,10 @@ internal sealed partial class FluentWindow
             if (Entry.Preview)
             {
                 string id = settings.Profiles.FirstOrDefault()?.Id ?? "saved-test-profile";
-                fixture = AgentAccounts.Save(fixture with { VpnProfileId = id }, null);
+                fixture = AgentAccounts.Save(fixture with
+                {
+                    VpnProfileId = id
+                }, null);
                 await Visit(fixture, (_, form) =>
                 {
                     var route = Field<ComboBox>(form, "Маршрут запросов");
@@ -136,7 +153,11 @@ internal sealed partial class FluentWindow
                 await Submit(dialog);
             }, submit: true);
             bool disabled = false;
-            try { _ = AgentAccounts.GetKey(fixture); } catch (InvalidOperationException) { disabled = true; }
+            try
+            {
+                _ = AgentAccounts.GetKey(fixture);
+            }
+            catch (InvalidOperationException) { disabled = true; }
             check(disabled, "Disabling an account in the editor prevents secret access");
             var env = new AgentAccount("env-openai", "custom", "Окружение", address, false, "deleted-profile", true);
             lastChanged = "";
@@ -153,7 +174,8 @@ internal sealed partial class FluentWindow
         finally
         {
             AgentAccounts.Changed -= Track;
-            foreach (var id in created) AgentAccounts.Delete(id);
+            foreach (var id in created)
+                AgentAccounts.Delete(id);
             root.RequestedTheme = originalTheme;
             SelectPage(originalPage);
         }

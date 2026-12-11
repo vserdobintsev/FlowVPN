@@ -9,7 +9,10 @@ public sealed record ModuleTransportDescriptor
 {
     public string ModuleId { get; init; } = "";
     public int SchemaVersion { get; init; } = 1;
-    public OutlinePrefixOptions? Outline { get; init; }
+    public OutlinePrefixOptions? Outline
+    {
+        get; init;
+    }
 }
 
 [System.Text.Json.Serialization.JsonUnmappedMemberHandling(System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow)]
@@ -27,19 +30,29 @@ internal static class ModuleTransport
 
     public static string? RequiredModule(VpnSource source)
     {
-        if (source.Transport == null) return null;
+        if (source.Transport == null)
+            return null;
         _ = OutlineParameters(source);
         return OutlineModuleId;
     }
 
     public static VpnSource WithOutlinePrefix(VpnSource source, string prefix)
     {
-        if (prefix.Length == 0) return source;
+        if (prefix.Length == 0)
+            return source;
         if (prefix.Length > 16 || prefix.Any(c => c > byte.MaxValue))
             throw new InvalidDataException("Параметры маскировки этого ключа Outline не поддерживаются. Нужен префикс не длиннее 16 байт без символов за пределами U+00FF.");
         byte[] bytes = new byte[prefix.Length];
-        for (int i = 0; i < prefix.Length; i++) bytes[i] = (byte)prefix[i];
-        source.Transport = new() { ModuleId = OutlineModuleId, Outline = new() { PrefixBase64 = Convert.ToBase64String(bytes) } };
+        for (int i = 0; i < prefix.Length; i++)
+            bytes[i] = (byte)prefix[i];
+        source.Transport = new()
+        {
+            ModuleId = OutlineModuleId,
+            Outline = new()
+            {
+                PrefixBase64 = Convert.ToBase64String(bytes)
+            }
+        };
         _ = OutlineParameters(source);
         source.Fingerprint = Store.Hash(source.ConnectionJson + "\n" + JsonSerializer.Serialize(source.Transport));
         return source;
@@ -83,11 +96,16 @@ internal static class ModuleTransport
                     bytes.WriteByte(decoded);
                     i += 3;
                 }
-                else if (value[i] == '+') { bytes.WriteByte(32); i++; }
+                else if (value[i] == '+')
+                {
+                    bytes.WriteByte(32);
+                    i++;
+                }
                 else
                 {
                     int end = i + 1;
-                    while (end < value.Length && value[end] is not ('%' or '+')) end++;
+                    while (end < value.Length && value[end] is not ('%' or '+'))
+                        end++;
                     bytes.Write(utf8.GetBytes(value[i..end]));
                     i = end;
                 }

@@ -10,10 +10,12 @@ internal static class ProcessCatalogChecks
         if (current!.Length < 512)
         {
             long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 0; i < 16; i++) GC.KeepAlive(Native.ProcessPath(Environment.ProcessId));
+            for (int i = 0; i < 16; i++)
+                GC.KeepAlive(Native.ProcessPath(Environment.ProcessId));
             long typical = GC.GetAllocatedBytesForCurrentThread() - before;
             before = GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 0; i < 16; i++) GC.KeepAlive(Native.ProcessPath(Environment.ProcessId, 32768));
+            for (int i = 0; i < 16; i++)
+                GC.KeepAlive(Native.ProcessPath(Environment.ProcessId, 32768));
             long largest = GC.GetAllocatedBytesForCurrentThread() - before;
             check(typical < largest / 8, $"Process paths below 512 characters avoid maximum-size buffers ({typical} vs {largest} bytes per 16 lookups)");
         }

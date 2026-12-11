@@ -58,7 +58,8 @@ internal static class BoundedHttp
         long lastReport = System.Diagnostics.Stopwatch.GetTimestamp();
         void Report(long received, bool final = false)
         {
-            if (progress == null || (!final && received > 0 && System.Diagnostics.Stopwatch.GetElapsedTime(lastReport).TotalMilliseconds < 100)) return;
+            if (progress == null || (!final && received > 0 && System.Diagnostics.Stopwatch.GetElapsedTime(lastReport).TotalMilliseconds < 100))
+                return;
             lastReport = System.Diagnostics.Stopwatch.GetTimestamp();
             progress.Report(new(item, TransferStage.Downloading, received, total));
         }
@@ -70,7 +71,8 @@ internal static class BoundedHttp
             while (received < bytes.Length)
             {
                 int read = await stream.ReadAsync(bytes.AsMemory(received, Math.Min(65536, bytes.Length - received)), token);
-                if (read == 0) throw new EndOfStreamException("Ответ источника оборвался до завершения загрузки.");
+                if (read == 0)
+                    throw new EndOfStreamException("Ответ источника оборвался до завершения загрузки.");
                 received += read;
                 Report(received);
             }

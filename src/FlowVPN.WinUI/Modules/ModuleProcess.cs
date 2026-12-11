@@ -17,7 +17,10 @@ internal sealed class ModuleProcess : IAsyncDisposable, IDisposable
     readonly object sync = new();
     Task? stopping;
     int exitConfirmed;
-    public BrokerLocalTransport Transport { get; }
+    public BrokerLocalTransport Transport
+    {
+        get;
+    }
     public bool HasExited => process.HasExited;
     public Task WaitForExitAsync(CancellationToken token) => process.WaitForExitAsync(token);
 
@@ -42,22 +45,33 @@ internal sealed class ModuleProcess : IAsyncDisposable, IDisposable
         {
             var transport = new BrokerLocalTransport
             {
-                ModuleId = ModuleTransport.OutlineModuleId, ProtocolVersion = 1,
+                ModuleId = ModuleTransport.OutlineModuleId,
+                ProtocolVersion = 1,
                 Username = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),
-                Password = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), InterfaceName = uplink.Name
+                Password = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),
+                InterfaceName = uplink.Name
             };
             string configuration = JsonSerializer.Serialize(new
             {
-                protocolVersion = 1, server = address.ToString(), serverPort = parameters.ServerPort,
-                method = parameters.Method, password = parameters.Password, prefixBase64 = parameters.PrefixBase64,
-                interfaceIndex = index, socksUsername = transport.Username, socksPassword = transport.Password
+                protocolVersion = 1,
+                server = address.ToString(),
+                serverPort = parameters.ServerPort,
+                method = parameters.Method,
+                password = parameters.Password,
+                prefixBase64 = parameters.PrefixBase64,
+                interfaceIndex = index,
+                socksUsername = transport.Username,
+                socksPassword = transport.Password
             });
             if (Encoding.UTF8.GetByteCount(configuration) > 1024 * 1024 - 1)
                 throw new InvalidDataException("Параметры подключения слишком велики для модуля Outline.");
             var start = new ProcessStartInfo(lease.ExecutablePath)
             {
-                UseShellExecute = false, CreateNoWindow = true,
-                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
                 StandardInputEncoding = new UTF8Encoding(false),
                 WorkingDirectory = Path.GetDirectoryName(lease.ExecutablePath)!
             };
@@ -72,7 +86,8 @@ internal sealed class ModuleProcess : IAsyncDisposable, IDisposable
             await process.StandardInput.WriteLineAsync(configuration.AsMemory(), deadline.Token).ConfigureAwait(false);
             await process.StandardInput.FlushAsync(deadline.Token).ConfigureAwait(false);
             transport.Port = await ReadReady(process.StandardOutput.BaseStream, deadline.Token).ConfigureAwait(false);
-            if (process.HasExited) throw new InvalidOperationException("Модуль Outline завершился до подключения.");
+            if (process.HasExited)
+                throw new InvalidOperationException("Модуль Outline завершился до подключения.");
             return new(process, job, lease, transport);
         }
         catch
@@ -82,15 +97,21 @@ internal sealed class ModuleProcess : IAsyncDisposable, IDisposable
                 job?.Dispose();
                 if (process != null)
                 {
-                    try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+                    try
+                    {
+                        if (!process.HasExited)
+                            process.Kill(entireProcessTree: true);
+                    }
                     catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception) { }
                     await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
                 }
             }
             finally
             {
-                if (process == null) lease.Dispose();
-                else ReleaseAfterExit(process, lease);
+                if (process == null)
+                    lease.Dispose();
+                else
+                    ReleaseAfterExit(process, lease);
             }
             throw;
         }
@@ -100,7 +121,8 @@ internal sealed class ModuleProcess : IAsyncDisposable, IDisposable
     {
         string[] allowed = ["SystemRoot", "WINDIR", "TEMP", "TMP"];
         foreach (string name in start.Environment.Keys.ToArray())
-            if (!allowed.Contains(name, StringComparer.OrdinalIgnoreCase)) start.Environment.Remove(name);
+            if (!allowed.Contains(name, StringComparer.OrdinalIgnoreCase))
+                start.Environment.Remove(name);
     }
 
     internal static async Task<int> ReadReady(Stream input, CancellationToken token)
@@ -110,7 +132,8 @@ internal sealed class ModuleProcess : IAsyncDisposable, IDisposable
         while (count < buffer.Length)
         {
             int read = await input.ReadAsync(buffer.AsMemory(count, 1), token).ConfigureAwait(false);
-            if (read == 0) throw new InvalidDataException("Модуль Outline не сообщил о готовности.");
+            if (read == 0)
+                throw new InvalidDataException("Модуль Outline не сообщил о готовности.");
             if (buffer[count++] == '\n')
             {
                 using var document = JsonDocument.Parse(buffer.AsMemory(0, count));
@@ -130,9 +153,12 @@ internal sealed class ModuleProcess : IAsyncDisposable, IDisposable
         IPAddress? ipv6 = null;
         foreach (var address in addresses)
         {
-            if (address.IsIPv4MappedToIPv6) return address.MapToIPv4();
-            if (address.AddressFamily == AddressFamily.InterNetwork) return address;
-            if (address.AddressFamily == AddressFamily.InterNetworkV6) ipv6 ??= address;
+            if (address.IsIPv4MappedToIPv6)
+                return address.MapToIPv4();
+            if (address.AddressFamily == AddressFamily.InterNetwork)
+                return address;
+            if (address.AddressFamily == AddressFamily.InterNetworkV6)
+                ipv6 ??= address;
         }
         return ipv6 ?? throw new InvalidOperationException("Не удалось определить адрес VPN-сервера.");
     }
@@ -141,18 +167,27 @@ internal sealed class ModuleProcess : IAsyncDisposable, IDisposable
     {
         // Module output is intentionally not copied into logs: a dependency may include credentials.
         char[] buffer = new char[1024];
-        try { while (await reader.ReadAsync(buffer).ConfigureAwait(false) != 0) { } }
+        try
+        {
+            while (await reader.ReadAsync(buffer).ConfigureAwait(false) != 0)
+            {
+            }
+        }
         catch (Exception error) when (error is IOException or ObjectDisposedException) { }
     }
 
     public ValueTask DisposeAsync()
     {
-        lock (sync) return Volatile.Read(ref exitConfirmed) != 0 ? ValueTask.CompletedTask : new(stopping ??= Stop());
+        lock (sync)
+            return Volatile.Read(ref exitConfirmed) != 0 ? ValueTask.CompletedTask : new(stopping ??= Stop());
     }
     async Task Stop()
     {
         job.Dispose(); // KILL_ON_JOB_CLOSE also covers application termination.
-        try { await process.WaitForExitAsync().ConfigureAwait(false); }
+        try
+        {
+            await process.WaitForExitAsync().ConfigureAwait(false);
+        }
         finally { ReleaseAfterExit(process, lease, () => Volatile.Write(ref exitConfirmed, 1)); }
     }
     static void ReleaseAfterExit(Process process, ModuleLease lease, Action? confirmed = null)
@@ -161,19 +196,27 @@ internal sealed class ModuleProcess : IAsyncDisposable, IDisposable
         int released = 0;
         void Release()
         {
-            if (Interlocked.Exchange(ref released, 1) != 0) return;
+            if (Interlocked.Exchange(ref released, 1) != 0)
+                return;
             process.Dispose();
             lease.Dispose();
             confirmed?.Invoke();
         }
-        if (process.HasExited) { Release(); return; }
+        if (process.HasExited)
+        {
+            Release();
+            return;
+        }
         process.Exited += (_, _) => Release();
         process.EnableRaisingEvents = true; // Also raises for a process that exited before registration.
     }
     public void Dispose() => _ = DisposeQuietly();
     async Task DisposeQuietly()
     {
-        try { await DisposeAsync().ConfigureAwait(false); }
+        try
+        {
+            await DisposeAsync().ConfigureAwait(false);
+        }
         catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception) { }
     }
 }

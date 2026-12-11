@@ -35,7 +35,10 @@ internal sealed partial class FluentWindow
 
     sealed class TrafficGroupRow
     {
-        public required TrafficConnectionGroup Group { get; set; }
+        public required TrafficConnectionGroup Group
+        {
+            get; set;
+        }
         public readonly Expander Control = new() { HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         public readonly TextBlock Name = new() { FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
         public readonly TextBlock Summary = new() { FontSize = 12, Opacity = .75, TextWrapping = TextWrapping.Wrap };
@@ -58,7 +61,8 @@ internal sealed partial class FluentWindow
 
         public void Update(CoreConnection connection, TrafficGrouping grouping)
         {
-            if (previous == connection) return;
+            if (previous == connection)
+                return;
             if (previous == null || previous.ProcessPath != connection.ProcessPath || previous.Host != connection.Host ||
                 previous.DestinationIp != connection.DestinationIp)
             {
@@ -66,7 +70,12 @@ internal sealed partial class FluentWindow
                 name.Text = grouping == TrafficGrouping.Application ? address : TrafficConnectionGroups.Application(connection);
                 ToolTipService.SetToolTip(Panel, $"{connection.ProcessPath}\n{address}\n{connection.DestinationIp}");
             }
-            string route = connection.Route switch { "vpn" => "VPN", "direct" => "Напрямую", _ => connection.Route };
+            string route = connection.Route switch
+            {
+                "vpn" => "VPN",
+                "direct" => "Напрямую",
+                _ => connection.Route
+            };
             string ip = connection.DestinationIp.Length > 0 && connection.Host.Length > 0 ? connection.DestinationIp + " · " : "";
             counters.Text = $"{ip}{route} · ↓ {TrafficBytes(connection.Downloaded)} · ↑ {TrafficBytes(connection.Uploaded)}";
             previous = connection;
@@ -81,10 +90,15 @@ internal sealed partial class FluentWindow
         C<ComboBox>("TrafficRange").SelectionChanged += (_, _) => RenderTrafficChart();
         C<Button>("TrafficPause").Click += (_, _) =>
         {
-            if (trafficPaused) ResumeTraffic();
+            if (trafficPaused)
+                ResumeTraffic();
             else if (engine.Traffic is { } snapshot && engine.ActiveProfileId == Profile?.Id)
             {
-                pausedTraffic = snapshot with { SampleAgeMilliseconds = TrafficAge(snapshot), TotalsAgeMilliseconds = TrafficAge(snapshot, totals: true) };
+                pausedTraffic = snapshot with
+                {
+                    SampleAgeMilliseconds = TrafficAge(snapshot),
+                    TotalsAgeMilliseconds = TrafficAge(snapshot, totals: true)
+                };
                 pausedConnections = engine.Snapshot;
                 pausedConnectionsAge = ConnectionAge(pausedConnections);
                 pausedControlError = engine.ControlError;
@@ -99,7 +113,11 @@ internal sealed partial class FluentWindow
         {
             var list = C<ListView>("ProfileList");
             var item = list.Items.OfType<ListViewItem>().FirstOrDefault(i => i.Tag is VpnProfile p && p.Id == engine.ActiveProfileId);
-            if (item != null) { list.SelectedItem = item; SelectPage(10); }
+            if (item != null)
+            {
+                list.SelectedItem = item;
+                SelectPage(10);
+            }
         };
         C<Expander>("TrafficDetails").Expanding += (_, _) => UpdateTrafficConnections(force: true);
         C<ComboBox>("TrafficGrouping").SelectionChanged += (_, _) => UpdateTrafficConnections(force: true);
@@ -141,20 +159,25 @@ internal sealed partial class FluentWindow
 
     void TrafficChanged()
     {
-        if (Interlocked.Exchange(ref trafficQueued, 1) != 0) return;
+        if (Interlocked.Exchange(ref trafficQueued, 1) != 0)
+            return;
         if (!DispatcherQueue.TryEnqueue(() =>
         {
             Interlocked.Exchange(ref trafficQueued, 0);
-            if (windowClosed || !trafficHooked) return;
+            if (windowClosed || !trafficHooked)
+                return;
             CaptureTraffic();
-            if (Timeline.Count <= 1 || engine.Traffic == null) UpdateTrafficPage();
-        })) Interlocked.Exchange(ref trafficQueued, 0);
+            if (Timeline.Count <= 1 || engine.Traffic == null)
+                UpdateTrafficPage();
+        }))
+            Interlocked.Exchange(ref trafficQueued, 0);
     }
 
     void CaptureTraffic()
     {
         string session = Timeline.SessionId;
-        if (session == displayedTrafficSession) return;
+        if (session == displayedTrafficSession)
+            return;
         displayedTrafficSession = session;
         ResumeTraffic();
         observedConnections = renderedConnections = null;
@@ -186,8 +209,10 @@ internal sealed partial class FluentWindow
             trafficTimer.Stop();
             return;
         }
-        if (engine.Running && !trafficTimer.IsEnabled) trafficTimer.Start();
-        else if (!engine.Running) trafficTimer.Stop();
+        if (engine.Running && !trafficTimer.IsEnabled)
+            trafficTimer.Start();
+        else if (!engine.Running)
+            trafficTimer.Stop();
         CaptureTraffic();
         bool sameProfile = engine.Running && engine.ActiveProfileId == Profile?.Id;
         C<Border>("TrafficEmpty").Visibility = sameProfile ? Visibility.Collapsed : Visibility.Visible;
@@ -237,23 +262,36 @@ internal sealed partial class FluentWindow
     static readonly string[] trafficUnits = ["Б", "КиБ", "МиБ", "ГиБ", "ТиБ", "ПиБ", "ЭиБ"];
     static string TrafficBytes(double bytes)
     {
-        if (!double.IsFinite(bytes) || bytes < 0) return "—";
+        if (!double.IsFinite(bytes) || bytes < 0)
+            return "—";
         int unit = 0;
-        while (bytes >= 1024 && unit < trafficUnits.Length - 1) { bytes /= 1024; unit++; }
+        while (bytes >= 1024 && unit < trafficUnits.Length - 1)
+        {
+            bytes /= 1024;
+            unit++;
+        }
         return bytes.ToString(unit == 0 ? "N0" : bytes >= 100 ? "N0" : "N1") + " " + trafficUnits[unit];
     }
 
     void RenderTrafficChart()
     {
-        if (!TrafficVisible || !engine.Running || engine.ActiveProfileId != Profile?.Id) return;
+        if (!TrafficVisible || !engine.Running || engine.ActiveProfileId != Profile?.Id)
+            return;
         var canvas = C<Canvas>("TrafficCanvas");
         double width = canvas.ActualWidth, height = canvas.ActualHeight;
-        if (width <= 0 || height <= 0) return;
-        int minutes = C<ComboBox>("TrafficRange").SelectedIndex switch { 0 => 1, 2 => 15, _ => 5 };
+        if (width <= 0 || height <= 0)
+            return;
+        int minutes = C<ComboBox>("TrafficRange").SelectedIndex switch
+        {
+            0 => 1,
+            2 => 15,
+            _ => 5
+        };
         var end = trafficPaused ? pausedTrafficEnd : TrafficNow;
         var key = new TrafficChartKey(Timeline.SessionId, trafficPaused, trafficPaused ? pausedTrafficPoints : null,
             minutes, width, height, end.UtcTicks / TimeSpan.TicksPerSecond);
-        if (renderedTrafficChart == key) return;
+        if (renderedTrafficChart == key)
+            return;
         renderedTrafficChart = key;
         trafficPlotEnd = end;
         trafficPlotStart = trafficPlotEnd.AddMinutes(-minutes);
@@ -262,7 +300,8 @@ internal sealed partial class FluentWindow
             Timeline.Window(key.Session, trafficPlotStart, trafficPlotEnd);
         double maximum = 1024;
         foreach (var point in trafficPlotPoints)
-            if (point.Available) maximum = Math.Max(maximum, Math.Max(point.Uploaded!.Value, point.Downloaded!.Value));
+            if (point.Available)
+                maximum = Math.Max(maximum, Math.Max(point.Uploaded!.Value, point.Downloaded!.Value));
         double scale = maximum <= double.MaxValue / 1.1 ? maximum * 1.1 : maximum;
         C<TextBlock>("TrafficScale").Text = TrafficBytes(scale) + "/с";
         C<TextBlock>("TrafficAxisStart").Text = trafficPlotStart.ToLocalTime().ToString("HH:mm:ss");
@@ -277,7 +316,10 @@ internal sealed partial class FluentWindow
         C<ShapePath>("TrafficUploadLine").Data = up;
         C<ShapePath>("TrafficUploadArea").Data = upFill;
         int keep = hovered.HasValue ? Array.FindIndex(trafficPlotPoints, p => p.At == hovered.Value) : -1;
-        if (keep >= 0) ShowTrafficCursor(keep); else HideTrafficCursor();
+        if (keep >= 0)
+            ShowTrafficCursor(keep);
+        else
+            HideTrafficCursor();
     }
 
     (PathGeometry Line, PathGeometry Area) TrafficGeometry(TrafficPoint[] points, bool upload, double width, double height, double scale)
@@ -288,15 +330,18 @@ internal sealed partial class FluentWindow
         TrafficPoint? previous = null;
         void Finish()
         {
-            if (run.Count == 0) return;
+            if (run.Count == 0)
+                return;
             var segment = new PolyLineSegment();
-            foreach (var point in run.Skip(1)) segment.Points.Add(point);
+            foreach (var point in run.Skip(1))
+                segment.Points.Add(point);
             var figure = new PathFigure { StartPoint = run[0], IsFilled = false };
             figure.Segments.Add(segment);
             line.Figures.Add(figure);
             var fill = new PathFigure { StartPoint = new(run[0].X, height), IsClosed = true, IsFilled = true };
             var fillSegment = new PolyLineSegment();
-            foreach (var point in run) fillSegment.Points.Add(point);
+            foreach (var point in run)
+                fillSegment.Points.Add(point);
             fillSegment.Points.Add(new(run[^1].X, height));
             fill.Segments.Add(fillSegment);
             area.Figures.Add(fill);
@@ -305,8 +350,14 @@ internal sealed partial class FluentWindow
         double seconds = (trafficPlotEnd - trafficPlotStart).TotalSeconds;
         foreach (var point in points)
         {
-            if (!point.Available) { Finish(); previous = null; continue; }
-            if (previous is { } before && !TrafficHistory.Continuous(before, point)) Finish();
+            if (!point.Available)
+            {
+                Finish();
+                previous = null;
+                continue;
+            }
+            if (previous is { } before && !TrafficHistory.Continuous(before, point))
+                Finish();
             double x = (point.At - trafficPlotStart).TotalSeconds / seconds * width;
             double value = (upload ? point.Uploaded : point.Downloaded)!.Value;
             run.Add(new(x, Math.Clamp(height - value / scale * height, 0, height)));
@@ -318,22 +369,37 @@ internal sealed partial class FluentWindow
 
     void TrafficPointerMoved(object sender, PointerRoutedEventArgs args)
     {
-        if (trafficPlotPoints.Length == 0) return;
+        if (trafficPlotPoints.Length == 0)
+            return;
         double width = C<Canvas>("TrafficCanvas").ActualWidth;
-        if (width <= 0) return;
+        if (width <= 0)
+            return;
         double x = args.GetCurrentPoint(C<Grid>("TrafficPlot")).Position.X;
         DateTimeOffset target = trafficPlotStart + TimeSpan.FromTicks((long)((trafficPlotEnd - trafficPlotStart).Ticks * Math.Clamp(x / width, 0, 1)));
         int nearest = TrafficHistory.Nearest(trafficPlotPoints, target);
-        if ((trafficPlotPoints[nearest].At - target).Duration() > TimeSpan.FromSeconds(3)) { HideTrafficCursor(); return; }
+        if ((trafficPlotPoints[nearest].At - target).Duration() > TimeSpan.FromSeconds(3))
+        {
+            HideTrafficCursor();
+            return;
+        }
         ShowTrafficCursor(nearest);
     }
 
     void TrafficChartKeyDown(object sender, KeyRoutedEventArgs args)
     {
-        if (trafficPlotPoints.Length == 0) return;
+        if (trafficPlotPoints.Length == 0)
+            return;
         int index = trafficHoverIndex < 0 ? trafficPlotPoints.Length - 1 : trafficHoverIndex;
-        index = args.Key switch { VirtualKey.Left => Math.Max(0, index - 1), VirtualKey.Right => Math.Min(trafficPlotPoints.Length - 1, index + 1), VirtualKey.Home => 0, VirtualKey.End => trafficPlotPoints.Length - 1, _ => -1 };
-        if (index < 0) return;
+        index = args.Key switch
+        {
+            VirtualKey.Left => Math.Max(0, index - 1),
+            VirtualKey.Right => Math.Min(trafficPlotPoints.Length - 1, index + 1),
+            VirtualKey.Home => 0,
+            VirtualKey.End => trafficPlotPoints.Length - 1,
+            _ => -1
+        };
+        if (index < 0)
+            return;
         args.Handled = true;
         ShowTrafficCursor(index);
     }
@@ -367,7 +433,11 @@ internal sealed partial class FluentWindow
     {
         var grid = C<Grid>("TrafficDetailsControls");
         bool narrow = grid.ActualWidth < 460;
-        if (grid.RowDefinitions.Count == 2) grid.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        if (grid.RowDefinitions.Count == 2)
+            grid.RowDefinitions.Add(new()
+            {
+                Height = GridLength.Auto
+            });
         Grid.SetRow(C<ComboBox>("TrafficSort"), narrow ? 1 : 0);
         Grid.SetColumn(C<ComboBox>("TrafficSort"), narrow ? 0 : 1);
         Grid.SetColumnSpan(C<ComboBox>("TrafficGrouping"), narrow ? 2 : 1);
@@ -377,7 +447,8 @@ internal sealed partial class FluentWindow
 
     void UpdateTrafficConnections(bool force = false)
     {
-        if (!TrafficVisible || !engine.Running || engine.ActiveProfileId != Profile?.Id || (!force && !C<Expander>("TrafficDetails").IsExpanded)) return;
+        if (!TrafficVisible || !engine.Running || engine.ActiveProfileId != Profile?.Id || (!force && !C<Expander>("TrafficDetails").IsExpanded))
+            return;
         var snapshot = trafficPaused ? pausedConnections : engine.Snapshot;
         bool stale = snapshot != null && ConnectionAge(snapshot) > 10_000;
         bool controlError = (trafficPaused ? pausedControlError : engine.ControlError).Length > 0;
@@ -388,7 +459,8 @@ internal sealed partial class FluentWindow
         coverage.Message = string.Join(" ", new[] {
             truncated ? $"Показаны {snapshot!.Connections.Count} из {total} активных соединений. Суммы групп относятся только к показанным." : "",
             stale || controlError ? "Список ожидает обновления. Время последнего снимка указано ниже." : "" }.Where(s => s.Length > 0));
-        if (!force && ReferenceEquals(snapshot, renderedConnections)) return;
+        if (!force && ReferenceEquals(snapshot, renderedConnections))
+            return;
         renderedConnections = snapshot;
         var grouping = (TrafficGrouping)Math.Max(0, C<ComboBox>("TrafficGrouping").SelectedIndex);
         var sort = (TrafficSort)Math.Max(0, C<ComboBox>("TrafficSort").SelectedIndex);
@@ -412,7 +484,10 @@ internal sealed partial class FluentWindow
             string key = grouping + ":" + group.Key;
             if (!trafficRows.TryGetValue(key, out var row))
             {
-                row = new() { Group = group };
+                row = new()
+                {
+                    Group = group
+                };
                 var header = new StackPanel { Spacing = 4 };
                 header.Children.Add(row.Name);
                 header.Children.Add(row.Summary);
@@ -431,7 +506,8 @@ internal sealed partial class FluentWindow
             row.Name.Text = group.Name;
             row.Summary.Text = $"Соединений: {group.Connections.Count} · ↓ {TrafficBytes(group.Downloaded)} · ↑ {TrafficBytes(group.Uploaded)}";
             ToolTipService.SetToolTip(row.Control, group.Detail.Length > 0 ? group.Detail : group.Name);
-            if (row.Control.IsExpanded) FillTrafficGroup(row, grouping);
+            if (row.Control.IsExpanded)
+                FillTrafficGroup(row, grouping);
             if (index >= panel.Children.Count || !ReferenceEquals(panel.Children[index], row.Control))
             {
                 panel.Children.Remove(row.Control);
@@ -442,8 +518,10 @@ internal sealed partial class FluentWindow
 
     long ConnectionAge(CoreSnapshot? snapshot)
     {
-        if (snapshot == null) return long.MaxValue;
-        if (trafficPaused && ReferenceEquals(snapshot, pausedConnections)) return pausedConnectionsAge;
+        if (snapshot == null)
+            return long.MaxValue;
+        if (trafficPaused && ReferenceEquals(snapshot, pausedConnections))
+            return pausedConnectionsAge;
         if (!ReferenceEquals(snapshot, observedConnections))
         {
             observedConnections = snapshot;
@@ -466,11 +544,13 @@ internal sealed partial class FluentWindow
             if (!row.Items.TryGetValue(key, out var item))
                 row.Items[key] = item = new TrafficConnectionRow();
             item.Update(connection, grouping);
-            if (index < children.Count && ReferenceEquals(children[index], item.Panel)) continue;
+            if (index < children.Count && ReferenceEquals(children[index], item.Panel))
+                continue;
             children.Remove(item.Panel);
             children.Insert(index, item.Panel);
         }
-        while (children.Count > row.Group.Connections.Count) children.RemoveAt(children.Count - 1);
+        while (children.Count > row.Group.Connections.Count)
+            children.RemoveAt(children.Count - 1);
         foreach (var key in row.Items.Keys.Where(key => key.Occurrence >= occurrences.GetValueOrDefault(key.Id)).ToArray())
             row.Items.Remove(key);
     }

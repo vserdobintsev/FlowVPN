@@ -45,7 +45,11 @@ internal sealed partial class FluentWindow
         var presenter = AppWindow.Presenter as OverlappedPresenter;
         bool maximized = presenter?.State == OverlappedPresenterState.Maximized;
         var entryViewport = (Width: root.ActualWidth, Height: root.ActualHeight);
-        if (maximized) { presenter!.Restore(); await Task.Delay(160); }
+        if (maximized)
+        {
+            presenter!.Restore();
+            await Task.Delay(160);
+        }
         var initialSize = AppWindow.Size;
         var restoredViewport = (Width: root.ActualWidth, Height: root.ActualHeight);
         bool? initialMotion = motion.TestEnabled;
@@ -58,9 +62,11 @@ internal sealed partial class FluentWindow
         long recordingSince = 0;
         void Rendered(object? sender, object args)
         {
-            if (!AgentPaneTransitionRunning) return;
+            if (!AgentPaneTransitionRunning)
+                return;
             frames++;
-            if (recording == null) return;
+            if (recording == null)
+                return;
             var clip = ChatClipInsets(pane);
             recording.Add(new(Math.Round(Stopwatch.GetElapsedTime(recordingSince).TotalMilliseconds, 2),
                 pane.ActualWidth, pane.ActualHeight, pane.Translation.X, pane.Translation.Y, clip.Right, clip.Bottom,
@@ -69,14 +75,19 @@ internal sealed partial class FluentWindow
         static bool MovesInOrder(IEnumerable<double> values, bool increasing, double minimumTravel, double tolerance)
         {
             var v = values.Select(x => increasing ? x : -x).ToArray();
-            if (v.Length < 3 || v[^1] - v[0] < minimumTravel) return false;
+            if (v.Length < 3 || v[^1] - v[0] < minimumTravel)
+                return false;
             return v.Any(x => x > v[0] + tolerance && x < v[^1] - tolerance) &&
                 v.Zip(v.Skip(1)).All(p => p.Second >= p.First - tolerance);
         }
         async Task Wait(Func<bool> ready, string description)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
-            try { while (!ready()) await Task.Delay(8, timeout.Token); }
+            try
+            {
+                while (!ready())
+                    await Task.Delay(8, timeout.Token);
+            }
             catch (OperationCanceledException)
             {
                 var focused = FocusManager.GetFocusedElement(root.XamlRoot) as FrameworkElement;
@@ -90,7 +101,7 @@ internal sealed partial class FluentWindow
             root.UpdateLayout();
         }
         static bool Near(double x, double y) => Math.Abs(x - y) <= 1;
-        static bool Same(Rect a, Rect b) => Near(a.X,b.X) && Near(a.Y,b.Y) && Near(a.Width,b.Width) && Near(a.Height,b.Height);
+        static bool Same(Rect a, Rect b) => Near(a.X, b.X) && Near(a.Y, b.Y) && Near(a.Width, b.Width) && Near(a.Height, b.Height);
         bool HasOverview(int width) => width >= MinAgentOverviewWindow;
         Button EntryAt(int width) => HasOverview(width) ? openOverview : agentToggle;
         bool ChatUnchanged() => id == CurrentAgentConversationId && lines.SequenceEqual(conversationLines) &&
@@ -140,8 +151,15 @@ internal sealed partial class FluentWindow
             int keep = Math.Min(7, samples.Count);
             var timeline = Enumerable.Range(0, keep)
                 .Select(i => samples[(int)Math.Round(i * (samples.Count - 1d) / Math.Max(1, keep - 1))]).ToArray();
-            metrics.Add(new { width, action = opening ? "open" : "close", button = button.Name, frames = animatedFrames,
-                elapsedMs = Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 1), timeline });
+            metrics.Add(new
+            {
+                width,
+                action = opening ? "open" : "close",
+                button = button.Name,
+                frames = animatedFrames,
+                elapsedMs = Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 1),
+                timeline
+            });
         }
         async Task RunOverlapping(bool firstOpen, int width)
         {
@@ -233,7 +251,11 @@ internal sealed partial class FluentWindow
             }
             check(frames == reducedStart && ChatUnchanged(), "Reduced motion produces no animated transition frames and retains the draft");
             Store.Atomic(Path.Combine(Store.Data, "agent-chat-transitions.json"),
-                JsonSerializer.SerializeToUtf8Bytes(new { samples = metrics, tunnelStarted = engine.Running }, Store.JsonOptions));
+                JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    samples = metrics,
+                    tunnelStarted = engine.Running
+                }, Store.JsonOptions));
             if (Environment.GetEnvironmentVariable("FLOWVPN_AGENT_MOTION_SHOTS") == "1")
             {
                 motion.TestEnabled = true;
@@ -253,7 +275,11 @@ internal sealed partial class FluentWindow
                     finally { root.Clip = formerClip; }
                 }
                 Store.Atomic(Path.Combine(Store.Data, "agent-chat-motion-shots.json"),
-                    JsonSerializer.SerializeToUtf8Bytes(new { renderer = "RenderTargetBitmap", captures }, Store.JsonOptions));
+                    JsonSerializer.SerializeToUtf8Bytes(new
+                    {
+                        renderer = "RenderTargetBitmap",
+                        captures
+                    }, Store.JsonOptions));
             }
         }
         finally
@@ -291,12 +317,14 @@ internal sealed partial class FluentWindow
         double distance = miniHeight > 0 ? pane.ActualHeight - miniHeight : pane.ActualWidth;
         void Rendered(object? sender, object args)
         {
-            if (!AgentPaneTransitionRunning || captures.Count == 2 || distance < 1) return;
+            if (!AgentPaneTransitionRunning || captures.Count == 2 || distance < 1)
+                return;
             var clip = ChatClipInsets(pane);
             double remaining = (miniHeight > 0 ? clip.Bottom : pane.Translation.X) / distance;
             double progress = opening ? 1 - remaining : remaining;
             if (progress < (captures.Count == 0 ? .28 : .65) || progress > .92 ||
-                (captures.Count > 0 && progress - captures[^1].Progress < .16)) return;
+                (captures.Count > 0 && progress - captures[^1].Progress < .16))
+                return;
             string name = $"{prefix}-{captures.Count + 1:D2}";
             captures.Add((name, progress, Stopwatch.GetElapsedTime(start).TotalMilliseconds, pane.Translation.X, pane.Translation.Y,
                 clip.Right, clip.Bottom, CaptureChatViewport(name)));
@@ -304,7 +332,10 @@ internal sealed partial class FluentWindow
         // Register after the real rendering handler, then request the live frame immediately.
         // Encoding happens asynchronously. This pass runs after the complete numerical measurement.
         CompositionTarget.Rendering += Rendered;
-        try { await motionTask.WaitAsync(TimeSpan.FromSeconds(6)); }
+        try
+        {
+            await motionTask.WaitAsync(TimeSpan.FromSeconds(6));
+        }
         finally { CompositionTarget.Rendering -= Rendered; }
         var images = await Task.WhenAll(captures.Select(s => s.Saved));
         root.UpdateLayout();
@@ -320,11 +351,29 @@ internal sealed partial class FluentWindow
         var shots = captures.Select((s, i) =>
         {
             string hash = Hash(s.Name);
-            return new { file = "design-preview/" + s.Name + ".png", progress = Math.Round(s.Progress, 3), ms = Math.Round(s.Ms, 1),
-                x = s.X, y = s.Y, rightInset = s.Right, bottomInset = s.Bottom, image = images[i], identicalToFinal = hash == finalHash,
-                identicalToEarlierFrame = !seen.Add(hash) };
+            return new
+            {
+                file = "design-preview/" + s.Name + ".png",
+                progress = Math.Round(s.Progress, 3),
+                ms = Math.Round(s.Ms, 1),
+                x = s.X,
+                y = s.Y,
+                rightInset = s.Right,
+                bottomInset = s.Bottom,
+                image = images[i],
+                identicalToFinal = hash == finalHash,
+                identicalToEarlierFrame = !seen.Add(hash)
+            };
         }).ToArray();
-        return new { width, direction, shots, missedIntermediateFrame = shots.Length == 0, final = "design-preview/" + final + ".png", finalImage };
+        return new
+        {
+            width,
+            direction,
+            shots,
+            missedIntermediateFrame = shots.Length == 0,
+            final = "design-preview/" + final + ".png",
+            finalImage
+        };
     }
 
     async Task<ChatFrameImage> CaptureChatViewport(string name)
@@ -338,7 +387,8 @@ internal sealed partial class FluentWindow
             throw new InvalidOperationException($"{name}: image {sourceWidth}x{sourceHeight} does not cover the {width}x{height} client.");
         var buffer = await bitmap.GetPixelsAsync();
         var pixels = new byte[buffer.Length];
-        using (var reader = DataReader.FromBuffer(buffer)) reader.ReadBytes(pixels);
+        using (var reader = DataReader.FromBuffer(buffer))
+            reader.ReadBytes(pixels);
         // RenderTargetBitmap can allocate beyond the physical window for a translated child.
         // Copy native client pixels from its top-left origin. No resampling or composition replay.
         if (sourceWidth != width || sourceHeight != height)

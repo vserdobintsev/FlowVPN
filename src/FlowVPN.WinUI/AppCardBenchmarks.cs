@@ -27,7 +27,12 @@ internal sealed partial class FluentWindow
         string statusPath = Path.Combine(Store.Data, "application-cards-benchmark-status.json");
         string reportPath = Path.Combine(Store.Data, "application-cards-benchmark.json");
         void ReportStage(string stage, int cycle = 0) =>
-            Store.Atomic(statusPath, JsonSerializer.SerializeToUtf8Bytes(new { Stage = stage, Cycle = cycle, Applications = count }));
+            Store.Atomic(statusPath, JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                Stage = stage,
+                Cycle = cycle,
+                Applications = count
+            }));
 
         ReportStage("preparing");
         var source = new VpnSource { Name = "Тестовое подключение" };
@@ -122,8 +127,12 @@ internal sealed partial class FluentWindow
                 throw new InvalidOperationException("Восстановление потеряло профиль или вкладку.");
             results.Add(new
             {
-                Cycle = cycle, HiddenSeconds = hiddenSeconds, VisibleMemory = visibleMemory, HiddenMemory = hiddenMemory,
-                Before = before, Restore = restore
+                Cycle = cycle,
+                HiddenSeconds = hiddenSeconds,
+                VisibleMemory = visibleMemory,
+                HiddenMemory = hiddenMemory,
+                Before = before,
+                Restore = restore
             });
         }
 
@@ -154,15 +163,23 @@ internal sealed partial class FluentWindow
 
         Store.Atomic(reportPath, JsonSerializer.SerializeToUtf8Bytes(new
         {
-            Applications = count, Smoke = smoke, TunnelStarted = engine.Running, Virtualized = list.ItemsSource != null,
-            WindowWidth = root.ActualWidth, WindowHeight = root.ActualHeight,
+            Applications = count,
+            Smoke = smoke,
+            TunnelStarted = engine.Running,
+            Virtualized = list.ItemsSource != null,
+            WindowWidth = root.ActualWidth,
+            WindowHeight = root.ActualHeight,
             ScrollRoundTripPassed = true,
             Pressure = new
             {
-                HiddenItems = pressureItemsHidden, ScrollPreserved = pressureScrollPreserved,
+                HiddenItems = pressureItemsHidden,
+                ScrollPreserved = pressureScrollPreserved,
                 OffsetsMatch = AppCardBenchmarkOffsetsMatch(pressureBefore, pressureAfter),
-                VisibleRowsPreserved = pressureVisibleRowsPreserved, SelectionPreserved = true, ExpansionPreserved = true,
-                Before = pressureBefore, After = pressureAfter
+                VisibleRowsPreserved = pressureVisibleRowsPreserved,
+                SelectionPreserved = true,
+                ExpansionPreserved = true,
+                Before = pressureBefore,
+                After = pressureAfter
             },
             Cycles = results
         }, Store.JsonOptions));
@@ -204,7 +221,8 @@ internal sealed partial class FluentWindow
                 return;
             double milliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             firstFrame ??= milliseconds;
-            if (inTray) return;
+            if (inTray)
+                return;
             try
             {
                 var view = ReadAppCardBenchmarkView(list, outer);
@@ -219,12 +237,20 @@ internal sealed partial class FluentWindow
         {
             started = Stopwatch.GetTimestamp();
             Restore();
-            try { return await completion.Task.WaitAsync(TimeSpan.FromSeconds(20), token); }
+            try
+            {
+                return await completion.Task.WaitAsync(TimeSpan.FromSeconds(20), token);
+            }
             catch (TimeoutException)
             {
                 var after = ReadAppCardBenchmarkView(list, outer);
                 throw new InvalidOperationException("После возврата изменились прокрутка, карточки или их состояние. " +
-                    JsonSerializer.Serialize(new { Before = before, After = after, FirstFrame = firstFrame }));
+                    JsonSerializer.Serialize(new
+                    {
+                        Before = before,
+                        After = after,
+                        FirstFrame = firstFrame
+                    }));
             }
         }
         finally { CompositionTarget.Rendering -= Rendered; }

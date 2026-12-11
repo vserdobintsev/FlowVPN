@@ -80,8 +80,14 @@ internal sealed partial class FluentWindow
         panel.Children.Add(hint);
         panel.Children.Add(inputRow);
         panel.Children.Add(toolbar);
-        var empty = new TextBlock { Text = "Добавьте сайты, которые должны открываться через VPN.", FontSize = 13,
-            Opacity = .7, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12) };
+        var empty = new TextBlock
+        {
+            Text = "Добавьте сайты, которые должны открываться через VPN.",
+            FontSize = 13,
+            Opacity = .7,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(12)
+        };
         panel.Children.Add(list);
         panel.Children.Add(empty);
         panel.Children.Add(status);
@@ -103,8 +109,14 @@ internal sealed partial class FluentWindow
         if (splitSave)
         {
             var actions = new Grid { ColumnSpacing = 8 };
-            actions.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            actions.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+            actions.ColumnDefinitions.Add(new()
+            {
+                Width = GridLength.Auto
+            });
+            actions.ColumnDefinitions.Add(new()
+            {
+                Width = new GridLength(1, GridUnitType.Star)
+            });
             actions.Children.Add(saveWithRestart);
             Grid.SetColumn(cancel, 1);
             actions.Children.Add(cancel);
@@ -129,8 +141,10 @@ internal sealed partial class FluentWindow
             if (closed)
                 return;
             invalid = duplicates = 0;
-            foreach (var entry in entries) ValidateEntry(entry);
-            foreach (var entry in rows.Keys) PaintEntry(entry);
+            foreach (var entry in entries)
+                ValidateEntry(entry);
+            foreach (var entry in rows.Keys)
+                PaintEntry(entry);
             UpdateSummary();
         }
         void ValidateEntry(DomainEntry entry)
@@ -145,7 +159,8 @@ internal sealed partial class FluentWindow
         }
         void PaintEntry(DomainEntry entry)
         {
-            if (!rows.TryGetValue(entry, out var row)) return;
+            if (!rows.TryGetValue(entry, out var row))
+                return;
             string? match = entry.Match, host = entry.Host;
             bool marked = match != null || host == null;
             row.Card.Background = marked ? markedBrush : null;
@@ -169,36 +184,47 @@ internal sealed partial class FluentWindow
         }
         void ReadEdit(DomainEntry entry, TextBox edit)
         {
-            if (closed || !rows.TryGetValue(entry, out var current) || current.Input != edit || entry.Text == edit.Text) return;
-            if (entry.Host == null) invalid--;
-            if (entry.Match != null) duplicates--;
+            if (closed || !rows.TryGetValue(entry, out var current) || current.Input != edit || entry.Text == edit.Text)
+                return;
+            if (entry.Host == null)
+                invalid--;
+            if (entry.Match != null)
+                duplicates--;
             entry.Text = edit.Text;
             ValidateEntry(entry);
             // TextChanging is synchronous and may run during layout. Update the data now
             // so a recycled field cannot lose its edit; update XAML on the next UI turn.
             changedEntries.Add(entry);
-            if (refreshQueued) return;
+            if (refreshQueued)
+                return;
             refreshQueued = DispatcherQueue.TryEnqueue(RefreshEdits);
         }
         void RefreshEdits()
         {
             refreshQueued = false;
-            if (closed) return;
-            foreach (var entry in changedEntries) PaintEntry(entry);
+            if (closed)
+                return;
+            foreach (var entry in changedEntries)
+                PaintEntry(entry);
             changedEntries.Clear();
             UpdateSummary();
         }
         void FlushEdits()
         {
-            foreach (var (entry, row) in rows) ReadEdit(entry, row.Input);
+            foreach (var (entry, row) in rows)
+                ReadEdit(entry, row.Input);
         }
         void RemoveEntry(DomainEntry entry)
         {
-            if (rows.TryGetValue(entry, out var row)) ReadEdit(entry, row.Input);
-            if (!entries.Remove(entry)) return;
+            if (rows.TryGetValue(entry, out var row))
+                ReadEdit(entry, row.Input);
+            if (!entries.Remove(entry))
+                return;
             rows.Remove(entry);
-            if (entry.Host == null) invalid--;
-            if (entry.Match != null) duplicates--;
+            if (entry.Host == null)
+                invalid--;
+            if (entry.Match != null)
+                duplicates--;
             UpdateSummary();
         }
         void ReleaseRow(Microsoft.UI.Xaml.Controls.Primitives.SelectorItem container)
@@ -224,13 +250,16 @@ internal sealed partial class FluentWindow
                 return;
             }
             if (args.Item is not DomainEntry entry ||
-                args.Phase != 0 && !ReferenceEquals(sender.ItemFromContainer(container), entry)) return;
+                args.Phase != 0 && !ReferenceEquals(sender.ItemFromContainer(container), entry))
+                return;
             if (card == null)
             {
-                if (args.Phase == 0) args.RegisterUpdateCallback(BindRow);
+                if (args.Phase == 0)
+                    args.RegisterUpdateCallback(BindRow);
                 return;
             }
-            if (ReferenceEquals(card.Tag, entry) && rows.TryGetValue(entry, out var bound) && bound.Card == card) return;
+            if (ReferenceEquals(card.Tag, entry) && rows.TryGetValue(entry, out var bound) && bound.Card == card)
+                return;
             ReleaseRow(container);
             var edit = (TextBox)card.FindName("DomainField");
             var indicator = (FontIcon)card.FindName("Warning");
@@ -242,9 +271,11 @@ internal sealed partial class FluentWindow
                 edit.TextChanging += (_, _) => { if (card.Tag is DomainEntry current) ReadEdit(current, edit); };
                 edit.LostFocus += (_, _) =>
                 {
-                    if (closed || card.Tag is not DomainEntry current) return;
+                    if (closed || card.Tag is not DomainEntry current)
+                        return;
                     ReadEdit(current, edit);
-                    if (current.Host is { } host && edit.Text != host) edit.Text = host;
+                    if (current.Host is { } host && edit.Text != host)
+                        edit.Text = host;
                 };
                 remove.Click += (_, _) => { if (card.Tag is DomainEntry current) RemoveEntry(current); };
             }
@@ -264,7 +295,8 @@ internal sealed partial class FluentWindow
             var added = new List<DomainEntry>();
             foreach (string line in parsed.Lines)
             {
-                if (!existing.Add(line)) continue;
+                if (!existing.Add(line))
+                    continue;
                 var entry = new DomainEntry(line);
                 ValidateEntry(entry);
                 added.Add(entry);
@@ -276,7 +308,8 @@ internal sealed partial class FluentWindow
             }
             else
             {
-                foreach (var entry in added) entries.Add(entry);
+                foreach (var entry in added)
+                    entries.Add(entry);
             }
             input.Text = "";
             UpdateSummary();
@@ -308,15 +341,20 @@ internal sealed partial class FluentWindow
         {
             // Read the realized fields as well before committing the complete model.
             FlushEdits();
-            if (input.Text.Trim().Length > 0) AddText(input.Text);
-            if (invalid != 0) return false;
+            if (input.Text.Trim().Length > 0)
+                AddText(input.Text);
+            if (invalid != 0)
+                return false;
             if (restart && !connection.CanRestart)
             {
                 saveError.Message = "Соединение изменилось. Выберите «Сохранить» в меню кнопки.";
                 saveError.IsOpen = true;
                 return false;
             }
-            try { Store.SaveDomains(settings, profile, [.. entries.Select(entry => entry.Host!).Distinct(StringComparer.OrdinalIgnoreCase)]); }
+            try
+            {
+                Store.SaveDomains(settings, profile, [.. entries.Select(entry => entry.Host!).Distinct(StringComparer.OrdinalIgnoreCase)]);
+            }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
             {
                 saveError.Message = "Не удалось записать настройки. Изменения остались в редакторе. Повторите сохранение.";
@@ -329,7 +367,8 @@ internal sealed partial class FluentWindow
         }
         void SaveFromMenu(bool restart)
         {
-            if (TrySave(restart)) dialog.Hide();
+            if (TrySave(restart))
+                dialog.Hide();
         }
         saveWithRestart.Click += (_, _) => SaveFromMenu(true);
         saveOption.Click += (_, _) => SaveFromMenu(false);
@@ -338,12 +377,14 @@ internal sealed partial class FluentWindow
         dialog.Opened += async (_, _) =>
         {
             input.Focus(FocusState.Programmatic);
-            if (!loadingCoverage) return;
+            if (!loadingCoverage)
+                return;
             var token = coverageLifetime.Token;
             try
             {
                 coverage = await Task.Run(() => DomainRepository.Current(domainSelection.Categories, token), token);
-                if (coverage == null) coverageStatus = " · доменная база ещё не загружена";
+                if (coverage == null)
+                    coverageStatus = " · доменная база ещё не загружена";
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
             catch (Exception error) when (DomainRepository.CacheError(error))
@@ -351,7 +392,8 @@ internal sealed partial class FluentWindow
                 coverageStatus = " · не удалось проверить совпадения с базой";
             }
             loadingCoverage = false;
-            if (!closed && !token.IsCancellationRequested) Validate();
+            if (!closed && !token.IsCancellationRequested)
+                Validate();
         };
         bool checkVirtualization = Entry.VisualTest && visualDialogName == "domains-large";
         if (checkVirtualization)
@@ -405,7 +447,8 @@ internal sealed partial class FluentWindow
                 for (int i = 0; i < 40; i++)
                 {
                     list.UpdateLayout();
-                    if (rows.ContainsKey(target)) return;
+                    if (rows.ContainsKey(target))
+                        return;
                     await Task.Delay(25);
                 }
                 throw new InvalidOperationException("A scrolled domain row was not realized");
@@ -420,24 +463,38 @@ internal sealed partial class FluentWindow
             if (entries.Count != before + 3000 || rows.Count >= 100 || first.Text != edited)
                 throw new InvalidOperationException($"Bulk paste failed: domains {entries.Count}, editors {rows.Count}, original edit '{first.Text}'");
             File.WriteAllText(Path.Combine(Store.Root, "design-preview", "domain-virtualization-checks.json"),
-                System.Text.Json.JsonSerializer.Serialize(new { InitialDomains = 6000, Pasted = 3000, Domains = entries.Count,
-                    RealizedAfterPaste = rows.Count, EditedText = first.Text, FocusPreservedOnSiblingRemoval = true }, Store.JsonOptions));
-        } : null);
+                System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    InitialDomains = 6000,
+                    Pasted = 3000,
+                    Domains = entries.Count,
+                    RealizedAfterPaste = rows.Count,
+                    EditedText = first.Text,
+                    FocusPreservedOnSiblingRemoval = true
+                }, Store.JsonOptions));
+        }
+        : null);
         dialogOpen = true;
         try
         {
             await dialog.ShowAsync();
         }
         finally { closed = true; coverageLifetime.Cancel(); dialogOpen = false; }
-        if (!saved || windowClosed) return;
+        if (!saved || windowClosed)
+            return;
         BindProfile();
-        if (engine.Running && engine.ActiveProfileId == profile.Id) Pending();
+        if (engine.Running && engine.ActiveProfileId == profile.Id)
+            Pending();
         if (restartAfterSave)
         {
-            try { await connection.Restart(); }
+            try
+            {
+                await connection.Restart();
+            }
             catch (Exception error)
             {
-                if (!windowClosed) await Message(error.Message, "Домены сохранены. Не удалось перезапустить VPN");
+                if (!windowClosed)
+                    await Message(error.Message, "Домены сохранены. Не удалось перезапустить VPN");
             }
         }
     }

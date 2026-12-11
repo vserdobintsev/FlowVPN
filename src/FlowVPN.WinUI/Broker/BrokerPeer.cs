@@ -46,7 +46,10 @@ internal static class BrokerPeer
                 handle.Dispose();
                 throw new Win32Exception(error, "Не удалось создать защищённый канал VPN.");
             }
-            try { return new NamedPipeServerStream(PipeDirection.InOut, true, false, handle); }
+            try
+            {
+                return new NamedPipeServerStream(PipeDirection.InOut, true, false, handle);
+            }
             catch { handle.Dispose(); throw; }
         }
         finally { LocalFree(descriptor); }
@@ -99,7 +102,10 @@ internal static class BrokerPeer
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct SecurityAttributes { public int Length; public IntPtr Descriptor; public int InheritHandle; }
+    struct SecurityAttributes
+    {
+        public int Length; public IntPtr Descriptor; public int InheritHandle;
+    }
     [DllImport("kernel32.dll", EntryPoint = "CreateNamedPipeW", CharSet = CharSet.Unicode, SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     static extern SafePipeHandle CreateNamedPipe(string name, uint openMode, uint pipeMode, uint maxInstances, uint outSize, uint inSize, uint timeout, ref SecurityAttributes attributes);

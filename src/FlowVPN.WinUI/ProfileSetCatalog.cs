@@ -1,6 +1,9 @@
 namespace FlowVPN;
 
-internal enum ProfileSetOperation { Union, Intersection, Difference, SymmetricDifference }
+internal enum ProfileSetOperation
+{
+    Union, Intersection, Difference, SymmetricDifference
+}
 
 internal sealed record ProfileSetEntry(string Id, string Name, string Description, string Icon,
     IReadOnlyList<string> PresetIds, int AvailableCount, string CustomSetId = "")
@@ -82,10 +85,18 @@ internal static class ProfileSetCatalog
             var operand = NormalizeMembers(catalog[id].PresetIds, allowEmpty: true);
             switch (operation)
             {
-                case ProfileSetOperation.Union: result.UnionWith(operand); break;
-                case ProfileSetOperation.Intersection: result.IntersectWith(operand); break;
-                case ProfileSetOperation.Difference: result.ExceptWith(operand); break;
-                case ProfileSetOperation.SymmetricDifference: result.SymmetricExceptWith(operand); break;
+                case ProfileSetOperation.Union:
+                    result.UnionWith(operand);
+                    break;
+                case ProfileSetOperation.Intersection:
+                    result.IntersectWith(operand);
+                    break;
+                case ProfileSetOperation.Difference:
+                    result.ExceptWith(operand);
+                    break;
+                case ProfileSetOperation.SymmetricDifference:
+                    result.SymmetricExceptWith(operand);
+                    break;
             }
         }
         return NormalizeMembers(result, allowEmpty: true);
@@ -127,7 +138,8 @@ internal static class ProfileSetCatalog
         foreach (var preset in presets)
         {
             string id = preset.Definition.Id;
-            if (!ValidId(id)) throw new InvalidDataException("Каталог содержит некорректный идентификатор приложения.");
+            if (!ValidId(id))
+                throw new InvalidDataException("Каталог содержит некорректный идентификатор приложения.");
             map.TryAdd(id, preset);
             if (map.Count > MaximumMembers)
                 throw new InvalidDataException("Каталог превышает допустимые 128 приложений.");

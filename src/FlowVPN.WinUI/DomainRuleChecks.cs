@@ -39,7 +39,11 @@ internal static class DomainRuleChecks
         restart = connection.Restart();
         response.SetException(new IOException("Synthetic restart failure"));
         bool failed = false;
-        try { await restart; } catch (IOException) { failed = true; }
+        try
+        {
+            await restart;
+        }
+        catch (IOException) { failed = true; }
         check(failed && restarts.Count == 2, "A restart error reaches the editor without a fallback new connection");
         editedSession.Cancel();
         await connection.Restart();
@@ -60,7 +64,10 @@ internal static class DomainRuleChecks
             """{"rules":[{"domain_keyword":[]}]}""" })
         {
             bool refused = false;
-            try { BrokerPlanBuilder.ReadDomainRules(System.Text.Encoding.UTF8.GetBytes(bad), default); }
+            try
+            {
+                BrokerPlanBuilder.ReadDomainRules(System.Text.Encoding.UTF8.GetBytes(bad), default);
+            }
             catch (Exception error) when (error is InvalidDataException or System.Text.Json.JsonException) { refused = true; }
             check(refused, "The broker plan rejects malformed or unsupported domain rules");
         }

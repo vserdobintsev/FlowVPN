@@ -53,7 +53,8 @@ internal sealed partial class FluentWindow
                 var button = VisualDescendants<Button>(dialog).Single(item =>
                     item.Name == (save ? "PrimaryButton" : "CloseButton") && Equals(item.Content, label) && item.ActualWidth > 0);
                 await Invoke(button, timeout.Token);
-                while (dialogOpen) await Task.Delay(20, timeout.Token);
+                while (dialogOpen)
+                    await Task.Delay(20, timeout.Token);
             }
             finally { if (dialogOpen) dialog?.Hide(); }
         }
@@ -66,7 +67,8 @@ internal sealed partial class FluentWindow
             AgentView<TextBox>("Input").Text = message;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             await Invoke(AgentView<Button>("Send"), timeout.Token);
-            while (!agentPaused || agentPumping) await Task.Delay(20, timeout.Token);
+            while (!agentPaused || agentPumping)
+                await Task.Delay(20, timeout.Token);
             check(agentFailure && agentQueue.Count == 1 && agentQueue[0].Text == message && transport.Requests == 0,
                 "Sending through an unavailable VPN retains one draft without contacting the provider");
             var draft = agentQueue[0];

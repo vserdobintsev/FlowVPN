@@ -34,7 +34,8 @@ internal sealed partial class FluentWindow
     {
         double viewport = root.ActualWidth;
         if (agentDragOrigin.HasValue && (Math.Abs(agentDragViewport - viewport) > .5 ||
-            agentDragScale != (root.XamlRoot?.RasterizationScale ?? 1))) AbortAgentPaneDrag();
+            agentDragScale != (root.XamlRoot?.RasterizationScale ?? 1)))
+            AbortAgentPaneDrag();
         var bounds = AgentPaneBounds(viewport);
         double automatic = Math.Clamp(viewport * .29, 376, 480);
         var requested = agentCompact ? null : agentWidthPreview ?? settings.AgentPaneWidth;
@@ -54,11 +55,13 @@ internal sealed partial class FluentWindow
         thumb.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) =>
         {
             pointerReleased = true;
-            if (!thumb.DragThumb.IsDragging) EndAgentPaneResize(false);
+            if (!thumb.DragThumb.IsDragging)
+                EndAgentPaneResize(false);
         }), true);
         thumb.DragThumb.DragStarted += (_, _) =>
         {
-            if (agentDragOrigin.HasValue) AbortAgentPaneDrag(releaseCapture: false);
+            if (agentDragOrigin.HasValue)
+                AbortAgentPaneDrag(releaseCapture: false);
             gesture++;
             pointerReleased = false;
             thumb.Focus(FocusState.Pointer);
@@ -67,12 +70,17 @@ internal sealed partial class FluentWindow
         thumb.DragThumb.DragDelta += (_, args) => MoveAgentPaneResize(args.HorizontalChange);
         thumb.DragThumb.DragCompleted += (_, args) =>
         {
-            if (args.Canceled) { EndAgentPaneResize(true); return; }
+            if (args.Canceled)
+            {
+                EndAgentPaneResize(true);
+                return;
+            }
             // WinUI also reports Canceled=false on unexpected capture loss. Wait for the release event to bubble.
             long completed = gesture;
             DispatcherQueue.TryEnqueue(() =>
             {
-                if (completed == gesture && ReferenceEquals(thumb, agentPaneResizeThumb)) EndAgentPaneResize(!pointerReleased);
+                if (completed == gesture && ReferenceEquals(thumb, agentPaneResizeThumb))
+                    EndAgentPaneResize(!pointerReleased);
             });
         };
         thumb.AddHandler(UIElement.DoubleTappedEvent, new DoubleTappedEventHandler((_, args) => { args.Handled = true; ResetAgentPaneWidth(); }), true);
@@ -81,7 +89,8 @@ internal sealed partial class FluentWindow
 
     void UpdateAgentPaneResize(double min, double max, double width)
     {
-        if (agentPaneResizeThumb is not { } thumb) return;
+        if (agentPaneResizeThumb is not { } thumb)
+            return;
         thumb.Visibility = !agentCompact && max - min > .5 ? Visibility.Visible : Visibility.Collapsed;
         thumb.UpdateRange(min, max, width);
     }
@@ -89,7 +98,8 @@ internal sealed partial class FluentWindow
     void BeginAgentPaneResize()
     {
         FinishAgentPaneTransition();
-        if (agentCompact || agentPane?.Visibility != Visibility.Visible || agentDragOrigin.HasValue) return;
+        if (agentCompact || agentPane?.Visibility != Visibility.Visible || agentDragOrigin.HasValue)
+            return;
         CommitAgentPaneKeyboard();
         agentDragViewport = root.ActualWidth;
         agentDragScale = root.XamlRoot?.RasterizationScale ?? 1;
@@ -98,11 +108,13 @@ internal sealed partial class FluentWindow
 
     void MoveAgentPaneResize(double deltaX)
     {
-        if (!agentDragOrigin.HasValue || !double.IsFinite(deltaX) || deltaX == 0) return;
+        if (!agentDragOrigin.HasValue || !double.IsFinite(deltaX) || deltaX == 0)
+            return;
         var bounds = AgentPaneBounds(root.ActualWidth);
         // Thumb normalizes native pointer events to the transform at drag start, even as its left edge moves.
         agentWidthPreview = Math.Clamp(agentWidthPreview!.Value - deltaX, bounds.Min, bounds.Max);
-        if (agentResizeFrame) return;
+        if (agentResizeFrame)
+            return;
         agentResizeFrame = true;
         CompositionTarget.Rendering += RenderAgentPaneResize;
     }
@@ -110,30 +122,35 @@ internal sealed partial class FluentWindow
     void RenderAgentPaneResize(object? sender, object args)
     {
         StopAgentResizeFrame();
-        if (!windowClosed && !inTray && agentDragOrigin.HasValue) Responsive();
+        if (!windowClosed && !inTray && agentDragOrigin.HasValue)
+            Responsive();
     }
 
     void StopAgentResizeFrame()
     {
-        if (!agentResizeFrame) return;
+        if (!agentResizeFrame)
+            return;
         agentResizeFrame = false;
         CompositionTarget.Rendering -= RenderAgentPaneResize;
     }
 
     void EndAgentPaneResize(bool cancel)
     {
-        if (agentDragOrigin is not { } origin) return;
+        if (agentDragOrigin is not { } origin)
+            return;
         var requested = agentWidthPreview;
         AbortAgentPaneDrag();
         if (!cancel && requested.HasValue && Math.Abs(requested.Value - origin) > .5)
             PersistAgentPaneWidth(requested);
-        if (!windowClosed) Responsive();
+        if (!windowClosed)
+            Responsive();
     }
 
     void AbortAgentPaneDrag(bool releaseCapture = true)
     {
         StopAgentResizeFrame();
-        if (!agentDragOrigin.HasValue) return;
+        if (!agentDragOrigin.HasValue)
+            return;
         agentDragOrigin = agentWidthPreview = null;
         if (releaseCapture && agentPaneResizeThumb?.DragThumb is { IsDragging: true } thumb)
         {
@@ -144,11 +161,13 @@ internal sealed partial class FluentWindow
 
     bool CancelAgentPaneResize()
     {
-        if (agentDragOrigin == null && agentWidthPreview == null) return false;
+        if (agentDragOrigin == null && agentWidthPreview == null)
+            return false;
         agentWidthKeyTimer?.Stop();
         agentWidthPreview = null;
         AbortAgentPaneDrag();
-        if (!windowClosed) Responsive();
+        if (!windowClosed)
+            Responsive();
         return true;
     }
 
@@ -165,17 +184,25 @@ internal sealed partial class FluentWindow
         AbortAgentPaneDrag();
         agentWidthPreview = null;
         PersistAgentPaneWidth(null);
-        if (!windowClosed) Responsive();
+        if (!windowClosed)
+            Responsive();
     }
 
     bool HandleAgentPaneResizeKey(VirtualKey key)
     {
-        if (key == VirtualKey.Escape) return CancelAgentPaneResize();
-        if (agentCompact || agentPane?.Visibility != Visibility.Visible || agentDragOrigin.HasValue) return false;
+        if (key == VirtualKey.Escape)
+            return CancelAgentPaneResize();
+        if (agentCompact || agentPane?.Visibility != Visibility.Visible || agentDragOrigin.HasValue)
+            return false;
         if (key is VirtualKey.Enter or VirtualKey.Left or VirtualKey.Right or VirtualKey.Home or VirtualKey.End)
             FinishAgentPaneTransition();
-        if (!AgentWantsExpanded) return false;
-        if (key == VirtualKey.Enter) { ResetAgentPaneWidth(); return true; }
+        if (!AgentWantsExpanded)
+            return false;
+        if (key == VirtualKey.Enter)
+        {
+            ResetAgentPaneWidth();
+            return true;
+        }
         var bounds = AgentPaneBounds(root.ActualWidth);
         double width = EffectiveAgentPaneWidth();
         double next = key switch
@@ -186,9 +213,11 @@ internal sealed partial class FluentWindow
             VirtualKey.End => bounds.Max,
             _ => double.NaN
         };
-        if (double.IsNaN(next)) return false;
+        if (double.IsNaN(next))
+            return false;
         next = Math.Clamp(next, bounds.Min, bounds.Max);
-        if (Math.Abs(next - width) < .5) return true;
+        if (Math.Abs(next - width) < .5)
+            return true;
         agentWidthPreview = next;
         if (agentWidthKeyTimer == null)
         {
@@ -204,7 +233,8 @@ internal sealed partial class FluentWindow
     void CommitAgentPaneKeyboard()
     {
         agentWidthKeyTimer?.Stop();
-        if (agentDragOrigin.HasValue || agentWidthPreview is not { } width) return;
+        if (agentDragOrigin.HasValue || agentWidthPreview is not { } width)
+            return;
         agentWidthPreview = null;
         PersistAgentPaneWidth(width);
     }
@@ -212,9 +242,13 @@ internal sealed partial class FluentWindow
     void PersistAgentPaneWidth(double? width)
     {
         double? previous = settings.AgentPaneWidth;
-        if (previous == width) return;
+        if (previous == width)
+            return;
         settings.AgentPaneWidth = width;
-        try { Store.Save(settings); }
+        try
+        {
+            Store.Save(settings);
+        }
         catch (Exception error)
         {
             settings.AgentPaneWidth = previous;
@@ -294,9 +328,11 @@ internal sealed partial class FluentWindow
 
         internal void SetAutomationValue(double value)
         {
-            if (!double.IsFinite(value) || value < Minimum || value > Maximum) throw new ArgumentOutOfRangeException(nameof(value));
+            if (!double.IsFinite(value) || value < Minimum || value > Maximum)
+                throw new ArgumentOutOfRangeException(nameof(value));
             host.FinishAgentPaneTransition();
-            if (!CanResize) throw new InvalidOperationException("Ширину панели сейчас нельзя изменить.");
+            if (!CanResize)
+                throw new InvalidOperationException("Ширину панели сейчас нельзя изменить.");
             host.AbortAgentPaneDrag();
             host.agentWidthKeyTimer?.Stop();
             host.agentWidthPreview = null;
@@ -319,7 +355,8 @@ internal sealed partial class FluentWindow
         public bool IsReadOnly => !thumb.CanResize;
         public void SetValue(double value)
         {
-            if (IsReadOnly) throw new InvalidOperationException("Ширину панели сейчас нельзя изменить.");
+            if (IsReadOnly)
+                throw new InvalidOperationException("Ширину панели сейчас нельзя изменить.");
             thumb.SetAutomationValue(value);
         }
     }

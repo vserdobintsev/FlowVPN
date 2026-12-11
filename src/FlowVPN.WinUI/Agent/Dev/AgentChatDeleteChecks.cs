@@ -24,7 +24,14 @@ internal sealed partial class FluentWindow
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(18));
         async Task WaitFor(Func<bool> predicate, string step)
         {
-            try { while (!predicate()) { root.UpdateLayout(); await Task.Delay(20, timeout.Token); } }
+            try
+            {
+                while (!predicate())
+                {
+                    root.UpdateLayout();
+                    await Task.Delay(20, timeout.Token);
+                }
+            }
             catch (OperationCanceledException) { throw new InvalidOperationException("Chat deletion check timed out: " + step); }
         }
         static void Press(Button button) =>

@@ -9,7 +9,10 @@ internal static class ProfileSetChecks
         void Reject(Action action, string label)
         {
             bool rejected = false;
-            try { action(); }
+            try
+            {
+                action();
+            }
             catch (InvalidDataException) { rejected = true; }
             check(rejected, label);
         }
@@ -17,7 +20,13 @@ internal static class ProfileSetChecks
         {
             var rule = AppRule.File(@"D:\PrivateDevice\" + id + ".exe", id);
             rule.GroupId = "preset:" + id;
-            return new(new() { Id = id, Name = id, Description = id, RecommendedProfile = id is "alpha" or "beta" }, [new(rule, rule.Path)]);
+            return new(new()
+            {
+                Id = id,
+                Name = id,
+                Description = id,
+                RecommendedProfile = id is "alpha" or "beta"
+            }, [new(rule, rule.Path)]);
         }
         DetectedPreset[] presets = [Preset("alpha"), Preset("beta"), Preset("gamma"), Preset("delta")];
         presets[1].Components.Add(new(AppRule.File(@"D:\PrivateDevice\shared-host.exe"), @"D:\PrivateDevice\shared-host.exe", Suggested: false));
@@ -118,7 +127,8 @@ internal static class ProfileSetChecks
         Reject(() => ProfileSetCatalog.Create(naming, "Too many", Enumerable.Range(0, 129).Select(i => "app-" + i)), "Member count limits are enforced before saving");
         check(naming.ApplicationSets.Count == count, "Rejected set creation leaves settings unchanged");
         var bounded = new Settings();
-        for (int i = 0; i < ProfileSetCatalog.MaximumSets; i++) ProfileSetCatalog.Create(bounded, "Set", ["alpha"]);
+        for (int i = 0; i < ProfileSetCatalog.MaximumSets; i++)
+            ProfileSetCatalog.Create(bounded, "Set", ["alpha"]);
         Reject(() => ProfileSetCatalog.Create(bounded, "Overflow", ["alpha"]), "Saved-set count is bounded independently of the built-in catalog");
         var wide = new Settings();
         _ = ProfileSetCatalog.Create(wide, "Left", Enumerable.Range(0, 80).Select(i => "left-" + i));

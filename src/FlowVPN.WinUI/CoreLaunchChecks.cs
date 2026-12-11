@@ -10,8 +10,11 @@ internal static class CoreLaunchChecks
         var profile = new VpnProfile { SourceId = source.Id, Apps = [new() { Pattern = "original" }], Domains = ["before.example"] };
         var settings = new Settings
         {
-            Sources = [new() { Id = "other" }, source], Profiles = [new() { Id = profile.Id }],
-            BaseRulesEnabled = false, BaseDomainCategory = "none", AdditionalDomainCategories = ["category"]
+            Sources = [new() { Id = "other" }, source],
+            Profiles = [new() { Id = profile.Id }],
+            BaseRulesEnabled = false,
+            BaseDomainCategory = "none",
+            AdditionalDomainCategories = ["category"]
         };
         var launch = VpnEngine.CaptureConnectionSettings(settings, profile);
         source.ConnectionJson = "updated";
@@ -30,9 +33,15 @@ internal static class CoreLaunchChecks
         catch (IOException) { }
         check(restored, "A failed settings write rolls back the value before the UI rebinds its controls");
         bool shellRejected = false, commandRejected = false;
-        try { using var _ = CoreIntegrity.Start(new ProcessStartInfo { UseShellExecute = true }); }
+        try
+        {
+            using var _ = CoreIntegrity.Start(new ProcessStartInfo { UseShellExecute = true });
+        }
         catch (InvalidOperationException) { shellRejected = true; }
-        try { using var _ = CoreIntegrity.Start(new ProcessStartInfo { Arguments = "version" }); }
+        try
+        {
+            using var _ = CoreIntegrity.Start(new ProcessStartInfo { Arguments = "version" });
+        }
         catch (InvalidOperationException) { commandRejected = true; }
         check(shellRejected && commandRejected, "Core launcher rejects shell execution and unstructured command lines before opening files");
 
@@ -44,7 +53,10 @@ internal static class CoreLaunchChecks
             using (CoreIntegrity.LockDirectories(child))
             {
                 bool blocked = false;
-                try { Directory.Move(fixture, moved); }
+                try
+                {
+                    Directory.Move(fixture, moved);
+                }
                 catch (IOException) { blocked = true; }
                 check(blocked, "A leased core ancestor cannot be renamed while a child process uses its files");
                 string data = Path.Combine(fixture, "ordinary-data.txt");
@@ -58,8 +70,10 @@ internal static class CoreLaunchChecks
         }
         finally
         {
-            if (Directory.Exists(fixture)) Directory.Delete(fixture, true);
-            if (Directory.Exists(moved)) Directory.Delete(moved, true);
+            if (Directory.Exists(fixture))
+                Directory.Delete(fixture, true);
+            if (Directory.Exists(moved))
+                Directory.Delete(moved, true);
         }
 
         var brokerStart = BrokerClient.CreateStartInfo("FlowVPN.Broker." + new string('A', 64), new string('B', 64), 123);
@@ -67,7 +81,10 @@ internal static class CoreLaunchChecks
             "Broker startup carries only a pipe name, nonce and parent PID, without user paths");
 #if FLOWVPN_PACKAGE
         bool rootRejected = false;
-        try { Entry.ConfigureRoot(["--root", Path.GetTempPath()]); }
+        try
+        {
+            Entry.ConfigureRoot(["--root", Path.GetTempPath()]);
+        }
         catch (ArgumentException) { rootRejected = true; }
         check(rootRejected && Store.Root == AppContext.BaseDirectory, "MSIX rejects engine-root overrides");
 #else

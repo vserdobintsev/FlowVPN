@@ -22,14 +22,20 @@ internal static class BaseDomainSelectionChecks
             "Rule cache identity depends on membership while settings identity also preserves the primary-list choice");
         check(BaseDomainSelection.Create("none").Categories.Count == 0, "An explicit empty domain selection does not remove the independently enabled GeoIP policy");
         bool tooMany = false;
-        try { _ = BaseDomainSelection.Create("none", Enumerable.Range(0, 33).Select(i => "category-" + i)); }
+        try
+        {
+            _ = BaseDomainSelection.Create("none", Enumerable.Range(0, 33).Select(i => "category-" + i));
+        }
         catch (InvalidDataException) { tooMany = true; }
         check(tooMany && BaseDomainSelection.Create("ru-blocked", Enumerable.Range(0, 32).Select(i => "category-" + i)).Categories.Count == 33,
             "Additional categories have an explicit maximum of 32 plus the optional primary list");
         foreach (string invalid in new[] { "../private", "", "https://example.org", "none" })
         {
             bool rejected = false;
-            try { _ = BaseDomainSelection.Create("ru-blocked", [invalid]); }
+            try
+            {
+                _ = BaseDomainSelection.Create("ru-blocked", [invalid]);
+            }
             catch (InvalidDataException) { rejected = true; }
             check(rejected, "Additional category rejects unsafe or reserved identity: " + invalid);
         }
@@ -48,13 +54,19 @@ internal static class BaseDomainSelectionChecks
         check(GeoSiteReader.Read(archive, "one").Selected.Count == 4 && GeoSiteReader.Read(archive).Selected.Count == 0,
             "Single-category and catalogue-only GeoSite reads remain compatible");
         bool missing = false;
-        try { _ = GeoSiteReader.ReadMany(archive, ["one", "missing"]); }
+        try
+        {
+            _ = GeoSiteReader.ReadMany(archive, ["one", "missing"]);
+        }
         catch (InvalidDataException) { missing = true; }
         check(missing, "A missing selected category rejects the whole union instead of silently applying a partial policy");
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
         bool cancelled = false;
-        try { _ = GeoSiteReader.ReadMany(archive, ["one"], cancellation.Token); }
+        try
+        {
+            _ = GeoSiteReader.ReadMany(archive, ["one"], cancellation.Token);
+        }
         catch (OperationCanceledException) { cancelled = true; }
         check(cancelled, "GeoSite union parsing honours cancellation without preparing partial rules");
         var coverage = DomainCoverage.FromRuleSet(prepared);
@@ -65,14 +77,19 @@ internal static class BaseDomainSelectionChecks
     static byte[] Entry(string id, params DomainTerm[] terms)
     {
         var fields = new List<byte>(Field(10, Encoding.UTF8.GetBytes(id)));
-        foreach (var term in terms) fields.AddRange(Field(18, [8, (byte)term.Kind, .. Field(18, Encoding.UTF8.GetBytes(term.Value))]));
+        foreach (var term in terms)
+            fields.AddRange(Field(18, [8, (byte)term.Kind, .. Field(18, Encoding.UTF8.GetBytes(term.Value))]));
         return Field(10, [.. fields]);
     }
     static byte[] Field(byte tag, byte[] value)
     {
         var bytes = new List<byte> { tag };
         uint size = (uint)value.Length;
-        do { bytes.Add((byte)((size & 0x7fu) | (size > 0x7fu ? 0x80u : 0u))); size >>= 7; } while (size != 0);
+        do
+        {
+            bytes.Add((byte)((size & 0x7fu) | (size > 0x7fu ? 0x80u : 0u)));
+            size >>= 7;
+        } while (size != 0);
         bytes.AddRange(value);
         return [.. bytes];
     }

@@ -58,13 +58,18 @@ internal sealed partial class FluentWindow
             // Finish the native selection callback before restoring its controls or showing a dialog.
             DispatcherQueue.TryEnqueue(async () =>
             {
-                if (windowClosed) return;
-                if (restoreControls == null) SelectPage(page);
+                if (windowClosed)
+                    return;
+                if (restoreControls == null)
+                    SelectPage(page);
                 else
                 {
                     bool previous = binding;
                     binding = true;
-                    try { restoreControls(); }
+                    try
+                    {
+                        restoreControls();
+                    }
                     finally { binding = previous; }
                 }
                 await Message(ProfileSaveError(error), "Не удалось сохранить настройки");
@@ -84,7 +89,8 @@ internal sealed partial class FluentWindow
 
     void SelectProfile(VpnProfile profile, int destination = 0)
     {
-        if (windowClosed || !settings.Profiles.Contains(profile)) return;
+        if (windowClosed || !settings.Profiles.Contains(profile))
+            return;
         string previous = settings.SelectedProfileId;
         if (previous != profile.Id && !TrySaveSetting(() => settings.SelectedProfileId = profile.Id, () => settings.SelectedProfileId = previous))
             return;
@@ -94,12 +100,20 @@ internal sealed partial class FluentWindow
 
     void ChangeProfileMode(ComboBox sender)
     {
-        if (binding || windowClosed || Profile is not { } profile || sender.SelectedIndex is < 0 or > 2) return;
-        string mode = sender.SelectedIndex switch { 1 => "exclude", 2 => "all", _ => "include" };
+        if (binding || windowClosed || Profile is not { } profile || sender.SelectedIndex is < 0 or > 2)
+            return;
+        string mode = sender.SelectedIndex switch
+        {
+            1 => "exclude",
+            2 => "all",
+            _ => "include"
+        };
         string previous = profile.Mode;
-        if (previous == mode || !TrySaveSetting(() => profile.Mode = mode, () => profile.Mode = previous)) return;
+        if (previous == mode || !TrySaveSetting(() => profile.Mode = mode, () => profile.Mode = previous))
+            return;
         BindProfile();
-        if (engine.ActiveProfileId == profile.Id) Pending();
+        if (engine.ActiveProfileId == profile.Id)
+            Pending();
     }
     MenuFlyout ProfileActions(VpnProfile profile) => Menu(
         ("Название и оформление…", () => EditProfileIdentity(profile)),
@@ -131,7 +145,8 @@ internal sealed partial class FluentWindow
         }
         if (await Dialog("Удалить профиль?", new TextBlock { Text = "«" + profile.Name + "» будет удалён. Общие подключения и база блокировок сохранятся.", TextWrapping = TextWrapping.Wrap, MaxWidth = 440 }, "Удалить") != ContentDialogResult.Primary)
             return;
-        if (windowClosed) return;
+        if (windowClosed)
+            return;
         if (engine.Busy || engine.ActiveProfileId == profile.Id)
         {
             await Message("Сначала отключите этот профиль.");
@@ -185,7 +200,8 @@ internal sealed partial class FluentWindow
                 var source = settings.Sources[index];
                 var item = (ComboBoxItem)combo.Items[index];
                 string label = source.Name + " · " + ConnectionTypeLabel(source);
-                if (!Equals(item.Content, label)) item.Content = label;
+                if (!Equals(item.Content, label))
+                    item.Content = label;
             }
         }
     }
@@ -200,7 +216,8 @@ internal sealed partial class FluentWindow
             {
                 var combo = C<ComboBox>(name);
                 var selected = combo.Items.OfType<ComboBoxItem>().FirstOrDefault(item => item.Tag is string id && id == profile?.SourceId);
-                if (!ReferenceEquals(combo.SelectedItem, selected)) combo.SelectedItem = selected;
+                if (!ReferenceEquals(combo.SelectedItem, selected))
+                    combo.SelectedItem = selected;
             }
         }
         finally { binding = previous; }
@@ -216,9 +233,13 @@ internal sealed partial class FluentWindow
     void ChangeProfileSource(ComboBox sender)
     {
         if (binding || windowClosed || Profile is not { } profile || sender.SelectedItem is not ComboBoxItem { Tag: string sourceId }
-            || profile.SourceId == sourceId || !settings.Sources.Any(source => source.Id == sourceId)) return;
+            || profile.SourceId == sourceId || !settings.Sources.Any(source => source.Id == sourceId))
+            return;
         Exception? saveError = null;
-        try { CommitProfileSource(profile, sourceId, () => Store.Save(settings)); }
+        try
+        {
+            CommitProfileSource(profile, sourceId, () => Store.Save(settings));
+        }
         catch (Exception error) { saveError = error; }
         if (saveError != null)
         {
@@ -226,7 +247,8 @@ internal sealed partial class FluentWindow
             // Opening a dialog or resetting selection from inside that callback is avoidable reentrancy.
             DispatcherQueue.TryEnqueue(async () =>
             {
-                if (windowClosed) return;
+                if (windowClosed)
+                    return;
                 BindProfileSourceSelection(Profile);
                 await Message(ProfileSaveError(saveError), "Не удалось сохранить подключение");
             });
@@ -240,8 +262,10 @@ internal sealed partial class FluentWindow
     void RefreshProfileSourceLabel(VpnProfile profile)
     {
         string kind = settings.Sources.FirstOrDefault(source => source.Id == profile.SourceId)?.Kind ?? "Нет подключения";
-        if (profileSourceLabels.TryGetValue(profile.Id, out var label)) label.Text = kind;
+        if (profileSourceLabels.TryGetValue(profile.Id, out var label))
+            label.Text = kind;
         var item = C<ListView>("ProfileList").Items.OfType<ListViewItem>().FirstOrDefault(candidate => ReferenceEquals(candidate.Tag, profile));
-        if (item != null) ToolTipService.SetToolTip(item, profile.Name + " · " + kind);
+        if (item != null)
+            ToolTipService.SetToolTip(item, profile.Name + " · " + kind);
     }
 }

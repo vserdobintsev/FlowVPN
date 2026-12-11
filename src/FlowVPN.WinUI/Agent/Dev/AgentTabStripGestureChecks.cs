@@ -51,7 +51,10 @@ internal sealed partial class FluentWindow
             RememberTabStripPress(tail);
             check(!OpenLibraryFromTabStrip(tail), "One free press following a tab close cannot count as a free double click");
             conversationNavigating = true;
-            try { check(!DoubleClick(tail, tail) && !agentLibraryOpen, "A double click cannot interrupt an ongoing tab transition"); }
+            try
+            {
+                check(!DoubleClick(tail, tail) && !agentLibraryOpen, "A double click cannot interrupt an ongoing tab transition");
+            }
             finally { conversationNavigating = false; }
             check(DoubleClick(tail, tail) && agentLibraryOpen && CurrentAgentConversationId == original,
                 "Double-clicking the empty tail opens the library without changing the current chat");
@@ -74,7 +77,8 @@ internal sealed partial class FluentWindow
             scroller.MaxWidth = savedMaxWidth;
             await NavigateConversation(added, close: true, delete: true);
             added = null;
-            foreach (var id in savedTabs) await CloseAgentConversation(id);
+            foreach (var id in savedTabs)
+                await CloseAgentConversation(id);
             await ShowAgentWorkspace(false);
             root.UpdateLayout();
             var empty = TopHit(surface.ActualWidth / 2, surface.ActualHeight / 2);
@@ -84,9 +88,12 @@ internal sealed partial class FluentWindow
         finally
         {
             scroller.MaxWidth = savedMaxWidth;
-            if (added != null) await NavigateConversation(added, close: true, delete: true);
-            foreach (var id in savedTabs) await OpenAgentConversation(id);
-            if (original != null) await OpenAgentConversation(original);
+            if (added != null)
+                await NavigateConversation(added, close: true, delete: true);
+            foreach (var id in savedTabs)
+                await OpenAgentConversation(id);
+            if (original != null)
+                await OpenAgentConversation(original);
             await ShowAgentWorkspace(false);
         }
     }

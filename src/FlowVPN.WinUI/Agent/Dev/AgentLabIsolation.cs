@@ -32,12 +32,22 @@ internal static class AgentLabIsolation
             var index = new AgentConversationIndex(
                 [new(active, "Черновик", "chat", DateTimeOffset.UtcNow), new(closed, "Архив", "chat", DateTimeOffset.UtcNow)],
                 [active], active);
-            archive.Save(index, active, new() { Input = "До отправки", Attachments = [new("пример.txt", "Приложение", null)] });
-            archive.Save(index, closed, new() { Lines = [new("Вы", "Привет")] });
+            archive.Save(index, active, new()
+            {
+                Input = "До отправки",
+                Attachments = [new("пример.txt", "Приложение", null)]
+            });
+            archive.Save(index, closed, new()
+            {
+                Lines = [new("Вы", "Привет")]
+            });
             archive.Flush();
             Store.Atomic(Path.Combine(Store.Root, "agent-contract-checks.json"), JsonSerializer.SerializeToUtf8Bytes(new
             {
-                catalog = true, providers = true, scenarios = true, writerPid = Environment.ProcessId,
+                catalog = true,
+                providers = true,
+                scenarios = true,
+                writerPid = Environment.ProcessId,
                 writerInstance = ProcessInstance
             }));
             return 0;
@@ -65,7 +75,9 @@ internal static class AgentLabIsolation
             throw new InvalidDataException("Черновик, вложение или закрытый чат не восстановились.");
         Store.Atomic(Path.Combine(Store.Root, "agent-archive-checks.json"), JsonSerializer.SerializeToUtf8Bytes(new
         {
-            restored = true, writerPid = writer, readerPid = Environment.ProcessId
+            restored = true,
+            writerPid = writer,
+            readerPid = Environment.ProcessId
         }));
     }
 
@@ -79,7 +91,8 @@ internal static class AgentLabIsolation
             (Directory.EnumerateFileSystemEntries(directory.FullName).Any() &&
              (!File.Exists(marker) || File.ReadAllText(marker) != Identity)))
             throw new InvalidOperationException("Для лаборатории агента нужен пустой каталог или ранее созданная тестовая папка FlowVPN AgentDev.");
-        if (!File.Exists(marker)) File.WriteAllText(marker, Identity);
+        if (!File.Exists(marker))
+            File.WriteAllText(marker, Identity);
         foreach (string key in new[] { "OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID" })
             Environment.SetEnvironmentVariable(key, null, EnvironmentVariableTarget.Process);
     }
@@ -92,7 +105,8 @@ internal sealed partial class FluentWindow
         var passed = new List<string>();
         void Check(bool condition, string description)
         {
-            if (!condition) throw new InvalidOperationException(description);
+            if (!condition)
+                throw new InvalidOperationException(description);
             passed.Add(description);
         }
         timer.Stop();
@@ -115,7 +129,12 @@ internal sealed partial class FluentWindow
         await CheckAgentModelSelection(Check);
         await CheckAgentWorkspace(Check);
         Check(!engine.Running && !engine.Busy && Entry.Preview, "The isolated lab cannot start the VPN");
-        Store.Atomic(Path.Combine(Store.Data, "agent-dev-checks.json"), JsonSerializer.SerializeToUtf8Bytes(new { passed = passed.Count, tests = passed, tunnelStarted = engine.Running }, Store.JsonOptions));
+        Store.Atomic(Path.Combine(Store.Data, "agent-dev-checks.json"), JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            passed = passed.Count,
+            tests = passed,
+            tunnelStarted = engine.Running
+        }, Store.JsonOptions));
     }
 }
 #endif

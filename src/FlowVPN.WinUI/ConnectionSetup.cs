@@ -32,9 +32,14 @@ internal sealed partial class FluentWindow
         var hidden = new PasswordBox { Header = "Ключ или конфигурация", MaxLength = MaxConnectionText, PasswordRevealMode = PasswordRevealMode.Hidden };
         var editor = new TextBox
         {
-            Header = "Ключ или конфигурация", AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap,
-            FontFamily = new FontFamily("Consolas"), MinHeight = 170, MaxHeight = 260,
-            MaxLength = MaxConnectionText, Visibility = Visibility.Collapsed
+            Header = "Ключ или конфигурация",
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.NoWrap,
+            FontFamily = new FontFamily("Consolas"),
+            MinHeight = 170,
+            MaxHeight = 260,
+            MaxLength = MaxConnectionText,
+            Visibility = Visibility.Collapsed
         };
         ScrollViewer.SetVerticalScrollBarVisibility(editor, ScrollBarVisibility.Auto);
         ScrollViewer.SetHorizontalScrollBarVisibility(editor, ScrollBarVisibility.Auto);
@@ -92,7 +97,11 @@ internal sealed partial class FluentWindow
         {
             input = value;
             synchronizing = true;
-            try { hidden.Password = value; editor.Text = value; }
+            try
+            {
+                hidden.Password = value;
+                editor.Text = value;
+            }
             finally { synchronizing = false; }
             DetectInput();
         }
@@ -127,7 +136,11 @@ internal sealed partial class FluentWindow
         void UpdateReveal()
         {
             synchronizing = true;
-            try { hidden.Password = input; editor.Text = input; }
+            try
+            {
+                hidden.Password = input;
+                editor.Text = input;
+            }
             finally { synchronizing = false; }
             hidden.Visibility = reveal.IsChecked == true ? Visibility.Collapsed : Visibility.Visible;
             editor.Visibility = reveal.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
@@ -273,7 +286,10 @@ internal sealed partial class FluentWindow
         using var picker = new WinForms.OpenFileDialog
         {
             Filter = "Конфигурации и ключи (*.ovpn;*.conf;*.txt;*.json)|*.ovpn;*.conf;*.txt;*.json|Все файлы (*.*)|*.*",
-            Multiselect = true, CheckFileExists = true, RestoreDirectory = true, Title = "Выберите файлы подключений"
+            Multiselect = true,
+            CheckFileExists = true,
+            RestoreDirectory = true,
+            Title = "Выберите файлы подключений"
         };
         if (picker.ShowDialog(new HwndOwner(this)) != WinForms.DialogResult.OK)
             return;
@@ -292,7 +308,10 @@ internal sealed partial class FluentWindow
             foreach (string path in paths)
             {
                 var kind = ConnectionInputKind.Unknown;
-                try { kind = await Task.Run(() => ConnectionInput.DetectFileAsync(path, windowLifetime.Token), windowLifetime.Token); }
+                try
+                {
+                    kind = await Task.Run(() => ConnectionInput.DetectFileAsync(path, windowLifetime.Token), windowLifetime.Token);
+                }
                 catch (OperationCanceledException) when (windowLifetime.IsCancellationRequested) { return; }
                 catch (Exception) { }
                 if (windowClosed)
@@ -317,7 +336,10 @@ internal sealed partial class FluentWindow
                 foreach (var row in selected)
                 {
                     token.ThrowIfCancellationRequested();
-                    try { sources.Add(await Task.Run(() => ConnectionInput.ImportFileAsync(row.Path, token: token), token)); }
+                    try
+                    {
+                        sources.Add(await Task.Run(() => ConnectionInput.ImportFileAsync(row.Path, token: token), token));
+                    }
                     catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                     catch (Exception) { failures.Add(Path.GetFileName(row.Path)); }
                 }
@@ -346,7 +368,10 @@ internal sealed partial class FluentWindow
         importingConnections = true;
         C<Button>("AddConnectionButton").IsEnabled = false;
         C<Button>("ImportClientsButton").IsEnabled = false;
-        try { await action(); }
+        try
+        {
+            await action();
+        }
         catch (OperationCanceledException) when (windowClosed) { }
         finally
         {

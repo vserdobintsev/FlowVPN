@@ -4,7 +4,10 @@ using System.Text.RegularExpressions;
 
 namespace FlowVPN;
 
-public enum DomainCategoryGroup { SitesAndOther, Themes, Regions, Technical, Blocklists }
+public enum DomainCategoryGroup
+{
+    SitesAndOther, Themes, Regions, Technical, Blocklists
+}
 
 public sealed record DomainCategory(string Id, string Name, string Description)
 {
@@ -55,15 +58,19 @@ public static class DomainCategories
         try
         {
             using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            if (file.Length is 0 or > MaximumCatalogBytes) throw new InvalidDataException();
+            if (file.Length is 0 or > MaximumCatalogBytes)
+                throw new InvalidDataException();
             using var json = JsonDocument.Parse(file, new JsonDocumentOptions { MaxDepth = 2 });
             var items = json.RootElement;
-            if (items.ValueKind != JsonValueKind.Array || items.GetArrayLength() is 0 or > 20000) throw new InvalidDataException();
+            if (items.ValueKind != JsonValueKind.Array || items.GetArrayLength() is 0 or > 20000)
+                throw new InvalidDataException();
             return items.EnumerateArray().Select(item => DomainRepository.CategoryId(item.GetString() ?? ""))
                 .Distinct().Select(Describe).OrderBy(c => c.Id == "ru-blocked" ? 0 : c.Id == "ru-blocked-all" ? 1 : 2).ThenBy(c => c.Name).ToArray();
         }
         catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException or JsonException or ArgumentException)
-        { return [Describe("ru-blocked"), Describe("ru-blocked-all")]; }
+        {
+            return [Describe("ru-blocked"), Describe("ru-blocked-all")];
+        }
     }
     public static Task Update(HttpClient client, CancellationToken token = default, IProgress<TransferProgress>? progress = null) => GeoSiteArchive.Update(client, true, token, progress);
 }

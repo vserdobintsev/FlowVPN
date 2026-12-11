@@ -7,7 +7,7 @@ namespace FlowVPN;
 
 internal sealed partial class FluentWindow
 {
-    static readonly (string Key, string Name, string Glyph)[] Icons =[
+    static readonly (string Key, string Name, string Glyph)[] Icons = [
   ("auto","Автоматически","\uE713"),("code","Терминал","\uE756"),("browser","Браузер","\uE774"),
   ("chat","Сообщения","\uE8F2"),("network","Сеть / VPN","\uE705"),("rules","Правила","\uE8FD"),
   ("cloud","Облако","\uE753"),("game","Игры","\uE7FC"),("star","Избранное","\uE734"),
@@ -20,7 +20,7 @@ internal sealed partial class FluentWindow
   ("wifi","Wi-Fi","\uE701"),("ethernet","Ethernet","\uE839"),("lock","Приватность","\uE72E"),
   ("key","Доступ","\uE8D7"),("bolt","Молния","\uE945"),("location","Место","\uE707"),
   ("world","Весь мир","\uE909"),("heart","Личное","\uEB51"),("clock","Время","\uE917")];
-    static readonly (string Name, byte R, byte G, byte B)[] Palette =[
+    static readonly (string Name, byte R, byte G, byte B)[] Palette = [
   ("Бирюзовый",78,210,183),("Голубой",108,179,255),("Лавандовый",189,159,255),
   ("Янтарный",247,189,94),("Розовый",245,143,181),("Серебристый",184,199,215),
   ("Мятный",139,231,201),("Изумрудный",52,211,153),("Зелёный",111,207,111),

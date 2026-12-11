@@ -84,7 +84,10 @@ internal static class UpdateTransport
             var interrupted = directory.EnumerateFiles(glob + temporarySuffix)
                 .Where(f => f.LastWriteTimeUtc < cutoff && Owned(f, Path.GetFileNameWithoutExtension(f.Name)));
             foreach (var file in old.Concat(interrupted))
-                try { file.Delete(); }
+                try
+                {
+                    file.Delete();
+                }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }

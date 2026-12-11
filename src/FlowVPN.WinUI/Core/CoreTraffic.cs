@@ -34,7 +34,10 @@ internal sealed class CoreTrafficMonitor : IAsyncDisposable
             }
             catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or OperationCanceledException or JsonException or ObjectDisposedException) { }
             finally { State.Disconnected(); }
-            try { await Task.Delay(TimeSpan.FromSeconds(retrySeconds), lifetime.Token).ConfigureAwait(false); }
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(retrySeconds), lifetime.Token).ConfigureAwait(false);
+            }
             catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { break; }
             retrySeconds = Math.Min(retrySeconds * 2, 4);
         }
@@ -43,7 +46,10 @@ internal sealed class CoreTrafficMonitor : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         lifetime.Cancel();
-        try { await worker.ConfigureAwait(false); }
+        try
+        {
+            await worker.ConfigureAwait(false);
+        }
         finally { lifetime.Dispose(); }
     }
 
@@ -57,7 +63,8 @@ internal sealed class CoreTrafficMonitor : IAsyncDisposable
         while (true)
         {
             int count = await stream.ReadAsync(input, deadline.Token).ConfigureAwait(false);
-            if (count == 0) throw new EndOfStreamException("Поток статистики завершён.");
+            if (count == 0)
+                throw new EndOfStreamException("Поток статистики завершён.");
             for (int i = 0; i < count; i++)
             {
                 if (input[i] == (byte)'\n')
@@ -68,7 +75,8 @@ internal sealed class CoreTrafficMonitor : IAsyncDisposable
                 }
                 else
                 {
-                    if (used == frame.Length) throw new InvalidDataException("Слишком большой кадр статистики.");
+                    if (used == frame.Length)
+                        throw new InvalidDataException("Слишком большой кадр статистики.");
                     frame[used++] = input[i];
                 }
             }
@@ -87,9 +95,14 @@ internal sealed class CoreTrafficMonitor : IAsyncDisposable
                 throw new InvalidDataException("Некорректный счётчик статистики.");
             switch (field.Name)
             {
-                case "up" when up is null: up = value; break;
-                case "down" when down is null: down = value; break;
-                default: throw new InvalidDataException("Неизвестное или повторное поле статистики.");
+                case "up" when up is null:
+                    up = value;
+                    break;
+                case "down" when down is null:
+                    down = value;
+                    break;
+                default:
+                    throw new InvalidDataException("Неизвестное или повторное поле статистики.");
             }
         }
         return new(up ?? throw new InvalidDataException("Отсутствует счётчик отправки."),
@@ -111,9 +124,17 @@ internal sealed class CoreTrafficState(TimeProvider? timeProvider = null)
 
     public void BeginStream()
     {
-        lock (gate) { previousFrame = clock.GetTimestamp(); hasSample = false; }
+        lock (gate)
+        {
+            previousFrame = clock.GetTimestamp();
+            hasSample = false;
+        }
     }
-    public void Disconnected() { lock (gate) hasSample = false; }
+    public void Disconnected()
+    {
+        lock (gate)
+            hasSample = false;
+    }
 
     public void Record(CoreTrafficDelta delta)
     {
@@ -142,7 +163,8 @@ internal sealed class CoreTrafficState(TimeProvider? timeProvider = null)
     {
         lock (gate)
         {
-            if (snapshot.Uploaded < uploadedTotal || snapshot.Downloaded < downloadedTotal) return;
+            if (snapshot.Uploaded < uploadedTotal || snapshot.Downloaded < downloadedTotal)
+                return;
             uploadedTotal = snapshot.Uploaded;
             downloadedTotal = snapshot.Downloaded;
             totalsTick = clock.GetTimestamp();

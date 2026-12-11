@@ -37,7 +37,8 @@ internal sealed partial class FluentWindow
             agentPaused = true;
             agentRun?.Cancel();
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            while (agentPumping) await Task.Delay(20, deadline.Token);
+            while (agentPumping)
+                await Task.Delay(20, deadline.Token);
             agentTestTransport = previous;
             ClearAgentConversation();
             RenderAgentControls();

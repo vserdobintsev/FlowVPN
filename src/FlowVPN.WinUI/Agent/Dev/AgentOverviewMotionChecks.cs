@@ -16,7 +16,11 @@ internal sealed partial class FluentWindow
             throw new InvalidOperationException("Motion checks require an isolated, idle agent lab.");
         var presenter = AppWindow.Presenter as OverlappedPresenter;
         bool maximized = presenter?.State == OverlappedPresenterState.Maximized;
-        if (maximized) { presenter!.Restore(); await Task.Delay(180); }
+        if (maximized)
+        {
+            presenter!.Restore();
+            await Task.Delay(180);
+        }
         var initialSize = AppWindow.Size;
         double scale = root.XamlRoot.RasterizationScale;
         int chrome = initialSize.Width - (int)Math.Round(root.ActualWidth * scale);
@@ -29,12 +33,17 @@ internal sealed partial class FluentWindow
         void Rendered(object? sender, object args)
         {
             renderedFrames++;
-            if (overviewFrameVisual != null) framesWithMovingBackground++;
+            if (overviewFrameVisual != null)
+                framesWithMovingBackground++;
         }
         async Task Until(Func<bool> ready, string description)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            try { while (!ready()) await Task.Delay(6, timeout.Token); }
+            try
+            {
+                while (!ready())
+                    await Task.Delay(6, timeout.Token);
+            }
             catch (OperationCanceledException) { throw new InvalidOperationException("Motion check timed out: " + description); }
         }
         async Task Resize(int width)
@@ -76,7 +85,14 @@ internal sealed partial class FluentWindow
             int backgroundFrames = framesWithMovingBackground - firstBackgroundFrame;
             if (expectMovingBackground)
                 check(backgroundFrames > 0, state + " changes the decorative card height across rendered frames");
-            times.Add(new { width, state = state.ToString(), elapsedMs = Math.Round(elapsed, 1), frames, backgroundFrames });
+            times.Add(new
+            {
+                width,
+                state = state.ToString(),
+                elapsedMs = Math.Round(elapsed, 1),
+                frames,
+                backgroundFrames
+            });
         }
         CompositionTarget.Rendering += Rendered;
         try
@@ -128,7 +144,11 @@ internal sealed partial class FluentWindow
             check(AgentChatIsVisible && lastOverviewPresentation == OverviewPresentation.Expanded && overviewMotionBatch == null,
                 "Explicit chat opening retains its independent transition");
             Store.Atomic(Path.Combine(Store.Data, "agent-overview-motion.json"),
-                JsonSerializer.SerializeToUtf8Bytes(new { samples = times, tunnelStarted = engine.Running }, Store.JsonOptions));
+                JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    samples = times,
+                    tunnelStarted = engine.Running
+                }, Store.JsonOptions));
         }
         finally
         {
@@ -141,7 +161,8 @@ internal sealed partial class FluentWindow
             Store.Save(settings);
             AgentSettingsChanged();
             AppWindow.Resize(initialSize);
-            if (maximized) presenter!.Maximize();
+            if (maximized)
+                presenter!.Maximize();
             await Task.Delay(170);
         }
     }

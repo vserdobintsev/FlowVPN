@@ -33,7 +33,8 @@ internal static class ResumableDownload
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
         if (maxBytes > 128 * 1024 * 1024 || exactBytes is <= 0 || exactBytes > maxBytes ||
-            sha256.Length != 64 || !sha256.All(Uri.IsHexDigit)) throw new InvalidDataException("Некорректные ограничения загрузки.");
+            sha256.Length != 64 || !sha256.All(Uri.IsHexDigit))
+            throw new InvalidDataException("Некорректные ограничения загрузки.");
         var original = BoundedHttp.Https(url);
         validateUri?.Invoke(original);
         cacheDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(cacheDirectory));
@@ -44,7 +45,8 @@ internal static class ResumableDownload
         {
             using var handle = ModuleFiles.OpenChecked(Path.Combine(cacheDirectory, name), false, deleteAccess: true, resume: true);
             using var file = new FileStream(handle, FileAccess.ReadWrite, 65536);
-            if (file.Length > (exactBytes ?? maxBytes)) file.SetLength(0);
+            if (file.Length > (exactBytes ?? maxBytes))
+                file.SetLength(0);
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(TimeSpan.FromMinutes(15));
             try
@@ -69,7 +71,8 @@ internal static class ResumableDownload
                     }
                     catch (Exception error) when (!deadline.IsCancellationRequested && Retryable(error))
                     {
-                        if (attempt >= 2) throw new DownloadInterruptedException("Не удалось загрузить файл за три попытки. Полученные данные сохранены. Если сервер поддерживает докачку, повторная попытка продолжит загрузку; иначе файл будет загружен заново.", error);
+                        if (attempt >= 2)
+                            throw new DownloadInterruptedException("Не удалось загрузить файл за три попытки. Полученные данные сохранены. Если сервер поддерживает докачку, повторная попытка продолжит загрузку; иначе файл будет загружен заново.", error);
                         await Task.Delay(TimeSpan.FromSeconds(attempt + 1), deadline.Token).ConfigureAwait(false);
                     }
                 }
@@ -82,7 +85,9 @@ internal static class ResumableDownload
                 return result;
             }
             catch (OperationCanceledException error) when (!token.IsCancellationRequested)
-            { throw new DownloadInterruptedException("Сервер загрузки долго не отвечает. Полученные данные сохранены; повторите попытку для продолжения.", error); }
+            {
+                throw new DownloadInterruptedException("Сервер загрузки долго не отвечает. Полученные данные сохранены; повторите попытку для продолжения.", error);
+            }
             catch (InvalidDataException) { file.SetLength(0); throw; }
         }
         finally { Release(cacheDirectory, name); }
@@ -105,21 +110,30 @@ internal static class ResumableDownload
                 validateUri?.Invoke(uri);
                 using var request = new HttpRequestMessage(HttpMethod.Get, uri);
                 request.Headers.AcceptEncoding.ParseAdd("identity");
-                if (offset > 0) request.Headers.Range = new RangeHeaderValue(offset, null);
+                if (offset > 0)
+                    request.Headers.Range = new RangeHeaderValue(offset, null);
                 using var headerTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
                 headerTimeout.CancelAfter(TimeSpan.FromSeconds(45));
                 response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, headerTimeout.Token).ConfigureAwait(false);
                 if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location)
                 {
-                    uri = new Uri(uri, location); response.Dispose(); response = null; continue;
+                    uri = new Uri(uri, location);
+                    response.Dispose();
+                    response = null;
+                    continue;
                 }
                 break;
             }
-            if (response == null) throw new HttpRequestException("Слишком много перенаправлений источника.");
+            if (response == null)
+                throw new HttpRequestException("Слишком много перенаправлений источника.");
             if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable && offset > 0)
-            { file.SetLength(0); throw new EndOfStreamException("Сервер отклонил продолжение; загрузка будет начата заново."); }
+            {
+                file.SetLength(0);
+                throw new EndOfStreamException("Сервер отклонил продолжение; загрузка будет начата заново.");
+            }
             response.EnsureSuccessStatusCode();
-            if (response.Content.Headers.ContentEncoding.Count > 0) throw new InvalidDataException("Источник изменил кодирование файла.");
+            if (response.Content.Headers.ContentEncoding.Count > 0)
+                throw new InvalidDataException("Источник изменил кодирование файла.");
             long? total, responseEnd;
             if (response.StatusCode == HttpStatusCode.PartialContent)
             {
@@ -131,8 +145,13 @@ internal static class ResumableDownload
                 responseEnd = range.To + 1;
             }
             else if (response.StatusCode == HttpStatusCode.OK)
-            { file.SetLength(0); offset = 0; responseEnd = total = response.Content.Headers.ContentLength; }
-            else throw new InvalidDataException("Неожиданный ответ источника загрузки.");
+            {
+                file.SetLength(0);
+                offset = 0;
+                responseEnd = total = response.Content.Headers.ContentLength;
+            }
+            else
+                throw new InvalidDataException("Неожиданный ответ источника загрузки.");
             if (total > maxBytes || exactBytes != null && total != null && total != exactBytes)
                 throw new InvalidDataException("Размер загрузки не совпадает с ожидаемым.");
             file.Position = offset;
@@ -146,21 +165,28 @@ internal static class ResumableDownload
                 idle.CancelAfter(TimeSpan.FromSeconds(45));
                 int read = await input.ReadAsync(buffer, idle.Token).ConfigureAwait(false);
                 idle.CancelAfter(Timeout.InfiniteTimeSpan);
-                if (read == 0) break;
-                if (file.Position + read > (responseEnd ?? exactBytes ?? maxBytes)) throw new InvalidDataException("Загрузка превышает допустимый размер ответа.");
+                if (read == 0)
+                    break;
+                if (file.Position + read > (responseEnd ?? exactBytes ?? maxBytes))
+                    throw new InvalidDataException("Загрузка превышает допустимый размер ответа.");
                 await file.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
                 if (System.Diagnostics.Stopwatch.GetElapsedTime(lastReport).TotalMilliseconds >= 100)
-                { progress?.Report(new(item, TransferStage.Downloading, file.Position, total ?? exactBytes)); lastReport = System.Diagnostics.Stopwatch.GetTimestamp(); }
+                {
+                    progress?.Report(new(item, TransferStage.Downloading, file.Position, total ?? exactBytes));
+                    lastReport = System.Diagnostics.Stopwatch.GetTimestamp();
+                }
             }
             await file.FlushAsync(token).ConfigureAwait(false);
-            if (file.Length != (responseEnd ?? exactBytes ?? file.Length)) throw new EndOfStreamException("Ответ источника оборвался.");
+            if (file.Length != (responseEnd ?? exactBytes ?? file.Length))
+                throw new EndOfStreamException("Ответ источника оборвался.");
             return file.Length == (total ?? exactBytes ?? file.Length);
         }
         finally { response?.Dispose(); }
     }
     static async Task<bool> Valid(FileStream file, string sha256, long? exactBytes, CancellationToken token)
     {
-        if (exactBytes != null && file.Length != exactBytes) return false;
+        if (exactBytes != null && file.Length != exactBytes)
+            return false;
         file.Position = 0;
         return Convert.ToHexString(await SHA256.HashDataAsync(file, token).ConfigureAwait(false)).Equals(sha256, StringComparison.OrdinalIgnoreCase);
     }
@@ -196,7 +222,8 @@ internal static class ResumableDownload
         {
             var active = reservations[path];
             active.Remove(name);
-            if (active.Count == 0) reservations.Remove(path);
+            if (active.Count == 0)
+                reservations.Remove(path);
             spaceAvailable.SetResult();
             spaceAvailable = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
@@ -207,10 +234,12 @@ internal static class ResumableDownload
         var oldest = DateTime.UtcNow.AddDays(-7);
         foreach (var entry in new DirectoryInfo(path).EnumerateFiles("*.part").OrderByDescending(f => f.LastWriteTimeUtc))
         {
-            if (active.ContainsKey(entry.Name)) continue;
+            if (active.ContainsKey(entry.Name))
+                continue;
             if (entry.Name.Equals(keep, StringComparison.OrdinalIgnoreCase))
             {
-                if (entry.LastWriteTimeUtc < oldest) directory.Delete(entry.Name);
+                if (entry.LastWriteTimeUtc < oldest)
+                    directory.Delete(entry.Name);
                 continue;
             }
             if (freeSlots == 0 || entry.Length > freeBytes || entry.LastWriteTimeUtc < oldest)

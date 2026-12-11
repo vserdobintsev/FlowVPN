@@ -24,10 +24,22 @@ internal sealed class AgentConversationDocument
     public AgentConversationDraft[] Queue { get; init; } = [];
     public AgentAttachment[] Attachments { get; init; } = [];
     public string Input { get; init; } = "";
-    public AgentAccount? Account { get; init; }
-    public AgentAccount? Context { get; init; }
-    public AgentModel? Model { get; init; }
-    public bool NeedsReview { get; init; }
+    public AgentAccount? Account
+    {
+        get; init;
+    }
+    public AgentAccount? Context
+    {
+        get; init;
+    }
+    public AgentModel? Model
+    {
+        get; init;
+    }
+    public bool NeedsReview
+    {
+        get; init;
+    }
 }
 
 // A queue entry is an immutable snapshot. The writer coalesces newer snapshots for the same file.
@@ -50,7 +62,8 @@ internal sealed class AgentConversationStore(string directory, Action<Exception>
     internal AgentConversationIndex? ReadIndex()
     {
         var index = Read<AgentConversationIndex>(indexFile, 16 * 1024 * 1024);
-        if (index == null) return null;
+        if (index == null)
+            return null;
         if (index.Version is not (1 or 2) || index.Chats == null || index.Open == null ||
             index.Chats.Any(c => c == null || !IsId(c.Id) || string.IsNullOrWhiteSpace(c.Title) ||
                     !AgentAccounts.SafeLabel(c.Title, 100) || c.IconKey == null || !AgentChatIcons.Contains(c.IconKey) || c.MessageCount < 0 ||
@@ -65,7 +78,11 @@ internal sealed class AgentConversationStore(string directory, Action<Exception>
         {
             // Only the prior metadata parser could assign a non-default icon. Keep other legacy titles verbatim.
             var chats = index.Chats.Select(c => c with { MetadataReady = c.MetadataAttempted && c.IconKey != "chat" }).ToArray();
-            return index with { Version = 2, Chats = chats };
+            return index with
+            {
+                Version = 2,
+                Chats = chats
+            };
         }
         return index;
     }
@@ -80,11 +97,16 @@ internal sealed class AgentConversationStore(string directory, Action<Exception>
             {
                 found = true;
                 indexFile = candidate.Name;
-                try { if (ReadIndex() is { } valid) return valid; }
+                try
+                {
+                    if (ReadIndex() is { } valid)
+                        return valid;
+                }
                 catch (Exception error) when (StorageError(error)) { }
             }
             // Once recovery has published an index, the older primary may be readable but stale.
-            if (found) throw new InvalidDataException("Не удалось прочитать восстановленный список чатов.");
+            if (found)
+                throw new InvalidDataException("Не удалось прочитать восстановленный список чатов.");
         }
         indexFile = "index.dat";
         return ReadIndex();
@@ -93,7 +115,8 @@ internal sealed class AgentConversationStore(string directory, Action<Exception>
     internal AgentConversationIndex? RecoverIndex(bool damaged)
     {
         var folder = new DirectoryInfo(directory);
-        if (!folder.Exists) return null;
+        if (!folder.Exists)
+            return null;
         // Never replace a damaged manifest. Documents are loaded individually when the user opens one.
         indexFile = damaged ? "index-recovered-" + Guid.NewGuid().ToString("N") + ".dat" : "index.dat";
         var chats = folder.EnumerateFiles("*.dat").Select(f => (File: f, Id: Path.GetFileNameWithoutExtension(f.Name)))
@@ -128,20 +151,25 @@ internal sealed class AgentConversationStore(string directory, Action<Exception>
     {
         lock (gate)
         {
-            if (pending.TryGetValue(fileName, out object? queued)) return queued as T;
+            if (pending.TryGetValue(fileName, out object? queued))
+                return queued as T;
         }
         byte[] encrypted;
         try
         {
             using var stream = new FileStream(Path.Combine(directory, fileName), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            if (stream.Length < 1 || stream.Length > maximum) throw new InvalidDataException("Размер файла переписки превышает допустимый.");
+            if (stream.Length < 1 || stream.Length > maximum)
+                throw new InvalidDataException("Размер файла переписки превышает допустимый.");
             encrypted = new byte[(int)stream.Length];
             stream.ReadExactly(encrypted);
         }
         catch (FileNotFoundException) { return null; }
         catch (DirectoryNotFoundException) { return null; }
         var bytes = Native.Unprotect(encrypted);
-        try { return JsonSerializer.Deserialize<T>(bytes) ?? throw new InvalidDataException("Файл переписки пуст."); }
+        try
+        {
+            return JsonSerializer.Deserialize<T>(bytes) ?? throw new InvalidDataException("Файл переписки пуст.");
+        }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
@@ -149,11 +177,14 @@ internal sealed class AgentConversationStore(string directory, Action<Exception>
     {
         lock (gate)
         {
-            if (id != null && chat != null) pending[FileName(id)] = chat;
-            if (discard != null) pending[FileName(discard)] = Discard;
+            if (id != null && chat != null)
+                pending[FileName(id)] = chat;
+            if (discard != null)
+                pending[FileName(discard)] = Discard;
             pending[indexFile] = index;
             failure = null;
-            if (writing || volatileOnly) return;
+            if (writing || volatileOnly)
+                return;
             writing = true;
             writer = Task.Run(WritePending);
         }
@@ -169,27 +200,40 @@ internal sealed class AgentConversationStore(string directory, Action<Exception>
                 KeyValuePair<string, object> next;
                 lock (gate)
                 {
-                    if (pending.Count == 0) { writing = false; return; }
+                    if (pending.Count == 0)
+                    {
+                        writing = false;
+                        return;
+                    }
                     next = pending.FirstOrDefault(p => p.Key != indexFile && p.Value != Discard);
                     if (next.Key == null)
                         next = pending.TryGetValue(indexFile, out var index) ? new(indexFile, index) : pending.First();
                 }
-                if (ReferenceEquals(next.Value, Discard)) File.Delete(Path.Combine(directory, next.Key));
+                if (ReferenceEquals(next.Value, Discard))
+                    File.Delete(Path.Combine(directory, next.Key));
                 else
                 {
                     byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(next.Value, next.Value.GetType());
-                    try { Store.Atomic(Path.Combine(directory, next.Key), Native.Protect(bytes)); }
+                    try
+                    {
+                        Store.Atomic(Path.Combine(directory, next.Key), Native.Protect(bytes));
+                    }
                     finally { CryptographicOperations.ZeroMemory(bytes); }
                 }
                 lock (gate)
                 {
-                    if (ReferenceEquals(pending[next.Key], next.Value)) pending.Remove(next.Key);
+                    if (ReferenceEquals(pending[next.Key], next.Value))
+                        pending.Remove(next.Key);
                 }
             }
         }
         catch (Exception ex)
         {
-            lock (gate) { failure = ex; writing = false; }
+            lock (gate)
+            {
+                failure = ex;
+                writing = false;
+            }
             report(ex);
         }
     }
@@ -198,8 +242,11 @@ internal sealed class AgentConversationStore(string directory, Action<Exception>
     internal void Flush()
     {
         Task active;
-        lock (gate) active = writer;
+        lock (gate)
+            active = writer;
         active.GetAwaiter().GetResult();
-        lock (gate) if (failure != null) throw new IOException("Не удалось сохранить чаты на этом компьютере.", failure);
+        lock (gate)
+            if (failure != null)
+                throw new IOException("Не удалось сохранить чаты на этом компьютере.", failure);
     }
 }

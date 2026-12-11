@@ -5,7 +5,10 @@ internal sealed record AgentChatIcon(string Id, string Glyph, string Meaning);
 internal static class AgentChatIcons
 {
     // IDs are persisted. Glyphs share the same mapping in Segoe Fluent Icons and Segoe MDL2 Assets.
-    internal static IReadOnlyList<AgentChatIcon> All { get; } = Array.AsReadOnly<AgentChatIcon>(
+    internal static IReadOnlyList<AgentChatIcon> All
+    {
+        get;
+    } = Array.AsReadOnly<AgentChatIcon>(
     [
         // Connections and routing.
         new("chat", "\uE8BD", "general conversation"),

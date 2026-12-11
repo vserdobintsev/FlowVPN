@@ -1,6 +1,9 @@
 namespace FlowVPN;
 
-public enum BaseUpdateTiming { AfterConnection, BeforeConnection, ApplicationStartup }
+public enum BaseUpdateTiming
+{
+    AfterConnection, BeforeConnection, ApplicationStartup
+}
 
 internal sealed record BaseRefreshResult(string? RuleIdentity, bool Canceled = false, string? Error = null, bool MissingOnly = false);
 

@@ -82,7 +82,8 @@ internal static class BrokerPlanBuilder
                 foreach (var item in field.Value.EnumerateArray())
                 {
                     token.ThrowIfCancellationRequested();
-                    if (++seen[(int)kind] > MaxTerms) throw new InvalidDataException("База превышает допустимое число правил.");
+                    if (++seen[(int)kind] > MaxTerms)
+                        throw new InvalidDataException("База превышает допустимое число правил.");
                     if (item.ValueKind != JsonValueKind.String || item.GetString() is not { Length: > 0 and <= 4096 } value)
                         throw new InvalidDataException("Некорректное значение в локальной базе.");
                     target.Add(kind is DomainTermKind.Exact or DomainTermKind.Suffix ? DomainCoverage.Normalize(value) : value);

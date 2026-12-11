@@ -83,7 +83,10 @@ internal sealed partial class FluentWindow
         var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var prompt = Dialog("Проверка переподключения", new TextBlock { Text = "Проверка отмены запроса модуля." },
             configure: dialog => dialog.Opened += (_, _) => opened.TrySetResult(), cancellation: session.Token);
-        try { await opened.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
+        try
+        {
+            await opened.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
         finally { session.Cancel(); }
         check(await prompt.WaitAsync(TimeSpan.FromSeconds(5)) == ContentDialogResult.None && !dialogOpen,
             "Disconnect dismisses a session-bound prompt and releases the dialog for subsequent actions");
@@ -97,7 +100,11 @@ internal sealed partial class FluentWindow
             var waiting = EnsureModuleAvailableAsync(ModuleTransport.OutlineCapability, waitingSession.Token);
             waitingSession.Cancel();
             bool canceled = false;
-            try { await waiting.WaitAsync(TimeSpan.FromSeconds(5)); } catch (OperationCanceledException) { canceled = true; }
+            try
+            {
+                await waiting.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch (OperationCanceledException) { canceled = true; }
             check(canceled && !installation.Task.IsCompleted, "Disconnect releases the connection waiting for a module while its transfer continues");
         }
         finally { installation.TrySetResult(true); moduleInstallTask = null; moduleTransferId = null; }
@@ -112,7 +119,11 @@ internal sealed partial class FluentWindow
         var withdrawn = DiscoverPresets(cancel.Token);
         cancel.Cancel();
         bool canceled = false;
-        try { await withdrawn; } catch (OperationCanceledException) { canceled = true; }
+        try
+        {
+            await withdrawn;
+        }
+        catch (OperationCanceledException) { canceled = true; }
         check(canceled && !first.IsCompleted, "Closing a picker stops its wait without canceling another inventory consumer");
         var second = DiscoverPresets(default);
         barrier.SetResult(detectedPresets);
@@ -172,7 +183,11 @@ internal sealed partial class FluentWindow
                 var waiting = PrepareConnectionRules(oldSession.Token);
                 oldSession.Cancel();
                 bool canceled = false;
-                try { await waiting; } catch (OperationCanceledException) { canceled = true; }
+                try
+                {
+                    await waiting;
+                }
+                catch (OperationCanceledException) { canceled = true; }
                 check(canceled && !shared.IsCompleted, "Disconnect cancels a queued restart without aborting a shared rule transfer");
                 transfer.SetResult(new(BaseDomainSelection.From(settings).RuleIdentity, Canceled: true));
                 await shared;

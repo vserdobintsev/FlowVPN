@@ -38,9 +38,15 @@ internal static class BrokerConfig
                 ?? throw new InvalidOperationException("Локальный сетевой интерфейс Windows недоступен.");
             target = new JsonObject
             {
-                ["type"] = "socks", ["tag"] = "vpn", ["server"] = "127.0.0.1", ["server_port"] = transport.Port,
-                ["version"] = "5", ["username"] = transport.Username, ["password"] = transport.Password,
-                ["bind_interface"] = loopback, ["inet4_bind_address"] = "127.0.0.1"
+                ["type"] = "socks",
+                ["tag"] = "vpn",
+                ["server"] = "127.0.0.1",
+                ["server_port"] = transport.Port,
+                ["version"] = "5",
+                ["username"] = transport.Username,
+                ["password"] = transport.Password,
+                ["bind_interface"] = loopback,
+                ["inet4_bind_address"] = "127.0.0.1"
             };
         }
         var patterns = Strings(plan.ProcessPatterns, 4096, 4096);
@@ -108,7 +114,9 @@ internal static class BrokerConfig
                     new JsonObject { ["type"] = "udp", ["tag"] = "dns-direct", ["server"] = uplink.Dns, ["server_port"] = 53 },
                     new JsonObject { ["type"] = "https", ["tag"] = "dns-vpn", ["server"] = "1.1.1.1", ["server_port"] = 443, ["path"] = "/dns-query", ["detour"] = "vpn", ["tls"] = new JsonObject { ["enabled"] = true, ["server_name"] = "cloudflare-dns.com" } }
                 },
-                ["rules"] = dnsRules, ["final"] = plan.BaseEnabled || plan.Mode != "include" ? "dns-vpn" : "dns-direct", ["strategy"] = "ipv4_only"
+                ["rules"] = dnsRules,
+                ["final"] = plan.BaseEnabled || plan.Mode != "include" ? "dns-vpn" : "dns-direct",
+                ["strategy"] = "ipv4_only"
             },
             ["inbounds"] = new JsonArray
             {

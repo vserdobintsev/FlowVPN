@@ -12,7 +12,10 @@ internal static class Entry
 #endif
 #if !FLOWVPN_PACKAGE
     internal static bool TrayPerformanceTest;
-    internal static int AppCardCount { get; private set; }
+    internal static int AppCardCount
+    {
+        get; private set;
+    }
 #endif
     internal static void ConfigureRoot(string[] args)
     {
@@ -114,11 +117,11 @@ internal static class Entry
             bool refreshBase = args.Contains("--refresh-base");
             bool utility = updateTests || refreshBase || performance;
 #if FLOWVPN_PACKAGE
-  WinRT.ComWrappersSupport.InitializeComWrappers();
-  Store.DataDirectory=Path.Combine(Windows.Storage.ApplicationData.Current.LocalFolder.Path,"data");
+            WinRT.ComWrappersSupport.InitializeComWrappers();
+            Store.DataDirectory = Path.Combine(Windows.Storage.ApplicationData.Current.LocalFolder.Path, "data");
 #endif
 #if FLOWVPN_PACKAGE_PREVIEW
-  Preview=true;
+            Preview = true;
 #endif
             Startup = !utility && !VisualTest && !ReleaseUiTest && StartupIntegration.WasStartupActivation();
             if (!utility)
@@ -137,7 +140,8 @@ internal static class Entry
                 {
                     if (!Startup)
 #if FLOWVPN_AGENT_DEV
-                        if (AgentLabVerify) return 1;
+                        if (AgentLabVerify)
+                            return 1;
                         else
 #endif
                         System.Windows.Forms.MessageBox.Show("FlowVPN уже запущен. Откройте его значок в трее.", "FlowVPN");
@@ -146,7 +150,8 @@ internal static class Entry
             }
             Store.Init();
 #if FLOWVPN_AGENT_DEV
-            if (AgentLab && !AgentLabRestore) AgentLabBootstrap.Initialize();
+            if (AgentLab && !AgentLabRestore)
+                AgentLabBootstrap.Initialize();
 #endif
             // Older releases generated a plaintext runtime file in user storage.
             // The broker never reads it; remove only this obsolete generated file.
@@ -210,7 +215,8 @@ internal static class Entry
 #if FLOWVPN_AGENT_DEV
             if (AgentLab && !agentLabRootReady)
             {
-                if (!AgentLabVerify) System.Windows.Forms.MessageBox.Show(e.Message, "FlowVPN AgentDev");
+                if (!AgentLabVerify)
+                    System.Windows.Forms.MessageBox.Show(e.Message, "FlowVPN AgentDev");
                 return 1;
             }
 #endif
@@ -224,7 +230,8 @@ internal static class Entry
 #if FLOWVPN_AGENT_DEV
             unattended |= AgentLabVerify;
 #endif
-            if (!unattended) System.Windows.Forms.MessageBox.Show(e.Message, "FlowVPN");
+            if (!unattended)
+                System.Windows.Forms.MessageBox.Show(e.Message, "FlowVPN");
             return 1;
         }
         finally { singleton?.Dispose(); }
@@ -235,7 +242,8 @@ internal static class Entry
 #if FLOWVPN_AGENT_DEV
         enabled |= AgentLab;
 #endif
-        if (enabled) WriteDiagnostic("winui-startup-trace.txt", message + "\n", append: !reset);
+        if (enabled)
+            WriteDiagnostic("winui-startup-trace.txt", message + "\n", append: !reset);
     }
 
     internal static void WriteDiagnostic(string name, string message, bool append = false)
@@ -243,8 +251,10 @@ internal static class Entry
         try
         {
             string path = Path.Combine(Store.Data, name);
-            if (append) File.AppendAllText(path, message);
-            else File.WriteAllText(path, message);
+            if (append)
+                File.AppendAllText(path, message);
+            else
+                File.WriteAllText(path, message);
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }

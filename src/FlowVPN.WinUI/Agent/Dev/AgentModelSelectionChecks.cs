@@ -39,7 +39,14 @@ internal sealed partial class FluentWindow
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         async Task WaitFor(Func<bool> ready, string step)
         {
-            try { while (!ready()) { root.UpdateLayout(); await Task.Delay(25, timeout.Token); } }
+            try
+            {
+                while (!ready())
+                {
+                    root.UpdateLayout();
+                    await Task.Delay(25, timeout.Token);
+                }
+            }
             catch (OperationCanceledException) { throw new InvalidOperationException("Model selection timed out: " + step); }
         }
         static void Press(Button button) =>
@@ -70,11 +77,13 @@ internal sealed partial class FluentWindow
                     check(selector is { Visibility: Visibility.Visible }, "Multiple enabled connections expose an explicit account selector");
                     selector!.SelectedItem = selector.Items.OfType<AgentAccount>().Single(a => a.Id == account.Id);
                 }
-                else check(selector == null || selector.Visibility == Visibility.Collapsed || !selector.IsEnabled,
+                else
+                    check(selector == null || selector.Visibility == Visibility.Collapsed || !selector.IsEnabled,
                     "The only usable connection requires no account-selection step");
                 var search = Field<TextBox>("AgentModelId");
                 await WaitFor(() => search.IsLoaded && search.ActualWidth > 0 && search.IsEnabled, "enable the model ID field");
-                if (!verifyOnly) search.Text = modelId;
+                if (!verifyOnly)
+                    search.Text = modelId;
                 await WaitFor(() => search.Text == modelId && VisualDescendants<ComboBox>(form).Any(c =>
                     AutomationProperties.GetAutomationId(c) == "AgentModelProtocol" && c.IsLoaded && c.ActualWidth > 0 &&
                     c.Parent is StackPanel { Visibility: Visibility.Visible }), "show manual model capabilities");
@@ -111,7 +120,10 @@ internal sealed partial class FluentWindow
                 string state = $"root={Shape(root)}, host={Shape(agentDialogHost)}, dialog={Shape(dialog)}, card={Shape(background)}, " +
                     $"input={Shape(input)} enabled={input?.IsEnabled} matches={input?.Text == modelId}, " +
                     $"protocol={Shape(protocol)}, parent={Shape(protocol?.Parent as FrameworkElement)}, active={dialogOpen}, accounts={AgentAccounts.List(true).Count}";
-                try { await CaptureElement(root, "agent-model-selection-failure"); }
+                try
+                {
+                    await CaptureElement(root, "agent-model-selection-failure");
+                }
                 catch (Exception capture) { state += $", capture={capture.GetType().Name}"; }
                 throw new InvalidOperationException(error.Message + ". " + state, error);
             }
@@ -121,7 +133,8 @@ internal sealed partial class FluentWindow
         {
             agentTestTransport = offline;
             await ShowAgentWorkspace(false);
-            foreach (var existing in enabledBefore) AgentAccounts.SetEnabled(existing.Id, false);
+            foreach (var existing in enabledBefore)
+                AgentAccounts.SetEnabled(existing.Id, false);
             await NewFromButton();
             check(agentAccount == null && agentModel == null, "Two new enabled accounts never silently select the first destination");
             AgentAccounts.SetEnabled(preferred.Id, false);
@@ -145,7 +158,8 @@ internal sealed partial class FluentWindow
             await OpenAgentConversation(pinned);
             check(agentAccount == null && agentModel == null && agentContextNeedsReview,
                 "Removing the pinned connection also leaves its saved draft without a substitute destination");
-            foreach (var existing in enabledBefore) AgentAccounts.SetEnabled(existing.Id, true);
+            foreach (var existing in enabledBefore)
+                AgentAccounts.SetEnabled(existing.Id, true);
             await NewFromButton();
             check(agentAccount == null, "Deleting the remembered destination never promotes another account when several are enabled");
             await Choose(preferred, SelectionFixtureModel, tools: false, images: true);
@@ -156,9 +170,12 @@ internal sealed partial class FluentWindow
         finally
         {
             foreach (var existing in enabledBefore)
-                if (AgentAccounts.List().Any(a => a.Id == existing.Id && !a.Enabled)) AgentAccounts.SetEnabled(existing.Id, true);
-            if (AgentAccounts.List().Any(a => a.Id == original.Id)) AgentAccounts.Delete(original.Id);
-            if (originalChat != null) await OpenAgentConversation(originalChat);
+                if (AgentAccounts.List().Any(a => a.Id == existing.Id && !a.Enabled))
+                    AgentAccounts.SetEnabled(existing.Id, true);
+            if (AgentAccounts.List().Any(a => a.Id == original.Id))
+                AgentAccounts.Delete(original.Id);
+            if (originalChat != null)
+                await OpenAgentConversation(originalChat);
             agentTestTransport = originalTransport;
         }
         // The synthetic preferred account is left in this isolated root for the second-process restore test.

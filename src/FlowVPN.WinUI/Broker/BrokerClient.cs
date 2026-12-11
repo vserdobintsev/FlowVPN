@@ -23,7 +23,14 @@ internal sealed class BrokerClient : IDisposable
     Task brokerExit = Task.CompletedTask;
     int disposed, started;
     public bool IsClosed => Volatile.Read(ref disposed) != 0;
-    public bool ExitConfirmed { get { lock (processLock) return brokerExit.IsCompletedSuccessfully; } }
+    public bool ExitConfirmed
+    {
+        get
+        {
+            lock (processLock)
+                return brokerExit.IsCompletedSuccessfully;
+        }
+    }
 
     public BrokerClient()
     {
@@ -34,7 +41,8 @@ internal sealed class BrokerClient : IDisposable
     // Local transport checks exercise request ordering on an already connected test pipe.
     internal BrokerClient(NamedPipeServerStream connectedPipe)
     {
-        if (!connectedPipe.IsConnected) throw new ArgumentException("A connected pipe is required.", nameof(connectedPipe));
+        if (!connectedPipe.IsConnected)
+            throw new ArgumentException("A connected pipe is required.", nameof(connectedPipe));
         pipe = connectedPipe;
         started = 1;
     }
@@ -77,13 +85,18 @@ internal sealed class BrokerClient : IDisposable
             // a late approval cannot start a tunnel without the authenticated UI.
             var launch = Task.Run(() => Process.Start(CreateStartInfo(name, nonce, Environment.ProcessId)));
             Process? child;
-            try { child = await launch.WaitAsync(deadline.Token).ConfigureAwait(false); }
+            try
+            {
+                child = await launch.WaitAsync(deadline.Token).ConfigureAwait(false);
+            }
             catch
             {
                 _ = launch.ContinueWith(completed =>
                 {
-                    if (completed.Status == TaskStatus.RanToCompletion) completed.Result?.Dispose();
-                    else _ = completed.Exception;
+                    if (completed.Status == TaskStatus.RanToCompletion)
+                        completed.Result?.Dispose();
+                    else
+                        _ = completed.Exception;
                 }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                 throw;
             }
@@ -91,7 +104,11 @@ internal sealed class BrokerClient : IDisposable
                 throw new InvalidOperationException("Windows не запустила процесс VPN.");
             lock (processLock)
             {
-                if (IsClosed) { child.Dispose(); throw new ObjectDisposedException(nameof(BrokerClient)); }
+                if (IsClosed)
+                {
+                    child.Dispose();
+                    throw new ObjectDisposedException(nameof(BrokerClient));
+                }
                 brokerProcess = child;
                 brokerExit = ObserveExit(child);
             }
@@ -100,7 +117,11 @@ internal sealed class BrokerClient : IDisposable
             var hello = await BrokerWire.ReadAsync<BrokerHandshake>(pipe, deadline.Token, BrokerWire.MaxHandshakeBytes).ConfigureAwait(false);
             BrokerWire.ValidateHandshake(hello, nonce);
             await BrokerWire.WriteAsync(pipe, hello, deadline.Token, BrokerWire.MaxHandshakeBytes).ConfigureAwait(false);
-            return await Exchange(new() { Command = "start", Plan = plan }, deadline.Token).ConfigureAwait(false);
+            return await Exchange(new()
+            {
+                Command = "start",
+                Plan = plan
+            }, deadline.Token).ConfigureAwait(false);
         }
         catch { Dispose(); throw; }
     }
@@ -113,7 +134,10 @@ internal sealed class BrokerClient : IDisposable
         using var waiting = CancellationTokenSource.CreateLinkedTokenSource(active, lifetime.Token);
         waiting.CancelAfter(TimeSpan.FromSeconds(30));
         // beginReplacement updates the engine on the caller's synchronization context.
-        try { await requests.WaitAsync(waiting.Token); }
+        try
+        {
+            await requests.WaitAsync(waiting.Token);
+        }
         catch (OperationCanceledException error) when (!active.IsCancellationRequested && !IsClosed)
         {
             throw new TimeoutException("Процесс VPN занят. Повторите переподключение.", error);
@@ -125,17 +149,28 @@ internal sealed class BrokerClient : IDisposable
             try
             {
                 BrokerState stopped;
-                try { stopped = (await ExchangeFrame(new() { Command = "prepare-restart" }, token).ConfigureAwait(false)).State!; }
+                try
+                {
+                    stopped = (await ExchangeFrame(new()
+                    {
+                        Command = "prepare-restart"
+                    }, token).ConfigureAwait(false)).State!;
+                }
                 catch (BrokerRejectedException error)
                 {
                     // Even if the replacement targets another profile, these logs belong to the old one.
-                    if (error.State != null) capturePreviousLogs(error.State.Logs);
+                    if (error.State != null)
+                        capturePreviousLogs(error.State.Logs);
                     throw new InvalidOperationException(error.Message, error);
                 }
                 capturePreviousLogs(stopped.Logs);
                 if (stopped.Running)
                     throw new InvalidDataException("Предыдущее подключение VPN не остановлено.");
-                return (await ExchangeFrame(new() { Command = "start", Plan = plan }, token).ConfigureAwait(false)).State!;
+                return (await ExchangeFrame(new()
+                {
+                    Command = "start",
+                    Plan = plan
+                }, token).ConfigureAwait(false)).State!;
             }
             catch (OperationCanceledException error) when (!token.IsCancellationRequested)
             {
@@ -146,21 +181,34 @@ internal sealed class BrokerClient : IDisposable
     }
 
     public Task<BrokerState> State(CancellationToken token, bool includeConnections) =>
-        Exchange(new() { Command = includeConnections ? "status" : "heartbeat" }, token);
+        Exchange(new()
+        {
+            Command = includeConnections ? "status" : "heartbeat"
+        }, token);
     public async Task<CoreTrafficSnapshot> Traffic(CancellationToken token) =>
-        (await ExchangeReply(new() { Command = "traffic" }, token).ConfigureAwait(false)).Traffic!;
+        (await ExchangeReply(new()
+        {
+            Command = "traffic"
+        }, token).ConfigureAwait(false)).Traffic!;
     public Task<BrokerState> CloseConnection(string id, CancellationToken token)
     {
         if (!Guid.TryParseExact(id, "D", out _))
             throw new ArgumentException("Некорректный идентификатор соединения.");
-        return Exchange(new() { Command = "close", ConnectionId = id }, token);
+        return Exchange(new()
+        {
+            Command = "close",
+            ConnectionId = id
+        }, token);
     }
     public async Task Stop(CancellationToken token)
     {
         try
         {
             if (!IsClosed)
-                await Exchange(new() { Command = "stop" }, token).ConfigureAwait(false);
+                await Exchange(new()
+                {
+                    Command = "stop"
+                }, token).ConfigureAwait(false);
         }
         finally
         {
@@ -187,7 +235,8 @@ internal sealed class BrokerClient : IDisposable
         lock (processLock)
         {
             child.Dispose();
-            if (ReferenceEquals(brokerProcess, child)) brokerProcess = null;
+            if (ReferenceEquals(brokerProcess, child))
+                brokerProcess = null;
         }
     }
 
@@ -234,8 +283,12 @@ internal sealed class BrokerClient : IDisposable
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
-        try { lifetime.Cancel(); }
+        if (Interlocked.Exchange(ref disposed, 1) != 0)
+            return;
+        try
+        {
+            lifetime.Cancel();
+        }
         finally { pipe.Dispose(); }
         // ObserveExit retains the original process handle until the broker has stopped.
         // Pending asynchronous operations still own the CTS/semaphore registrations.

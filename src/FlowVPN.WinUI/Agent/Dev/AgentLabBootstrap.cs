@@ -8,7 +8,8 @@ internal static class AgentLabBootstrap
     // Entry has already selected and validated the developer-only data root and initialized Store.
     internal static void Initialize()
     {
-        if (!Entry.AgentLab) throw new InvalidOperationException("Сначала откройте лабораторию агента.");
+        if (!Entry.AgentLab)
+            throw new InvalidOperationException("Сначала откройте лабораторию агента.");
         var settings = Store.Load();
         bool changed = false;
         if (settings.Sources.All(s => s.Id != SourceId))
@@ -18,7 +19,8 @@ internal static class AgentLabBootstrap
         }
         void Profile(string id, string name)
         {
-            if (settings.Profiles.Any(p => p.Id == id)) return;
+            if (settings.Profiles.Any(p => p.Id == id))
+                return;
             settings.Profiles.Add(new VpnProfile { Id = id, Name = name, SourceId = SourceId, Icon = "network" });
             changed = true;
         }
@@ -39,12 +41,14 @@ internal static class AgentLabBootstrap
             settings.BaseRulesEnabled = false;
             changed = true;
         }
-        if (changed) Store.Save(settings);
+        if (changed)
+            Store.Save(settings);
 
         var accounts = AgentAccounts.List();
         void Account(string url, string name, string key)
         {
-            if (accounts.Any(a => a.BaseUrl == url)) return;
+            if (accounts.Any(a => a.BaseUrl == url))
+                return;
             AgentAccounts.Save(new("", "custom", name, url, true, null, ModelId: AgentLabFixtures.Model), key);
         }
         Account(AgentLabFixtures.Primary, "Лаборатория · основное", AgentLabFixtures.PrimaryKey);

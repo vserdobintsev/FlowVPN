@@ -33,9 +33,12 @@ internal sealed class CoreIntegrity : IDisposable
             bool discardOutput = !start.RedirectStandardOutput, discardError = !start.RedirectStandardError;
             start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
             lease.process = System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException("Не удалось запустить sing-box.");
-            if (closeInput) lease.process.StandardInput.Close();
-            if (discardOutput) lease.process.BeginOutputReadLine();
-            if (discardError) lease.process.BeginErrorReadLine();
+            if (closeInput)
+                lease.process.StandardInput.Close();
+            if (discardOutput)
+                lease.process.BeginOutputReadLine();
+            if (discardError)
+                lease.process.BeginErrorReadLine();
             return lease;
         }
         catch { lease.Dispose(); throw; }
@@ -55,7 +58,10 @@ internal sealed class CoreIntegrity : IDisposable
                     throw new InvalidDataException("Некорректное имя файла движка.");
                 var handle = OpenChecked(Path.Combine(Store.CoreDirectory, item.Name), false);
                 FileStream file;
-                try { file = new FileStream(handle, FileAccess.Read); }
+                try
+                {
+                    file = new FileStream(handle, FileAccess.Read);
+                }
                 catch { handle.Dispose(); throw; }
                 lease.files.Add(file);
                 Verify(file, item.Value.GetString()!);
@@ -67,7 +73,11 @@ internal sealed class CoreIntegrity : IDisposable
     internal static CoreIntegrity LockDirectories(string path)
     {
         var lease = new CoreIntegrity();
-        try { lease.LockDirectoryChain(path); return lease; }
+        try
+        {
+            lease.LockDirectoryChain(path);
+            return lease;
+        }
         catch { lease.Dispose(); throw; }
     }
     void LockDirectoryChain(string path)
@@ -109,7 +119,10 @@ internal sealed class CoreIntegrity : IDisposable
         catch { handle.Dispose(); throw; }
     }
     [StructLayout(LayoutKind.Sequential)]
-    struct FileAttributeTagInfo { public FileAttributes Attributes; public uint ReparseTag; }
+    struct FileAttributeTagInfo
+    {
+        public FileAttributes Attributes; public uint ReparseTag;
+    }
     [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     static extern SafeFileHandle CreateFile(string path, uint access, FileShare share, IntPtr security, uint disposition, uint flags, IntPtr template);

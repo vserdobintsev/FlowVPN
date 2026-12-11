@@ -17,7 +17,8 @@ internal static class AppIcons
     internal static void ClearCache() => Cache.Clear();
     public static Task<byte[]?> Load(CatalogApp app, CancellationToken token = default)
     {
-        if (token.IsCancellationRequested) return Task.FromCanceled<byte[]?>(token);
+        if (token.IsCancellationRequested)
+            return Task.FromCanceled<byte[]?>(token);
         string key = app.IconPath + "\n" + app.Path;
         if (Cache.TryGetValue(key, out var cached))
             return Task.FromResult<byte[]?>(cached.Length > 0 ? cached : null);

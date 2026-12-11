@@ -73,7 +73,8 @@ internal sealed class AgentCatalog
     internal async Task RefreshAsync(CancellationToken token, bool force = false)
     {
 #if FLOWVPN_AGENT_DEV
-        if (Entry.AgentLab && ReferenceEquals(http, PublicClient)) return;
+        if (Entry.AgentLab && ReferenceEquals(http, PublicClient))
+            return;
 #endif
         await Writer.WaitAsync(token).ConfigureAwait(false);
         try
@@ -82,15 +83,23 @@ internal sealed class AgentCatalog
             var previous = ReadIndex() ?? index;
             index = previous;
             if (!force && (previous != null && now >= previous.Cache.CheckedUtc && now - previous.Cache.CheckedUtc < TimeSpan.FromDays(1) ||
-                now < retryAfter)) return;
+                now < retryAfter))
+                return;
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(TimeSpan.FromSeconds(25));
             using var request = new HttpRequestMessage(HttpMethod.Get, Root + "index.json");
-            if (EntityTagHeaderValue.TryParse(previous?.Cache.ETag, out var etag)) request.Headers.IfNoneMatch.Add(etag);
+            if (EntityTagHeaderValue.TryParse(previous?.Cache.ETag, out var etag))
+                request.Headers.IfNoneMatch.Add(etag);
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
             IndexState next;
             if (response.StatusCode == HttpStatusCode.NotModified && previous != null)
-                next = previous with { Cache = previous.Cache with { CheckedUtc = now } };
+                next = previous with
+                {
+                    Cache = previous.Cache with
+                    {
+                        CheckedUtc = now
+                    }
+                };
             else
             {
                 response.EnsureSuccessStatusCode();
@@ -111,12 +120,16 @@ internal sealed class AgentCatalog
 
     internal IReadOnlyList<AgentModel> GetCachedModels(string providerId)
     {
-        if (!KeyProvider(providerId)) return [];
+        if (!KeyProvider(providerId))
+            return [];
         var offline = ReadBundledModels(providerId);
         var cached = TryReadCache(providerId + ".shard", MaxShardBytes);
         if (cached != null)
         {
-            try { return ParseModels(cached.Raw, providerId, offline); }
+            try
+            {
+                return ParseModels(cached.Raw, providerId, offline);
+            }
             catch (Exception error) when (Recoverable(error)) { }
         }
         return offline;
@@ -125,9 +138,11 @@ internal sealed class AgentCatalog
     internal async Task<IReadOnlyList<AgentModel>> GetModelsAsync(string providerId, CancellationToken token)
     {
 #if FLOWVPN_AGENT_DEV
-        if (Entry.AgentLab && ReferenceEquals(http, PublicClient)) return GetCachedModels(providerId);
+        if (Entry.AgentLab && ReferenceEquals(http, PublicClient))
+            return GetCachedModels(providerId);
 #endif
-        if (!KeyProvider(providerId)) return [];
+        if (!KeyProvider(providerId))
+            return [];
         await RefreshAsync(token).ConfigureAwait(false);
         await Writer.WaitAsync(token).ConfigureAwait(false);
         try
@@ -162,11 +177,13 @@ internal sealed class AgentCatalog
     {
         using var doc = JsonDocument.Parse(raw);
         var root = doc.RootElement;
-        if (root.GetProperty("version").GetInt32() != 1) throw new InvalidDataException("Неизвестная версия каталога.");
+        if (root.GetProperty("version").GetInt32() != 1)
+            throw new InvalidDataException("Неизвестная версия каталога.");
         var result = new Dictionary<string, Remote>(StringComparer.Ordinal);
         foreach (var item in root.GetProperty("providers").EnumerateObject())
         {
-            if (!KeyProvider(item.Name) || item.Value.ValueKind != JsonValueKind.Object) continue;
+            if (!KeyProvider(item.Name) || item.Value.ValueKind != JsonValueKind.Object)
+                continue;
             var data = item.Value;
             string name = Text(data, "name"), hash = Text(data, "hash");
             if (Text(data, "id") != item.Name || name.Length == 0 || !AgentAccounts.SafeLabel(name, 160) ||
@@ -176,7 +193,8 @@ internal sealed class AgentCatalog
             var provider = Bundled.Value.GetValueOrDefault(item.Name) ?? new AgentProvider(item.Name, name, "");
             result.Add(item.Name, new Remote(provider, hash.ToLowerInvariant(), length));
         }
-        if (result.Count == 0) throw new InvalidDataException("Каталог провайдеров пуст.");
+        if (result.Count == 0)
+            throw new InvalidDataException("Каталог провайдеров пуст.");
         return result;
     }
 
@@ -184,7 +202,8 @@ internal sealed class AgentCatalog
     {
         using var doc = JsonDocument.Parse(raw);
         var root = doc.RootElement;
-        if (Text(root, "id") != id) throw new InvalidDataException("Ответ относится к другому провайдеру.");
+        if (Text(root, "id") != id)
+            throw new InvalidDataException("Ответ относится к другому провайдеру.");
         var trusted = offline.Select(m => m.BaseUrl).ToHashSet(StringComparer.Ordinal);
         var result = new List<AgentModel>();
         foreach (var row in root.GetProperty("models").EnumerateObject())
@@ -194,7 +213,8 @@ internal sealed class AgentCatalog
                 !AgentAccounts.SafeLabel(row.Name, 256) || !m.TryGetProperty("api", out var apis) || apis.ValueKind != JsonValueKind.Object)
                 continue;
             string name = Text(m, "name");
-            if (string.IsNullOrWhiteSpace(name) || !AgentAccounts.SafeLabel(name, 256)) name = row.Name;
+            if (string.IsNullOrWhiteSpace(name) || !AgentAccounts.SafeLabel(name, 256))
+                name = row.Name;
             bool tools = m.TryGetProperty("capabilities", out var caps) && caps.ValueKind == JsonValueKind.Object &&
                 caps.TryGetProperty("tools", out var support) && support.ValueKind == JsonValueKind.Object &&
                 support.TryGetProperty("supported", out var enabled) && enabled.ValueKind == JsonValueKind.True;
@@ -202,9 +222,13 @@ internal sealed class AgentCatalog
                 HasString(inputs, "input", mime => mime == "image" || mime.StartsWith("image/", StringComparison.Ordinal));
             foreach (string protocol in Protocols)
             {
-                if (!apis.TryGetProperty(protocol, out var route) || route.ValueKind != JsonValueKind.Object) continue;
+                if (!apis.TryGetProperty(protocol, out var route) || route.ValueKind != JsonValueKind.Object)
+                    continue;
                 string url;
-                try { url = AgentAccounts.NormalizeBaseUrl(Text(route, "base_url")); }
+                try
+                {
+                    url = AgentAccounts.NormalizeBaseUrl(Text(route, "base_url"));
+                }
                 catch (ArgumentException) { continue; }
                 // Unknown destinations require explicit manual entry, even when the catalog changes a known provider.
                 result.Add(new(row.Name, name, trusted.Contains(url) ? url : "", tools, images, protocol));
@@ -226,14 +250,16 @@ internal sealed class AgentCatalog
 
     static async Task<byte[]> Body(HttpResponseMessage response, int limit, CancellationToken token)
     {
-        if (response.Content.Headers.ContentLength > limit) throw new InvalidDataException("Ответ каталога слишком большой.");
+        if (response.Content.Headers.ContentLength > limit)
+            throw new InvalidDataException("Ответ каталога слишком большой.");
         using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
         using var output = new MemoryStream();
         byte[] buffer = new byte[16384];
         int read;
         while ((read = await stream.ReadAsync(buffer, token).ConfigureAwait(false)) != 0)
         {
-            if (output.Length + read > limit) throw new InvalidDataException("Ответ каталога слишком большой.");
+            if (output.Length + read > limit)
+                throw new InvalidDataException("Ответ каталога слишком большой.");
             output.Write(buffer, 0, read);
         }
         return output.ToArray();
@@ -243,7 +269,10 @@ internal sealed class AgentCatalog
     {
         var cached = TryReadCache("index.json", MaxIndexBytes);
         if (cached != null)
-            try { return new(cached, ParseIndex(cached.Raw)); }
+            try
+            {
+                return new(cached, ParseIndex(cached.Raw));
+            }
             catch (Exception error) when (Recoverable(error)) { }
         return null;
     }
@@ -253,7 +282,8 @@ internal sealed class AgentCatalog
         try
         {
             using var stream = new FileStream(Path.Combine(directory, fileName), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            if (stream.Length > 2L * maxBytes + 4096) return null;
+            if (stream.Length > 2L * maxBytes + 4096)
+                return null;
             var cached = JsonSerializer.Deserialize<Cache>(stream);
             return cached?.Raw is { Length: > 0 } raw && raw.Length <= maxBytes && Digest(raw) == cached.Digest ? cached : null;
         }
@@ -276,14 +306,16 @@ internal sealed class AgentCatalog
         while (reader.ReadLine() is { } line)
         {
             var fields = line.Split('\t');
-            if (KeyProvider(fields[0])) providers.Add(fields[0], new(fields[0], fields[1], fields[2]));
+            if (KeyProvider(fields[0]))
+                providers.Add(fields[0], new(fields[0], fields[1], fields[2]));
         }
         return providers;
     }
 
     static IReadOnlyList<AgentModel> ReadBundledModels(string id)
     {
-        if (!Bundled.Value.ContainsKey(id)) return [];
+        if (!Bundled.Value.ContainsKey(id))
+            return [];
         using var reader = Resource("snapshot");
         bool found = false;
         var models = new List<AgentModel>();
@@ -291,7 +323,8 @@ internal sealed class AgentCatalog
         {
             if (line.StartsWith("P\t", StringComparison.Ordinal))
             {
-                if (found) break;
+                if (found)
+                    break;
                 found = line.AsSpan(2).StartsWith(id, StringComparison.Ordinal) && line.Length > id.Length + 2 && line[id.Length + 2] == '\t';
             }
             else if (found)

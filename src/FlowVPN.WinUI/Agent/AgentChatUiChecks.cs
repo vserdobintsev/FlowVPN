@@ -19,16 +19,25 @@ internal sealed partial class FluentWindow
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             if (request.RequestUri?.Host != "flowvpn-agent.invalid" ||
-                request.Headers.Authorization?.Parameter != "public-test-credential") throw new InvalidOperationException("Unexpected test destination.");
+                request.Headers.Authorization?.Parameter != "public-test-credential")
+                throw new InvalidOperationException("Unexpected test destination.");
             if (request.Content != null && (await request.Content.ReadAsStringAsync(cancellationToken)).Contains(ConversationMetadataTask, StringComparison.Ordinal))
                 return AgentLabTransport.MetadataReply(false);
             Requests++;
             Arrived.TrySetResult();
-            if (Hold) await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
-            if (Quota) return new(HttpStatusCode.TooManyRequests) { Content = new StringContent("""{"error":{"code":"insufficient_quota"}}""") };
+            if (Hold)
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            if (Quota)
+                return new(HttpStatusCode.TooManyRequests)
+                {
+                    Content = new StringContent("""{"error":{"code":"insufficient_quota"}}""")
+                };
             const string stream = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"fixture response\"},\"finish_reason\":null}]}\n\n" +
                 "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
-            return new(HttpStatusCode.OK) { Content = new StringContent(stream, Encoding.UTF8, "text/event-stream") };
+            return new(HttpStatusCode.OK)
+            {
+                Content = new StringContent(stream, Encoding.UTF8, "text/event-stream")
+            };
         }
     }
 
@@ -60,7 +69,10 @@ internal sealed partial class FluentWindow
             await CaptureThemes("welcome");
             check(!engine.Running, "Agent chat fixture has no VPN session");
             bool blocked = false;
-            try { using var unreachable = CreateAgentHttpClient("missing-profile"); }
+            try
+            {
+                using var unreachable = CreateAgentHttpClient("missing-profile");
+            }
             catch (InvalidOperationException) { blocked = true; }
             check(blocked, "A required VPN profile prevents all provider requests when the tunnel is unavailable");
             fixture = AgentAccounts.Save(new("", "custom", "Проверка чата", "https://flowvpn-agent.invalid/v1", true, null), "public-test-credential");
@@ -79,7 +91,8 @@ internal sealed partial class FluentWindow
             agentRun!.Cancel();
             await running.WaitAsync(TimeSpan.FromSeconds(5));
             check(agentPaused && agentQueue.Count == 1 && handler.Requests == 1, "Stop keeps queued messages paused");
-            handler.Hold = false; handler.Quota = true;
+            handler.Hold = false;
+            handler.Quota = true;
             await ResumeAgentQueue();
             check(agentFailure && agentPaused && agentQueue.Count == 1 && handler.Requests == 2, "Quota failure preserves one retryable draft");
             await CaptureThemes("quota");
@@ -107,7 +120,8 @@ internal sealed partial class FluentWindow
         {
             agentRun?.Cancel();
             agentTestTransport = null;
-            if (fixture != null) AgentAccounts.Delete(fixture.Id);
+            if (fixture != null)
+                AgentAccounts.Delete(fixture.Id);
             ClearAgentConversation();
             settings.AgentPaneOpen = opened;
             settings.AgentEnabled = enabled;
@@ -121,7 +135,11 @@ internal sealed partial class FluentWindow
     {
         var presenter = AppWindow.Presenter as Microsoft.UI.Windowing.OverlappedPresenter;
         bool maximized = presenter?.State == Microsoft.UI.Windowing.OverlappedPresenterState.Maximized;
-        if (maximized) { presenter!.Restore(); await Task.Delay(200); }
+        if (maximized)
+        {
+            presenter!.Restore();
+            await Task.Delay(200);
+        }
         var originalSize = AppWindow.Size;
         var oldTheme = root.RequestedTheme;
         int originalPage = page;
@@ -134,7 +152,8 @@ internal sealed partial class FluentWindow
         async Task Resize(int width)
         {
             AppWindow.Resize(new((int)Math.Round(width * scale) + chrome, originalSize.Height));
-            for (int n = 0; n < 100 && Math.Abs(root.ActualWidth - width) > 2; n++) await Task.Delay(20);
+            for (int n = 0; n < 100 && Math.Abs(root.ActualWidth - width) > 2; n++)
+                await Task.Delay(20);
             root.UpdateLayout();
             Responsive();
             root.UpdateLayout();
@@ -199,7 +218,8 @@ internal sealed partial class FluentWindow
             editor.Text = originalText;
             root.RequestedTheme = oldTheme;
             AppWindow.Resize(originalSize);
-            if (maximized) presenter!.Maximize();
+            if (maximized)
+                presenter!.Maximize();
             SelectPage(originalPage);
             await Task.Delay(150);
             Responsive();

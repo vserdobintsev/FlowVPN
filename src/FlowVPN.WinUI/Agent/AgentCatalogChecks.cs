@@ -29,12 +29,17 @@ internal static class AgentCatalogChecks
 
     static void Require(bool value, string check)
     {
-        if (!value) throw new InvalidOperationException("Agent check failed: " + check);
+        if (!value)
+            throw new InvalidOperationException("Agent check failed: " + check);
     }
 
     static bool Rejects(Action action)
     {
-        try { action(); return false; }
+        try
+        {
+            action();
+            return false;
+        }
         catch (Exception error) when (error is InvalidOperationException or ArgumentException) { return true; }
     }
 
@@ -42,13 +47,21 @@ internal static class AgentCatalogChecks
     {
         const string secret = "fake-account-fixture-key";
         var original = AgentAccounts.Save(new("", "openai", "", AgentAccounts.OpenAiUrl, true, null), secret);
-        var duplicate = AgentAccounts.Save(original with { Id = "", Name = "Second" }, "second-fake-key");
+        var duplicate = AgentAccounts.Save(original with
+        {
+            Id = "",
+            Name = "Second"
+        }, "second-fake-key");
         Require(original.Id != duplicate.Id && AgentAccounts.List(true).Count == 2 && AgentAccounts.GetKey(original) == secret,
             "independent keys on the same endpoint");
         var disk = File.ReadAllBytes(Path.Combine(folder, "agent", "accounts.dat"));
         Require(disk.AsSpan().IndexOf(Encoding.UTF8.GetBytes(secret)) < 0 && disk.AsSpan().IndexOf(Encoding.UTF8.GetBytes(AgentAccounts.OpenAiUrl)) < 0,
             "DPAPI protects secrets and destination metadata");
-        var changed = original with { ProviderId = "custom", BaseUrl = "https://other.example/v1" };
+        var changed = original with
+        {
+            ProviderId = "custom",
+            BaseUrl = "https://other.example/v1"
+        };
         Require(Rejects(() => AgentAccounts.Save(changed)), "origin change requires a fresh key");
         var replaced = AgentAccounts.Save(changed, "new-fake-key");
         Require(Rejects(() => AgentAccounts.GetKey(original)) && AgentAccounts.GetKey(replaced) == "new-fake-key", "stale origin cannot acquire new key");
@@ -115,8 +128,19 @@ internal static class AgentCatalogChecks
             string hash = Convert.ToHexStringLower(SHA256.HashData(body))[..16];
             var providers = new Dictionary<string, object>();
             foreach (string id in new[] { "groq", "new-directory-provider", "openai-chatgpt", "github-copilot" })
-                providers[id] = new { id, name = "Directory entry", hash, bytes = body.Length, types = new[] { "chat" } };
-            return JsonSerializer.SerializeToUtf8Bytes(new { version = 1, providers });
+                providers[id] = new
+                {
+                    id,
+                    name = "Directory entry",
+                    hash,
+                    bytes = body.Length,
+                    types = new[] { "chat" }
+                };
+            return JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                version = 1,
+                providers
+            });
         }
         mock.Queue.Enqueue(request => Reply(Index(models), "\"first\""));
         await catalog.RefreshAsync(default);
@@ -148,7 +172,10 @@ internal static class AgentCatalogChecks
         Require(restarted.Providers.Count == 2 && mock.Queue.Count == 0, "failed refresh preserves last good index");
         mock.Queue.Enqueue(request => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
         bool manualFailed = false;
-        try { await restarted.RefreshAsync(default, force: true); }
+        try
+        {
+            await restarted.RefreshAsync(default, force: true);
+        }
         catch (HttpRequestException) { manualFailed = true; }
         Require(manualFailed && mock.Queue.Count == 0 && restarted.Providers.Count == 2, "manual refresh bypasses backoff and surfaces a failure");
         File.WriteAllText(Path.Combine(folder, "index.json"), "corrupt");
@@ -158,7 +185,8 @@ internal static class AgentCatalogChecks
     static HttpResponseMessage Reply(byte[] bytes, string? etag = null)
     {
         var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
-        if (etag != null) response.Headers.ETag = EntityTagHeaderValue.Parse(etag);
+        if (etag != null)
+            response.Headers.ETag = EntityTagHeaderValue.Parse(etag);
         return response;
     }
 

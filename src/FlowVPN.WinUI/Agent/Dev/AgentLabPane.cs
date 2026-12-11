@@ -13,7 +13,8 @@ internal sealed partial class FluentWindow
 
     private void InstallAgentLab()
     {
-        if (!Entry.AgentLab || agentPane == null) return;
+        if (!Entry.AgentLab || agentPane == null)
+            return;
         var layout = AgentView<Grid>("ChatWorkspace");
         var transport = agentLabTransport.Value;
         var picker = new ComboBox
@@ -27,7 +28,8 @@ internal sealed partial class FluentWindow
         AutomationProperties.SetAutomationId(picker, "AgentLabScenario");
         picker.SelectionChanged += (_, _) =>
         {
-            if (picker.SelectedItem is AgentLabOption option) transport.Select(option.Value);
+            if (picker.SelectedItem is AgentLabOption option)
+                transport.Select(option.Value);
         };
         var sample = new Button { Content = "Пример" };
         AutomationProperties.SetName(sample, "Запустить пример выбранного сценария");
@@ -35,10 +37,12 @@ internal sealed partial class FluentWindow
         ToolTipService.SetToolTip(sample, "Подставить сообщение и запустить сценарий");
         sample.Click += async (_, _) => await AgentUi(async () =>
         {
-            if (picker.SelectedItem is not AgentLabOption option) return;
+            if (picker.SelectedItem is not AgentLabOption option)
+                return;
             transport.Select(option.Value);
             var input = AgentView<TextBox>("Input");
-            if (string.IsNullOrWhiteSpace(input.Text)) input.Text = option.Prompt;
+            if (string.IsNullOrWhiteSpace(input.Text))
+                input.Text = option.Prompt;
             if (option.Value == AgentLabScenario.Attachments && agentAttachments.Count == 0)
             {
                 // A self-contained, 1x1 PNG. Tests never open a developer's picture or text file.
@@ -57,15 +61,20 @@ internal sealed partial class FluentWindow
         bar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Grid.SetColumnSpan(caption, 2);
         Grid.SetRow(picker, 1);
-        Grid.SetRow(sample, 1); Grid.SetColumn(sample, 1);
-        bar.Children.Add(caption); bar.Children.Add(picker); bar.Children.Add(sample);
+        Grid.SetRow(sample, 1);
+        Grid.SetColumn(sample, 1);
+        bar.Children.Add(caption);
+        bar.Children.Add(picker);
+        bar.Children.Add(sample);
         foreach (var child in layout.Children.OfType<FrameworkElement>())
         {
             int row = Grid.GetRow(child);
-            if (row > 0) Grid.SetRow(child, row + 1);
+            if (row > 0)
+                Grid.SetRow(child, row + 1);
         }
         layout.RowDefinitions.Insert(1, new RowDefinition { Height = GridLength.Auto });
-        Grid.SetRow(bar, 1); layout.Children.Add(bar);
+        Grid.SetRow(bar, 1);
+        layout.Children.Add(bar);
 
         if (agentAccount == null)
         {
@@ -96,12 +105,18 @@ internal sealed partial class FluentWindow
         if (presenter != null)
         {
             bool restored = presenter.State == Microsoft.UI.Windowing.OverlappedPresenterState.Restored;
-            if (restored) presenter.Maximize();
+            if (restored)
+                presenter.Maximize();
             await Task.Delay(300);
             root.UpdateLayout();
             CheckIdleLayout();
             await CaptureElement(root, "agent-first-launch-maximized");
-            if (restored) { presenter.Restore(); await Task.Delay(220); root.UpdateLayout(); }
+            if (restored)
+            {
+                presenter.Restore();
+                await Task.Delay(220);
+                root.UpdateLayout();
+            }
         }
         await CheckAgentOverviewMotion(check);
         await SetAgentPane(true);
@@ -124,7 +139,8 @@ internal sealed partial class FluentWindow
             var peer = new ButtonAutomationPeer(sample);
             ((IInvokeProvider)peer.GetPattern(PatternInterface.Invoke)).Invoke();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-            while (!agentFailure && (agentTurns.Count < 2 || agentPumping)) await Task.Delay(30, timeout.Token);
+            while (!agentFailure && (agentTurns.Count < 2 || agentPumping))
+                await Task.Delay(30, timeout.Token);
             const string expected = "В последнем сообщении текстовых файлов: 1. Изображений: 1.";
             check(agentTurns.Count == 2 && agentTurns.Last().Role == "assistant" && agentTurns.Last().Text == expected &&
                   agentTurns[0].Images?.Count == 1 && agentQueue.Count == 0 && !agentFailure,
@@ -148,7 +164,8 @@ internal sealed partial class FluentWindow
             foreach (var child in layout.Children.OfType<FrameworkElement>())
             {
                 int current = Grid.GetRow(child);
-                if (current > row) Grid.SetRow(child, current - 1);
+                if (current > row)
+                    Grid.SetRow(child, current - 1);
             }
             RenderAgentControls();
         }

@@ -79,7 +79,12 @@ internal static class PerformanceChecks
             long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
             if (index.Count != 100000 || index.Match("child.site99999.example") != "site99999.example")
                 throw new InvalidOperationException("Domain index benchmark changed matching semantics");
-            return new { Parser = parser, AllocatedBytes = allocated, Milliseconds = elapsed.Elapsed.TotalMilliseconds };
+            return new
+            {
+                Parser = parser,
+                AllocatedBytes = allocated,
+                Milliseconds = elapsed.Elapsed.TotalMilliseconds
+            };
         }
         var indexReads = new[] {
             MeasureIndex("JsonNode", () => DomainCoverage.FromRuleSet(JsonNode.Parse(payload))),

@@ -14,7 +14,10 @@ internal sealed record ModuleDefinition(string Id, string Version, string Name, 
 
 internal interface IModuleCatalog
 {
-    IReadOnlyList<ModuleDefinition> Modules { get; }
+    IReadOnlyList<ModuleDefinition> Modules
+    {
+        get;
+    }
 }
 
 /// <summary>The installed application's embedded catalog is the trust anchor, never a remote manifest.</summary>
@@ -22,7 +25,10 @@ internal sealed class ModuleCatalog : IModuleCatalog
 {
     static readonly Lazy<ModuleCatalog> current = new(LoadEmbedded);
     public static ModuleCatalog Current => current.Value;
-    public IReadOnlyList<ModuleDefinition> Modules { get; }
+    public IReadOnlyList<ModuleDefinition> Modules
+    {
+        get;
+    }
     internal const long MaximumArtifactBytes = 128L * 1024 * 1024;
 
     internal ModuleCatalog(IEnumerable<ModuleDefinition> definitions)
@@ -30,7 +36,8 @@ internal sealed class ModuleCatalog : IModuleCatalog
         var entries = definitions.Take(33).ToArray();
         if (entries.Length > 32 || entries.Select(entry => entry.Id).Distinct(StringComparer.Ordinal).Count() != entries.Length)
             throw new InvalidDataException("Каталог модулей содержит слишком много записей или повторяющиеся идентификаторы.");
-        foreach (var entry in entries) Validate(entry);
+        foreach (var entry in entries)
+            Validate(entry);
         Modules = Array.AsReadOnly(entries.Select(entry => entry with
         {
             Capabilities = Array.AsReadOnly(entry.Capabilities.ToArray())
@@ -41,8 +48,12 @@ internal sealed class ModuleCatalog : IModuleCatalog
     {
         using var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("FlowVPN.modules.lock.json")
             ?? throw new InvalidDataException("В поставке FlowVPN отсутствует каталог модулей.");
-        if (resource.Length > 256 * 1024) throw new InvalidDataException("Каталог модулей слишком большой.");
-        using var json = JsonDocument.Parse(resource, new() { MaxDepth = 8 });
+        if (resource.Length > 256 * 1024)
+            throw new InvalidDataException("Каталог модулей слишком большой.");
+        using var json = JsonDocument.Parse(resource, new()
+        {
+            MaxDepth = 8
+        });
         if (json.RootElement.GetProperty("SchemaVersion").GetInt32() != 1)
             throw new InvalidDataException("Версия каталога модулей не поддерживается.");
         return new(json.RootElement.GetProperty("Modules").Deserialize<ModuleDefinition[]>()
@@ -62,7 +73,8 @@ internal sealed class ModuleCatalog : IModuleCatalog
             entry.ProtocolVersion != 1 || entry.Architecture != "x64")
             throw new InvalidDataException("Некорректное или несовместимое описание модуля.");
         // An unpublished catalog entry is visible but cannot be installed. Partial pins are never accepted.
-        if (entry.SizeBytes == 0 && entry.Sha256 == "" && entry.DownloadUrl == "") return;
+        if (entry.SizeBytes == 0 && entry.Sha256 == "" && entry.DownloadUrl == "")
+            return;
         if (entry.SizeBytes is <= 0 or > MaximumArtifactBytes || !Token(entry.Sha256, @"\A[0-9a-fA-F]{64}\z"))
             throw new InvalidDataException("Размер или SHA-256 модуля не закреплён в каталоге.");
         var expected = $"https://github.com/vserdobintsev/FlowVPN/releases/download/{entry.Id}-v{entry.Version}/{entry.ExecutableName}";

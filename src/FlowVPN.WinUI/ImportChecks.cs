@@ -60,15 +60,18 @@ internal static class ImportChecks
             JsonNode.Parse(emptyPrefix.ConnectionJson)!["prefix"] == null, "An exactly empty Outline prefix is a no-op and is never forwarded to the engine");
         static string Failure(string payload)
         {
-            try { Importers.DynamicPayload(payload); }
+            try
+            {
+                Importers.DynamicPayload(payload);
+            }
             catch (InvalidDataException error) { return error.Message; }
             return "";
         }
         foreach (string value in new[] { "\" \"", "\"POST \"", "\"\\u0000\"" })
         {
-              var prefixed = Importers.DynamicPayload(basicOutline.Replace("}", ",\"prefix\":" + value + "}"));
-              check(ModuleTransport.RequiredModule(prefixed) == ModuleTransport.OutlineModuleId && prefixed.ConnectionJson == withoutPrefix.ConnectionJson,
-                  "Nonempty Outline prefixes, including whitespace and control bytes, use a typed module descriptor outside the engine source schema");
+            var prefixed = Importers.DynamicPayload(basicOutline.Replace("}", ",\"prefix\":" + value + "}"));
+            check(ModuleTransport.RequiredModule(prefixed) == ModuleTransport.OutlineModuleId && prefixed.ConnectionJson == withoutPrefix.ConnectionJson,
+                "Nonempty Outline prefixes, including whitespace and control bytes, use a typed module descriptor outside the engine source schema");
         }
         foreach (string value in new[] { "null", "true", "42", "[]", "{}" })
             check(Failure(basicOutline.Replace("}", ",\"prefix\":" + value + "}")).Contains("должно быть строкой", StringComparison.Ordinal), "An Outline prefix must be a string, never an implicitly empty JSON value");
@@ -79,7 +82,7 @@ internal static class ImportChecks
         check(providerError.Contains("Сервис Outline", StringComparison.Ordinal) && !providerError.Contains("fixture", StringComparison.Ordinal), "Provider errors are identified without displaying untrusted provider text");
         string transportError = Failure("{\"transport\":{\"$type\":\"fixture-secret\"}}");
         check(transportError.Contains("расширенный транспорт", StringComparison.Ordinal) && !transportError.Contains("fixture", StringComparison.Ordinal), "Advanced Outline transports get an explicit non-disclosing compatibility error");
-          foreach (string bad in new[] { basicOutline.Replace("}", ",\"prefix\":\"\\u0100\"}"), basicOutline.Replace("23456", "\"23456\""), basicOutline.Replace("::1", "example.test/path") })
+        foreach (string bad in new[] { basicOutline.Replace("}", ",\"prefix\":\"\\u0100\"}"), basicOutline.Replace("23456", "\"23456\""), basicOutline.Replace("::1", "example.test/path") })
         {
             bool rejected = false;
             try

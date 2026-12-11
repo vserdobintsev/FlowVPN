@@ -14,7 +14,10 @@ internal sealed record AgentImage(string MediaType, byte[] Bytes);
 internal sealed record AgentToolSpec(string Name, string Description, JsonElement Parameters);
 internal sealed record AgentToolCall(string Id, string Name, string Arguments);
 
-internal enum AgentProviderError { RateLimit, Quota, Authentication, Unavailable, Capability, InvalidResponse }
+internal enum AgentProviderError
+{
+    RateLimit, Quota, Authentication, Unavailable, Capability, InvalidResponse
+}
 
 internal sealed class AgentProviderException(AgentProviderError kind, string message, DateTimeOffset? retryAt = null) : Exception(message)
 {
@@ -110,10 +113,12 @@ internal static partial class AgentProviderClient
             request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
             var sending = SendAsync(http, request, ct);
             // The first dispatch is synchronous on the host's calling thread, after all local validation.
-            if (round == 0) onFirstDispatch?.Invoke();
+            if (round == 0)
+                onFirstDispatch?.Invoke();
             using var response = await sending.ConfigureAwait(false);
             StreamTurn turn = await ReadTurnAsync(response.Content, responses, Emit, ct).ConfigureAwait(false);
-            if (turn.Calls.Count == 0) return transcript.ToString();
+            if (turn.Calls.Count == 0)
+                return transcript.ToString();
             callCount += turn.Calls.Count;
             if (callCount > MaxCalls || round + 1 == MaxRounds)
                 throw InvalidResponse("Достигнут предел действий за один запрос.");
@@ -128,22 +133,49 @@ internal static partial class AgentProviderClient
                 if (args.RootElement.ValueKind != JsonValueKind.Object)
                     throw InvalidResponse("Провайдер вернул некорректные аргументы действия.");
             }
-            if (responses) input.AddRange(turn.Replay);
-            else input.Add(new { role = "assistant", content = turn.Text.ToString(), tool_calls = turn.Calls.Select(c =>
-                new { id = c.Id, type = "function", function = new { name = c.Name, arguments = c.Arguments } }).ToArray() });
+            if (responses)
+                input.AddRange(turn.Replay);
+            else
+                input.Add(new
+                {
+                    role = "assistant",
+                    content = turn.Text.ToString(),
+                    tool_calls = turn.Calls.Select(c =>
+                new
+                {
+                    id = c.Id,
+                    type = "function",
+                    function = new
+                    {
+                        name = c.Name,
+                        arguments = c.Arguments
+                    }
+                }).ToArray()
+                });
             foreach (var call in turn.Calls)
             {
                 ct.ThrowIfCancellationRequested();
                 if (!completed.TryGetValue(call.Id, out var cached))
                 {
                     string value = await executeToolAsync(call, ct).ConfigureAwait(false);
-                    if (value.Length > 128 * 1024) throw InvalidResponse("Результат действия слишком большой.");
+                    if (value.Length > 128 * 1024)
+                        throw InvalidResponse("Результат действия слишком большой.");
                     cached = (call, value);
                     completed.Add(call.Id, cached);
                 }
                 input.Add(responses
-                    ? new { type = "function_call_output", call_id = call.Id, output = cached.Result }
-                    : (object)new { role = "tool", tool_call_id = call.Id, content = cached.Result });
+                    ? new
+                    {
+                        type = "function_call_output",
+                        call_id = call.Id,
+                        output = cached.Result
+                    }
+                    : (object)new
+                    {
+                        role = "tool",
+                        tool_call_id = call.Id,
+                        content = cached.Result
+                    });
             }
         }
         throw InvalidResponse("Достигнут предел действий за один запрос.");
@@ -152,7 +184,10 @@ internal static partial class AgentProviderClient
     private static ReadOnlyMemory<byte> SerializeRequest(Dictionary<string, object> body, int base64Bytes)
     {
         var buffer = new ArrayBufferWriter<byte>(base64Bytes == 0 ? 4096 : base64Bytes + 32 * 1024);
-        using var writer = new Utf8JsonWriter(buffer, new() { Encoder = WireJson.Encoder });
+        using var writer = new Utf8JsonWriter(buffer, new()
+        {
+            Encoder = WireJson.Encoder
+        });
         JsonSerializer.Serialize(writer, body, WireJson);
         writer.Flush();
         if (buffer.WrittenCount > MaxRequestBytes)
@@ -167,7 +202,12 @@ internal static partial class AgentProviderClient
         if (messages.Count is 0 or > 256 || instructions.Length > 64 * 1024)
             throw InvalidResponse("История диалога превышает допустимый объём или пуста.");
         var input = new List<object>();
-        if (!plan && instructions.Length > 0) input.Add(new { role = "system", content = instructions });
+        if (!plan && instructions.Length > 0)
+            input.Add(new
+            {
+                role = "system",
+                content = instructions
+            });
         long textSize = 0, imageBytes = 0;
         foreach (var message in messages)
         {
@@ -176,7 +216,11 @@ internal static partial class AgentProviderClient
                 throw InvalidResponse("История содержит неподдерживаемые данные или слишком много текста.");
             if (message.Images is null or { Count: 0 })
             {
-                input.Add(new { role = message.Role, content = message.Text });
+                input.Add(new
+                {
+                    role = message.Role,
+                    content = message.Text
+                });
                 continue;
             }
             if (message.Role != "user" || message.Images.Count > 8)
@@ -190,10 +234,25 @@ internal static partial class AgentProviderClient
                     throw InvalidResponse("Размер или формат изображения не поддерживается.");
                 base64Bytes += Base64.GetMaxEncodedToUtf8Length(image.Bytes.Length);
                 var url = new ImageUrl(image);
-                content.Add(plan ? new { type = "input_image", image_url = url }
-                    : (object)new { type = "image_url", image_url = new { url } });
+                content.Add(plan ? new
+                {
+                    type = "input_image",
+                    image_url = url
+                }
+                    : (object)new
+                    {
+                        type = "image_url",
+                        image_url = new
+                        {
+                            url
+                        }
+                    });
             }
-            input.Add(new { role = message.Role, content });
+            input.Add(new
+            {
+                role = message.Role,
+                content
+            });
         }
         return input;
     }
@@ -210,9 +269,11 @@ internal static partial class AgentProviderClient
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entry in entries.EnumerateArray())
         {
-            if (chatGptPlan && StringField(entry, "visibility") != "list") continue;
+            if (chatGptPlan && StringField(entry, "visibility") != "list")
+                continue;
             string? id = StringField(entry, chatGptPlan ? "slug" : "id");
-            if (!string.IsNullOrWhiteSpace(id) && id.Length <= 256 && seen.Add(id)) ids.Add(id);
+            if (!string.IsNullOrWhiteSpace(id) && id.Length <= 256 && seen.Add(id))
+                ids.Add(id);
         }
         return ids;
     }
@@ -239,11 +300,17 @@ internal static partial class AgentProviderClient
     internal static async Task<HttpResponseMessage> SendAsync(HttpClient http, HttpRequestMessage request, CancellationToken ct)
     {
         HttpResponseMessage response;
-        try { response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false); }
+        try
+        {
+            response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        }
         catch (HttpRequestException) { throw new AgentProviderException(AgentProviderError.Unavailable, "Не удалось связаться с провайдером."); }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        { throw new AgentProviderException(AgentProviderError.Unavailable, "Провайдер не ответил вовремя."); }
-        if (response.IsSuccessStatusCode) return response;
+        {
+            throw new AgentProviderException(AgentProviderError.Unavailable, "Провайдер не ответил вовремя.");
+        }
+        if (response.IsSuccessStatusCode)
+            return response;
         using (response)
         {
             string? code = null;
@@ -275,7 +342,8 @@ internal static partial class AgentProviderClient
             return new(AgentProviderError.Authentication, "Проверьте авторизацию и права подключения.");
         if (status is 408 or >= 500 || code is "subscription_sharing_usage_unavailable" or "subscription_sharing_user_unavailable" or "server_error")
             return new(AgentProviderError.Unavailable, "Провайдер временно недоступен.");
-        if (status is 400 or 404 or 422) return new(AgentProviderError.Capability, "Проверьте адрес, модель и поддерживаемые возможности провайдера.");
+        if (status is 400 or 404 or 422)
+            return new(AgentProviderError.Capability, "Проверьте адрес, модель и поддерживаемые возможности провайдера.");
         return InvalidResponse("Провайдер вернул неожиданный ответ.");
     }
 
@@ -285,18 +353,27 @@ internal static partial class AgentProviderClient
 
     internal static JsonDocument Parse(string text)
     {
-        try { return JsonDocument.Parse(text, StrictJson); } catch (JsonException) { throw InvalidResponse("Некорректный JSON в ответе провайдера."); }
+        try
+        {
+            return JsonDocument.Parse(text, StrictJson);
+        }
+        catch (JsonException) { throw InvalidResponse("Некорректный JSON в ответе провайдера."); }
     }
     internal static JsonDocument Parse(byte[] bytes)
     {
-        try { return JsonDocument.Parse(bytes, StrictJson); } catch (JsonException) { throw InvalidResponse("Некорректный JSON в ответе провайдера."); }
+        try
+        {
+            return JsonDocument.Parse(bytes, StrictJson);
+        }
+        catch (JsonException) { throw InvalidResponse("Некорректный JSON в ответе провайдера."); }
     }
 
     internal static readonly JsonDocumentOptions StrictJson = new() { AllowDuplicateProperties = false };
 
     internal static async Task<byte[]> ReadBytesAsync(HttpContent content, int limit, CancellationToken ct)
     {
-        if (content.Headers.ContentLength > limit) throw InvalidResponse("Ответ превысил допустимый размер.");
+        if (content.Headers.ContentLength > limit)
+            throw InvalidResponse("Ответ превысил допустимый размер.");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(45));
         try
@@ -307,13 +384,16 @@ internal static partial class AgentProviderClient
             int count;
             while ((count = await input.ReadAsync(buffer.AsMemory(), timeout.Token).ConfigureAwait(false)) > 0)
             {
-                if (output.Length + count > limit) throw InvalidResponse("Ответ превысил допустимый размер.");
+                if (output.Length + count > limit)
+                    throw InvalidResponse("Ответ превысил допустимый размер.");
                 output.Write(buffer, 0, count);
             }
             return output.ToArray();
         }
         catch (IOException) { throw new AgentProviderException(AgentProviderError.Unavailable, "Соединение с провайдером прервалось."); }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        { throw new AgentProviderException(AgentProviderError.Unavailable, "Истекло время ожидания ответа."); }
+        {
+            throw new AgentProviderException(AgentProviderError.Unavailable, "Истекло время ожидания ответа.");
+        }
     }
 }

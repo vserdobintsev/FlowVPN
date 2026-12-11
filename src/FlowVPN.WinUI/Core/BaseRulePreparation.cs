@@ -15,9 +15,11 @@ internal static class BaseRulePreparation
     public static async Task Ensure(Settings settings, CancellationToken token, IProgress<TransferProgress>? progress = null)
     {
         token.ThrowIfCancellationRequested();
-        if (!settings.BaseRulesEnabled) return;
+        if (!settings.BaseRulesEnabled)
+            return;
         var categories = BaseDomainSelection.From(settings).Categories;
-        if (Missing(categories) == (false, false)) return;
+        if (Missing(categories) == (false, false))
+            return;
         using var client = BoundedHttp.Client(TimeSpan.FromSeconds(45));
         await EnsureMissing(client, categories, token, progress);
     }
@@ -37,15 +39,20 @@ internal static class BaseRulePreparation
         Func<CancellationToken, Task> prepareIp, Func<CancellationToken, Task> prepareDomains, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (!enabled) return;
+        if (!enabled)
+            return;
         try
         {
-            if (missingIp) await prepareIp(token);
-            if (missingDomains) await prepareDomains(token);
+            if (missingIp)
+                await prepareIp(token);
+            if (missingDomains)
+                await prepareDomains(token);
         }
         catch (DownloadInterruptedException) { throw; }
         catch (OperationCanceledException error) when (!token.IsCancellationRequested)
-        { throw new IOException("Сервер общей базы не ответил вовремя. Повторите подключение для продолжения загрузки.", error); }
+        {
+            throw new IOException("Сервер общей базы не ответил вовремя. Повторите подключение для продолжения загрузки.", error);
+        }
         catch (OperationCanceledException) { throw; }
         catch (Exception error) when (error is IOException or HttpRequestException or InvalidOperationException)
         {

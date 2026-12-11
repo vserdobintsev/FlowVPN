@@ -11,7 +11,10 @@ internal static class GeoIpAdmissionChecks
     {
         public string Revision { get; set; } = new('a', 40);
         public byte[] Binary { get; set; } = binary;
-        public int Downloads { get; private set; }
+        public int Downloads
+        {
+            get; private set;
+        }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
@@ -24,7 +27,8 @@ internal static class GeoIpAdmissionChecks
                 Downloads++;
                 response.Content = new ByteArrayContent(Binary);
             }
-            else throw new InvalidOperationException("Unexpected GeoIP fixture request");
+            else
+                throw new InvalidOperationException("Unexpected GeoIP fixture request");
             return Task.FromResult(response);
         }
     }
@@ -42,7 +46,8 @@ internal static class GeoIpAdmissionChecks
         {
             Store.WriteJson(RuleRepository.MetaPath, new JsonObject
             {
-                ["revision"] = feed.Revision, ["sha256"] = Convert.ToHexString(SHA256.HashData(good))
+                ["revision"] = feed.Revision,
+                ["sha256"] = Convert.ToHexString(SHA256.HashData(good))
             });
             check(!await RuleRepository.Update(client) && feed.Downloads == 0 && RuleRepository.Metadata()?["admission"] != null,
                 "A compatible legacy GeoIP cache is validated and reused without downloading the asset");
@@ -53,7 +58,10 @@ internal static class GeoIpAdmissionChecks
             feed.Binary = await File.ReadAllBytesAsync(compiled);
             check(!good.SequenceEqual(feed.Binary), "GeoIP update fixture differs from the installed snapshot");
             bool rejected = false;
-            try { await RuleRepository.UpdateCore(client, default, null, decodedLimit: 8); }
+            try
+            {
+                await RuleRepository.UpdateCore(client, default, null, decodedLimit: 8);
+            }
             catch (InvalidDataException) { rejected = true; }
             check(rejected && feed.Downloads == 1 &&
                 (await File.ReadAllBytesAsync(RuleRepository.MetaPath)).SequenceEqual(prior) &&
@@ -63,7 +71,10 @@ internal static class GeoIpAdmissionChecks
             bool blocked = false;
             using (var lockMetadata = new FileStream(RuleRepository.MetaPath, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
-                try { await RuleRepository.Update(client); }
+                try
+                {
+                    await RuleRepository.Update(client);
+                }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { blocked = true; }
             }
             check(blocked && (await File.ReadAllBytesAsync(RuleRepository.CachePath)).SequenceEqual(good) &&
@@ -79,8 +90,10 @@ internal static class GeoIpAdmissionChecks
             File.Delete(source);
             File.Delete(compiled);
             Store.Atomic(RuleRepository.CachePath, good);
-            if (original == null) File.Delete(RuleRepository.MetaPath);
-            else Store.Atomic(RuleRepository.MetaPath, original);
+            if (original == null)
+                File.Delete(RuleRepository.MetaPath);
+            else
+                Store.Atomic(RuleRepository.MetaPath, original);
         }
     }
 }

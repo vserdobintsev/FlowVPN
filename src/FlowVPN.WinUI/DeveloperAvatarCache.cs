@@ -10,7 +10,10 @@ namespace FlowVPN;
 
 internal sealed class DeveloperAvatarMetadata
 {
-    public DateTimeOffset CheckedAt { get; set; }
+    public DateTimeOffset CheckedAt
+    {
+        get; set;
+    }
     public string AvatarUrl { get; set; } = "";
     public string ProfileETag { get; set; } = "";
     public string ImageETag { get; set; } = "";
@@ -40,16 +43,19 @@ internal sealed class DeveloperAvatarCache(string directory, HttpClient client, 
             await using var metadataFile = new FileStream(MetadataPath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, true);
             var bytes = await ReadBounded(metadataFile, 4096, token).ConfigureAwait(false);
             var metadata = JsonSerializer.Deserialize<DeveloperAvatarMetadata>(bytes, new JsonSerializerOptions { MaxDepth = 4 });
-            if (metadata is null || metadata.ImageSha256 is not { Length: 64 }) return new(null, null);
+            if (metadata is null || metadata.ImageSha256 is not { Length: 64 })
+                return new(null, null);
             _ = ImageUri(metadata.AvatarUrl ?? "");
-            if (!ValidETag(metadata.ProfileETag) || !ValidETag(metadata.ImageETag)) return new(null, null);
+            if (!ValidETag(metadata.ProfileETag) || !ValidETag(metadata.ImageETag))
+                return new(null, null);
             byte[]? image = null;
             try
             {
                 await using var imageFile = new FileStream(ImagePath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, true);
                 image = await ReadBounded(imageFile, MaxImageBytes, token).ConfigureAwait(false);
                 ValidateImageHeader(image, 128);
-                if (!Hash(image).Equals(metadata.ImageSha256, StringComparison.OrdinalIgnoreCase)) image = null;
+                if (!Hash(image).Equals(metadata.ImageSha256, StringComparison.OrdinalIgnoreCase))
+                    image = null;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException) { image = null; }
             return new(metadata, image);
@@ -83,12 +89,14 @@ internal sealed class DeveloperAvatarCache(string directory, HttpClient client, 
         {
             profileResponse.EnsureSuccessStatusCode();
             using var json = JsonDocument.Parse(await ResponseBytes(profileResponse, MaxJsonBytes, token).ConfigureAwait(false), new JsonDocumentOptions { MaxDepth = 16 });
-            if (json.RootElement.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Некорректный профиль разработчика.");
+            if (json.RootElement.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("Некорректный профиль разработчика.");
             string? url = null;
             foreach (var field in json.RootElement.EnumerateObject())
                 if (field.NameEquals("avatar_url"))
                 {
-                    if (url != null || field.Value.ValueKind != JsonValueKind.String) throw new InvalidDataException("Некорректный адрес аватарки.");
+                    if (url != null || field.Value.ValueKind != JsonValueKind.String)
+                        throw new InvalidDataException("Некорректный адрес аватарки.");
                     url = field.Value.GetString();
                 }
             avatarUrl = ImageUri(url ?? "").AbsoluteUri;
@@ -112,7 +120,8 @@ internal sealed class DeveloperAvatarCache(string directory, HttpClient client, 
             byte[] source = await ResponseBytes(imageResponse, MaxImageBytes, token).ConfigureAwait(false);
             ValidateImageHeader(source, 1024);
             image = await normalizeImage(source, token).ConfigureAwait(false);
-            if (image.Length > MaxImageBytes) throw new InvalidDataException("Слишком большая аватарка.");
+            if (image.Length > MaxImageBytes)
+                throw new InvalidDataException("Слишком большая аватарка.");
             ValidateImageHeader(image, 128);
             imageETag = ETag(imageResponse);
         }
@@ -120,10 +129,15 @@ internal sealed class DeveloperAvatarCache(string directory, HttpClient client, 
         bool changed = cached.Image == null || !image.AsSpan().SequenceEqual(cached.Image);
         var metadata = new DeveloperAvatarMetadata
         {
-            CheckedAt = now, AvatarUrl = avatarUrl, ProfileETag = profileETag, ImageETag = imageETag, ImageSha256 = Hash(image)
+            CheckedAt = now,
+            AvatarUrl = avatarUrl,
+            ProfileETag = profileETag,
+            ImageETag = imageETag,
+            ImageSha256 = Hash(image)
         };
         Directory.CreateDirectory(directory);
-        if (changed) Store.Atomic(ImagePath, image);
+        if (changed)
+            Store.Atomic(ImagePath, image);
         Store.Atomic(MetadataPath, JsonSerializer.SerializeToUtf8Bytes(metadata));
         return changed ? image : null;
     }
@@ -137,8 +151,10 @@ internal sealed class DeveloperAvatarCache(string directory, HttpClient client, 
             request.Headers.Accept.ParseAdd("application/vnd.github+json");
             request.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
         }
-        else request.Headers.Accept.ParseAdd("image/png, image/jpeg, image/gif");
-        if (!string.IsNullOrEmpty(etag) && EntityTagHeaderValue.TryParse(etag, out var parsed)) request.Headers.IfNoneMatch.Add(parsed);
+        else
+            request.Headers.Accept.ParseAdd("image/png, image/jpeg, image/gif");
+        if (!string.IsNullOrEmpty(etag) && EntityTagHeaderValue.TryParse(etag, out var parsed))
+            request.Headers.IfNoneMatch.Add(parsed);
         return request;
     }
 
@@ -165,20 +181,24 @@ internal sealed class DeveloperAvatarCache(string directory, HttpClient client, 
 
     static async Task<byte[]> ResponseBytes(HttpResponseMessage response, int maximum, CancellationToken token)
     {
-        if (response.Content.Headers.ContentLength > maximum) throw new InvalidDataException("Ответ аватарки превышает допустимый размер.");
+        if (response.Content.Headers.ContentLength > maximum)
+            throw new InvalidDataException("Ответ аватарки превышает допустимый размер.");
         await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
         return await ReadBounded(stream, maximum, token).ConfigureAwait(false);
     }
     static async Task<byte[]> ReadBounded(Stream stream, int maximum, CancellationToken token)
     {
-        if (stream.CanSeek && stream.Length > maximum) throw new InvalidDataException("Кэш аватарки превышает допустимый размер.");
+        if (stream.CanSeek && stream.Length > maximum)
+            throw new InvalidDataException("Кэш аватарки превышает допустимый размер.");
         using var result = new MemoryStream();
         byte[] buffer = new byte[4096];
         while (true)
         {
             int count = await stream.ReadAsync(buffer, token).ConfigureAwait(false);
-            if (count == 0) break;
-            if (result.Length + count > maximum) throw new InvalidDataException("Аватарка превышает допустимый размер.");
+            if (count == 0)
+                break;
+            if (result.Length + count > maximum)
+                throw new InvalidDataException("Аватарка превышает допустимый размер.");
             result.Write(buffer, 0, count);
         }
         token.ThrowIfCancellationRequested();
@@ -204,17 +224,24 @@ internal sealed class DeveloperAvatarCache(string directory, HttpClient client, 
             int offset = 2;
             while (offset + 3 < bytes.Length && bytes[offset] == 0xff)
             {
-                while (offset < bytes.Length && bytes[offset] == 0xff) offset++;
-                if (offset >= bytes.Length) break;
+                while (offset < bytes.Length && bytes[offset] == 0xff)
+                    offset++;
+                if (offset >= bytes.Length)
+                    break;
                 byte marker = bytes[offset++];
-                if (marker is 0xda or 0xd9) break;
-                if (marker is 0x01 or >= 0xd0 and <= 0xd7) continue;
-                if (offset + 2 > bytes.Length) break;
+                if (marker is 0xda or 0xd9)
+                    break;
+                if (marker is 0x01 or >= 0xd0 and <= 0xd7)
+                    continue;
+                if (offset + 2 > bytes.Length)
+                    break;
                 int length = BinaryPrimitives.ReadUInt16BigEndian(bytes.Slice(offset, 2));
-                if (length < 2 || offset + length > bytes.Length) break;
+                if (length < 2 || offset + length > bytes.Length)
+                    break;
                 if (marker is 0xc0 or 0xc1 or 0xc2 or 0xc3 or 0xc5 or 0xc6 or 0xc7 or 0xc9 or 0xca or 0xcb or 0xcd or 0xce or 0xcf)
                 {
-                    if (length < 8) break;
+                    if (length < 8)
+                        break;
                     height = BinaryPrimitives.ReadUInt16BigEndian(bytes.Slice(offset + 3, 2));
                     width = BinaryPrimitives.ReadUInt16BigEndian(bytes.Slice(offset + 5, 2));
                     break;
@@ -247,7 +274,8 @@ internal sealed class DeveloperAvatarCache(string directory, HttpClient client, 
         var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, output).AsTask(token).ConfigureAwait(false);
         encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight, width, height, 96, 96, pixels.DetachPixelData());
         await encoder.FlushAsync().AsTask(token).ConfigureAwait(false);
-        if (output.Size > MaxImageBytes) throw new InvalidDataException("Слишком большая аватарка.");
+        if (output.Size > MaxImageBytes)
+            throw new InvalidDataException("Слишком большая аватарка.");
         byte[] bytes = new byte[checked((int)output.Size)];
         using var reader = new DataReader(output.GetInputStreamAt(0));
         await reader.LoadAsync((uint)bytes.Length).AsTask(token).ConfigureAwait(false);

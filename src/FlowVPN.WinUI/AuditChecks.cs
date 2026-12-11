@@ -128,14 +128,18 @@ internal static class AuditChecks
             File.SetLastWriteTimeUtc(unrelated, DateTime.UtcNow.AddDays(-2));
             File.SetLastWriteTimeUtc(backup, DateTime.UtcNow.AddDays(-1));
             using (var retained = File.OpenRead(backup))
-                for (int i = 0; i < 3; i++) UpdateTransport.BackupSettings("1.5.3.0");
+                for (int i = 0; i < 3; i++)
+                    UpdateTransport.BackupSettings("1.5.3.0");
             UpdateTransport.BackupSettings("1.5.3.0");
             check(File.Exists(unrelated) && !File.Exists(backup) && !File.Exists(abandoned) && Directory.GetFiles(backupFolder, "*.dat").Length == 4,
                 "Backup retention ignores unrelated DAT files, tolerates locked old backups and retries cleanup after release");
             using (var blocked = new FileStream(Store.SettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 bool failed = false;
-                try { Store.SaveDomains(settings, profile, ["retry.example"]); }
+                try
+                {
+                    Store.SaveDomains(settings, profile, ["retry.example"]);
+                }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { failed = true; }
                 check(failed && profile.Domains.SequenceEqual(["new.example"]) && Store.Load().Profiles.Single().Domains.SequenceEqual(["new.example"]),
                     "A failed domain save rolls back the profile and keeps the previous settings on disk");
@@ -164,7 +168,10 @@ internal static class AuditChecks
         {
             static void Fails(Action edit)
             {
-                try { edit(); }
+                try
+                {
+                    edit();
+                }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return; }
                 throw new InvalidOperationException("Expected a refused settings write.");
             }

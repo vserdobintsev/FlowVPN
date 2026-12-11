@@ -32,11 +32,13 @@ internal sealed partial class FluentWindow
         C<ToggleSwitch>("CheckUpdatesSwitch").IsOn = settings.Updates.CheckWhileOpen;
         C<ComboBox>("UpdateChannelCombo").SelectionChanged += (_, _) =>
         {
-            if (binding || Channel is not { } channel || settings.Updates.Channel == channel.Id) return;
+            if (binding || Channel is not { } channel || settings.Updates.Channel == channel.Id)
+                return;
             string previous = settings.Updates.Channel;
             if (!TrySaveSetting(() => settings.Updates.Channel = channel.Id, () => settings.Updates.Channel = previous,
                 () => C<ComboBox>("UpdateChannelCombo").SelectedItem =
-                    updateChannels.Channels.FirstOrDefault(item => item.Id == settings.Updates.Channel) ?? updateChannels.Channels.FirstOrDefault())) return;
+                    updateChannels.Channels.FirstOrDefault(item => item.Id == settings.Updates.Channel) ?? updateChannels.Channels.FirstOrDefault()))
+                return;
             offeredRelease = null;
             nextAppUpdateCheck = DateTimeOffset.MinValue;
             updateStatus = channel.FeedUrl.Length == 0 ? "Канал обновлений ещё не настроен." : "Можно проверить наличие обновлений.";
@@ -120,10 +122,12 @@ internal sealed partial class FluentWindow
     void LayoutUpdateVersions()
     {
         double available = C<StackPanel>("UpdatesContent").ActualWidth;
-        if (available <= 0) return;
+        if (available <= 0)
+            return;
         var grid = C<Grid>("InstalledVersions");
         double width = Math.Min(640, available);
-        if (double.IsNaN(grid.Width) || Math.Abs(grid.Width - width) > .5) grid.Width = width;
+        if (double.IsNaN(grid.Width) || Math.Abs(grid.Width - width) > .5)
+            grid.Width = width;
         bool sideBySide = width >= 600;
         grid.ColumnDefinitions[0].Width = sideBySide ? GridLength.Auto : new(1, GridUnitType.Star);
         grid.ColumnDefinitions[1].Width = sideBySide ? new(1, GridUnitType.Star) : new(0);

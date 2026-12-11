@@ -32,8 +32,11 @@ internal static class GeoIpRules
     {
         var start = new ProcessStartInfo
         {
-            UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
             ArgumentList = { "--disable-color", "rule-set", "decompile", "stdin", "-o", output }
         };
         using var core = await Task.Run(() => CoreIntegrity.Start(start), token).ConfigureAwait(false);
@@ -59,7 +62,8 @@ internal static class GeoIpRules
         }
         finally
         {
-            if (!process.HasExited) process.Kill();
+            if (!process.HasExited)
+                process.Kill();
             await process.WaitForExitAsync().ConfigureAwait(false);
             await drain.ConfigureAwait(false);
         }
@@ -81,29 +85,36 @@ internal static class GeoIpRules
             {
                 sawVersion = true;
                 Require(ref reader, JsonTokenType.Number);
-                if (!reader.TryGetInt32(out _)) throw Invalid();
+                if (!reader.TryGetInt32(out _))
+                    throw Invalid();
                 continue;
             }
-            if (!reader.ValueTextEquals("rules"u8) || sawRules) throw Invalid();
+            if (!reader.ValueTextEquals("rules"u8) || sawRules)
+                throw Invalid();
             sawRules = true;
             Require(ref reader, JsonTokenType.StartArray);
             while (reader.Read() && reader.TokenType == JsonTokenType.StartObject)
             {
                 Require(ref reader, JsonTokenType.PropertyName);
-                if (!reader.ValueTextEquals("ip_cidr"u8) || !reader.Read()) throw Invalid();
+                if (!reader.ValueTextEquals("ip_cidr"u8) || !reader.Read())
+                    throw Invalid();
                 if (reader.TokenType == JsonTokenType.StartArray)
                 {
                     int before = cidrs.Count;
                     while (reader.Read() && reader.TokenType == JsonTokenType.String)
                         Add(ref reader);
-                    if (cidrs.Count == before || reader.TokenType != JsonTokenType.EndArray) throw Invalid();
+                    if (cidrs.Count == before || reader.TokenType != JsonTokenType.EndArray)
+                        throw Invalid();
                 }
-                else Add(ref reader);
+                else
+                    Add(ref reader);
                 Require(ref reader, JsonTokenType.EndObject);
             }
-            if (reader.TokenType != JsonTokenType.EndArray) throw Invalid();
+            if (reader.TokenType != JsonTokenType.EndArray)
+                throw Invalid();
         }
-        if (reader.TokenType != JsonTokenType.EndObject || reader.Read() || cidrs.Count == 0) throw Invalid();
+        if (reader.TokenType != JsonTokenType.EndObject || reader.Read() || cidrs.Count == 0)
+            throw Invalid();
         return [.. cidrs];
 
         void Add(ref Utf8JsonReader item)
@@ -117,14 +128,16 @@ internal static class GeoIpRules
             if (text.Length is 0 or > 64 || text.AsSpan().ContainsAnyExcept("0123456789abcdefABCDEF:./") || !IPNetwork.TryParse(text, out _))
                 throw Invalid();
             wireBytes += text.Length + (cidrs.Count == 0 ? 2 : 3);
-            if (wireBytes > MaxDecodedBytes) throw Invalid();
+            if (wireBytes > MaxDecodedBytes)
+                throw Invalid();
             cidrs.Add(text);
         }
     }
 
     static void Require(ref Utf8JsonReader reader, JsonTokenType type)
     {
-        if (!reader.Read() || reader.TokenType != type) throw Invalid();
+        if (!reader.Read() || reader.TokenType != type)
+            throw Invalid();
     }
 
     static InvalidDataException Invalid() => new("Некорректная таблица IP-подсетей или превышен допустимый размер.");

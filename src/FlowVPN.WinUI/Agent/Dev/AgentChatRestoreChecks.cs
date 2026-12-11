@@ -73,7 +73,8 @@ internal sealed partial class FluentWindow
         var tests = new List<string>();
         void Check(bool condition, string name)
         {
-            if (!condition) throw new InvalidOperationException(name);
+            if (!condition)
+                throw new InvalidOperationException(name);
             tests.Add(name);
         }
         Check(Entry.Preview && Entry.AgentLabRestore && !engine.Running && !engine.Busy, "Restore uses an isolated preview process");
@@ -121,7 +122,11 @@ internal sealed partial class FluentWindow
             "Returning from the new chat preserves the draft's original destination");
         Store.Atomic(Path.Combine(Store.Data, "agent-restore-checks.json"), JsonSerializer.SerializeToUtf8Bytes(new
         {
-            passed = tests.Count, tests, tunnelStarted = engine.Running, writerProcess = expected.ProcessId, readerProcess = Environment.ProcessId
+            passed = tests.Count,
+            tests,
+            tunnelStarted = engine.Running,
+            writerProcess = expected.ProcessId,
+            readerProcess = Environment.ProcessId
         }, Store.JsonOptions));
     }
 }

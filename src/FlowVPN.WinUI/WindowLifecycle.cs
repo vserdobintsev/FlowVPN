@@ -36,9 +36,11 @@ internal sealed partial class FluentWindow
 
     void WindowActivityChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
-        if (windowClosed || !args.DidVisibilityChange) return;
+        if (windowClosed || !args.DidVisibilityChange)
+            return;
         bool hidden = !sender.IsVisible;
-        if (inTray == hidden) return;
+        if (inTray == hidden)
+            return;
         inTray = hidden;
         engine.WindowHidden = inTray;
         if (inTray)
@@ -48,19 +50,26 @@ internal sealed partial class FluentWindow
             trafficTimer.Stop();
             // Keep scheduled updates alive without waking the UI every four seconds.
             timer.Interval = TimeSpan.FromMinutes(1);
-            if (HighMemoryUsage()) ReleaseTrayResources(underPressure: true);
-            else trayIdleTimer.Start();
+            if (HighMemoryUsage())
+                ReleaseTrayResources(underPressure: true);
+            else
+                trayIdleTimer.Start();
             return;
         }
         trayIdleTimer.Stop();
         DomainRepository.CacheCoverage = true;
         timer.Interval = TimeSpan.FromSeconds(4);
-        if (refreshBaseOnRestore) UpdateBase();
+        if (refreshBaseOnRestore)
+            UpdateBase();
         RestoreAppCards();
-        if (page == 3) UpdateLog();
-        if (page == 8) RestoreSetCards();
-        if (refreshStateOnRestore) UpdateState();
-        else UpdateTrafficPage();
+        if (page == 3)
+            UpdateLog();
+        if (page == 8)
+            RestoreSetCards();
+        if (refreshStateOnRestore)
+            UpdateState();
+        else
+            UpdateTrafficPage();
     }
 
     static bool MemoryMonitoringUnavailable(Exception error) =>
@@ -70,7 +79,10 @@ internal sealed partial class FluentWindow
     {
         if (!monitoringMemoryPressure)
             return lowMemorySignal is { IsInvalid: false } signal && QueryMemoryResourceNotification(signal, out bool low) && low;
-        try { return MemoryManager.AppMemoryUsageLevel is AppMemoryUsageLevel.High or AppMemoryUsageLevel.OverLimit; }
+        try
+        {
+            return MemoryManager.AppMemoryUsageLevel is AppMemoryUsageLevel.High or AppMemoryUsageLevel.OverLimit;
+        }
         catch (Exception error) when (MemoryMonitoringUnavailable(error)) { return false; }
     }
 
@@ -87,15 +99,18 @@ internal sealed partial class FluentWindow
     {
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (windowClosed || !HighMemoryUsage()) return;
+            if (windowClosed || !HighMemoryUsage())
+                return;
             RelieveMemoryPressure();
         });
     }
 
     void RelieveMemoryPressure()
     {
-        if (inTray) ReleaseTrayResources(underPressure: true);
-        else ReleaseCaches();
+        if (inTray)
+            ReleaseTrayResources(underPressure: true);
+        else
+            ReleaseCaches();
     }
 
     static void ReleaseCaches()
@@ -107,7 +122,8 @@ internal sealed partial class FluentWindow
     void ReportBackgroundError(string area, Exception error)
     {
         var key = (area, error.GetType(), error.HResult);
-        if (key == lastBackgroundError && System.Diagnostics.Stopwatch.GetElapsedTime(lastErrorTimestamp) < TimeSpan.FromMinutes(5)) return;
+        if (key == lastBackgroundError && System.Diagnostics.Stopwatch.GetElapsedTime(lastErrorTimestamp) < TimeSpan.FromMinutes(5))
+            return;
         lastBackgroundError = key;
         lastErrorTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
         try
@@ -126,7 +142,8 @@ internal sealed partial class FluentWindow
     void ReleaseTrayResources(bool underPressure = false)
     {
         trayIdleTimer.Stop();
-        if (!inTray || windowClosed) return;
+        if (!inTray || windowClosed)
+            return;
         DomainRepository.CacheCoverage = false;
         ReleaseAppCards(underPressure);
         ReleaseSetCards();
@@ -154,10 +171,14 @@ internal sealed partial class FluentWindow
 #endif
                 if (Entry.ReleaseUiTest)
 #if FLOWVPN_AGENT_DEV
-                    if (Entry.AgentLabRestore) await VerifyAgentChatRestore();
-                    else if (Entry.AgentLabOverviewSweep) await VerifyAgentOverviewSweep();
-                    else if (Entry.AgentLabVerify) await VerifyAgentDevelopmentBuild();
-                    else await ReleaseUiChecks();
+                        if (Entry.AgentLabRestore)
+                            await VerifyAgentChatRestore();
+                        else if (Entry.AgentLabOverviewSweep)
+                            await VerifyAgentOverviewSweep();
+                        else if (Entry.AgentLabVerify)
+                            await VerifyAgentDevelopmentBuild();
+                        else
+                            await ReleaseUiChecks();
 #else
                     await ReleaseUiChecks();
 #endif
@@ -181,7 +202,8 @@ internal sealed partial class FluentWindow
             SelectPage(0);
         if (!windowClosed && !Entry.Preview && !Entry.ReleaseUiTest && !Entry.VisualTest && BaseRefreshSchedule.OnStartup(settings))
             await UpdateRules(false);
-        if (!Entry.VisualTest && !Entry.ReleaseUiTest) await startupPresets;
+        if (!Entry.VisualTest && !Entry.ReleaseUiTest)
+            await startupPresets;
     }
 
     void EngineChanged() => DispatcherQueue.TryEnqueue(() => { if (!windowClosed) UpdateState(); });
@@ -191,7 +213,8 @@ internal sealed partial class FluentWindow
         windowClosed = true;
         DomainRepository.CacheCoverage = true;
         AppWindow.Changed -= WindowActivityChanged;
-        if (monitoringMemoryPressure) MemoryManager.AppMemoryUsageIncreased -= MemoryPressureChanged;
+        if (monitoringMemoryPressure)
+            MemoryManager.AppMemoryUsageIncreased -= MemoryPressureChanged;
         lowMemorySignal?.Dispose();
         trayIdleTimer.Stop();
         DisposeOperations();
@@ -225,10 +248,12 @@ internal sealed partial class FluentWindow
             if (lowMemorySignal != null)
             {
                 bool low = HighMemoryUsage();
-                if (low && !lowMemoryObserved) RelieveMemoryPressure();
+                if (low && !lowMemoryObserved)
+                    RelieveMemoryPressure();
                 lowMemoryObserved = low;
             }
-            if (!inTray) UpdateState();
+            if (!inTray)
+                UpdateState();
             ScheduleAgentCatalog();
             await BackgroundAppUpdate();
             if (windowClosed)

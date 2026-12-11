@@ -25,7 +25,8 @@ internal sealed partial class FluentWindow
                 dialog.UpdateLayout();
                 beforeCapture?.Invoke();
                 await CaptureElement(dialog, name);
-                if (afterCapture != null) await afterCapture();
+                if (afterCapture != null)
+                    await afterCapture();
             }
             catch (Exception error) { visualDialogError = error; }
             finally { dialog.Hide(); }
@@ -316,12 +317,15 @@ internal sealed partial class FluentWindow
             using (var reader = new FileStream(Store.SettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 toggle.IsOn = !original;
-                for (int i = 0; i < 100 && !dialogOpen; i++) await Task.Delay(25);
+                for (int i = 0; i < 100 && !dialogOpen; i++)
+                    await Task.Delay(25);
                 if (!dialogOpen || toggle.IsOn != original || settings.AutoUpdateRules != original ||
                     !File.ReadAllBytes(Store.SettingsPath).AsSpan().SequenceEqual(before))
                     throw new InvalidOperationException("An unsuccessful settings write must restore the toggle and preserve the saved file.");
-                for (int i = 0; i < 160 && dialogOpen; i++) await Task.Delay(25);
-                if (dialogOpen || windowClosed) throw new InvalidOperationException("The window must remain available after dismissing the write error.");
+                for (int i = 0; i < 160 && dialogOpen; i++)
+                    await Task.Delay(25);
+                if (dialogOpen || windowClosed)
+                    throw new InvalidOperationException("The window must remain available after dismissing the write error.");
             }
             visualDialogName = null;
             toggle.IsOn = !original;
@@ -339,13 +343,23 @@ internal sealed partial class FluentWindow
     static void CheckTrafficRowReuse()
     {
         var first = new CoreConnection("a", "first.example", "app.exe", "vpn", 10, 20);
-        var second = first with { Id = "b", Host = "second.example" };
-        var duplicate = second with { Host = "third.example" };
+        var second = first with
+        {
+            Id = "b",
+            Host = "second.example"
+        };
+        var duplicate = second with
+        {
+            Host = "third.example"
+        };
         var row = new TrafficGroupRow { Group = new("app", "App", "", 0, 0, [first, second, duplicate]) };
         FillTrafficGroup(row, TrafficGrouping.Application);
         var firstControl = row.Connections.Children[0];
         var secondControl = (StackPanel)row.Connections.Children[1];
-        row.Group = row.Group with { Connections = [second with { Downloaded = 123 }, first] };
+        row.Group = row.Group with
+        {
+            Connections = [second with { Downloaded = 123 }, first]
+        };
         FillTrafficGroup(row, TrafficGrouping.Application);
         if (row.Items.Count != 2 || row.Connections.Children.Count != 2 ||
             row.Connections.Children[0] != secondControl || row.Connections.Children[1] != firstControl ||

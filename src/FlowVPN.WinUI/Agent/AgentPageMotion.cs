@@ -46,14 +46,18 @@ internal sealed partial class FluentWindow
     {
         EndAgentPageMotion();
         double sidebarDelta = closedEdge.Left - expandedEdge.Left;
-        if (Math.Abs(sidebarDelta) < .5 || agentPane is not { } pane) return;
+        if (Math.Abs(sidebarDelta) < .5 || agentPane is not { } pane)
+            return;
 
         var sidebar = C<Border>("SidebarSurface");
         var fillScale = new ScaleTransform { ScaleX = 0 };
         var fill = new Border
         {
-            Background = sidebar.Background, IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left,
-            Width = Math.Max(0, sidebarDelta), RenderTransform = fillScale
+            Background = sidebar.Background,
+            IsHitTestVisible = false,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Width = Math.Max(0, sidebarDelta),
+            RenderTransform = fillScale
         };
         Grid.SetColumn(fill, 1);
         Grid.SetRowSpan(fill, 2);
@@ -65,14 +69,16 @@ internal sealed partial class FluentWindow
             VisualBounds(pane, root).Left, expandedEdge.Left, pageLayer, statusLayer, sidebar, fill,
             sidebarClip, sidebar.Clip, fillScale);
         root.Children.Insert(0, fill);
-        if (sidebarDelta < 0) sidebar.Clip = sidebarClip;
+        if (sidebarDelta < 0)
+            sidebar.Clip = sidebarClip;
         pageLayer.Attach();
         statusLayer.Attach();
     }
 
     void DrawAgentPageMotion(double expandedFraction)
     {
-        if (agentPageSlide is not { } slide || agentPane == null) return;
+        if (agentPageSlide is not { } slide || agentPane == null)
+            return;
         double remaining = 1 - Math.Clamp(expandedFraction, 0, 1);
         double offset = slide.ContentDelta * remaining;
         // The chat's horizontal reveal can finish ahead of its vertical reveal.
@@ -87,11 +93,13 @@ internal sealed partial class FluentWindow
 
     void EndAgentPageMotion()
     {
-        if (agentPageSlide is not { } slide) return;
+        if (agentPageSlide is not { } slide)
+            return;
         agentPageSlide = null;
         slide.Page.Restore();
         slide.Status.Restore();
-        if (slide.SidebarDelta < 0) slide.Sidebar.Clip = slide.FormerSidebarClip;
+        if (slide.SidebarDelta < 0)
+            slide.Sidebar.Clip = slide.FormerSidebarClip;
         root.Children.Remove(slide.Fill);
     }
 }

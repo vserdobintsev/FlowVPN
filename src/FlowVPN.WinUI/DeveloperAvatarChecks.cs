@@ -13,7 +13,8 @@ internal static class DeveloperAvatarChecks
         var passed = new List<string>();
         void Check(bool condition, string label)
         {
-            if (!condition) throw new InvalidOperationException(label);
+            if (!condition)
+                throw new InvalidOperationException(label);
             passed.Add(label);
         }
         string folder = Path.Combine(Store.Run, "avatar-check-" + Guid.NewGuid().ToString("N"));
@@ -81,14 +82,20 @@ internal static class DeveloperAvatarChecks
                 "https://avatars.githubusercontent.com:444/u/1", "https://127.0.0.1/u/1", "https://api.github.com/u/1", "https://avatars.githubusercontent.com/u/1#fragment" })
             {
                 bool rejected = false;
-                try { _ = DeveloperAvatarCache.ImageUri(bad); }
+                try
+                {
+                    _ = DeveloperAvatarCache.ImageUri(bad);
+                }
                 catch (InvalidDataException) { rejected = true; }
                 Check(rejected, "Avatar address rejects an untrusted scheme, host, credentials, port or fragment " + passed.Count);
             }
             byte[] hugeDimensions = [.. first];
             BinaryPrimitives.WriteUInt32BigEndian(hugeDimensions.AsSpan(16, 4), 1025);
             bool dimensionsRejected = false;
-            try { DeveloperAvatarCache.ValidateImageHeader(hugeDimensions, 1024); }
+            try
+            {
+                DeveloperAvatarCache.ValidateImageHeader(hugeDimensions, 1024);
+            }
             catch (InvalidDataException) { dimensionsRejected = true; }
             Check(dimensionsRejected, "Oversized source dimensions are rejected before native pixel decoding");
             byte[] normalized = await DeveloperAvatarCache.NormalizeImage(Png(System.Drawing.Color.Teal, 256), CancellationToken.None);
@@ -99,11 +106,15 @@ internal static class DeveloperAvatarChecks
             {
                 using var fake = new FakeHttp();
                 fake.Queue.Enqueue(_ => profileResponse);
-                if (imageResponse != null) fake.Queue.Enqueue(_ => imageResponse);
+                if (imageResponse != null)
+                    fake.Queue.Enqueue(_ => imageResponse);
                 using var http = new HttpClient(fake);
                 var isolated = new DeveloperAvatarCache(Path.Combine(folder, "rejected"), http, clock, (bytes, token) => Task.FromResult(bytes));
                 bool rejected = false;
-                try { await isolated.RefreshAsync(new(null, null), CancellationToken.None); }
+                try
+                {
+                    await isolated.RefreshAsync(new(null, null), CancellationToken.None);
+                }
                 catch (Exception error) when (error is InvalidDataException or HttpRequestException or JsonException) { rejected = true; }
                 Check(rejected && !File.Exists(isolated.ImagePath), label);
             }
@@ -121,7 +132,10 @@ internal static class DeveloperAvatarChecks
                 cancellation.Cancel();
                 calls = handler.Calls;
                 bool cancelled = false;
-                try { await cache.RefreshAsync(new(null, null), cancellation.Token); }
+                try
+                {
+                    await cache.RefreshAsync(new(null, null), cancellation.Token);
+                }
                 catch (OperationCanceledException) { cancelled = true; }
                 Check(cancelled && handler.Calls == calls, "Window cancellation prevents requests and cache writes");
             }
@@ -133,7 +147,10 @@ internal static class DeveloperAvatarChecks
                 Task<byte[]?> refresh = isolated.RefreshAsync(new(null, null), cancellation.Token);
                 cancellation.Cancel();
                 bool cancelled = false;
-                try { await refresh; }
+                try
+                {
+                    await refresh;
+                }
                 catch (OperationCanceledException) { cancelled = true; }
                 Check(cancelled && !File.Exists(isolated.MetadataPath), "Window cancellation completes an in-flight HTTP request without writing metadata");
             }
@@ -143,19 +160,24 @@ internal static class DeveloperAvatarChecks
         {
             // This path is a unique test-created child of Store.Run, never a caller-supplied directory.
             string absolute = Path.GetFullPath(folder), parent = Path.GetFullPath(Store.Run).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            if (!absolute.StartsWith(parent, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Unexpected avatar test directory.");
-            if (Directory.Exists(absolute)) Directory.Delete(absolute, recursive: true);
+            if (!absolute.StartsWith(parent, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Unexpected avatar test directory.");
+            if (Directory.Exists(absolute))
+                Directory.Delete(absolute, recursive: true);
         }
         Store.Atomic(Path.Combine(Store.Data, "developer-avatar-checks.json"), JsonSerializer.SerializeToUtf8Bytes(new
         {
-            Passed = passed.Count, Tests = passed, UsesNetwork = false
+            Passed = passed.Count,
+            Tests = passed,
+            UsesNetwork = false
         }, Store.JsonOptions));
     }
 
     static byte[] Png(System.Drawing.Color color, int size = 1)
     {
         using var bitmap = new System.Drawing.Bitmap(size, size);
-        using (var graphics = System.Drawing.Graphics.FromImage(bitmap)) graphics.Clear(color);
+        using (var graphics = System.Drawing.Graphics.FromImage(bitmap))
+            graphics.Clear(color);
         using var stream = new MemoryStream();
         bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
         return stream.ToArray();
@@ -165,18 +187,23 @@ internal static class DeveloperAvatarChecks
     static HttpResponseMessage Response(HttpStatusCode status, byte[] bytes, string? etag = null)
     {
         var response = new HttpResponseMessage(status) { Content = new ByteArrayContent(bytes) };
-        if (etag != null) response.Headers.ETag = new EntityTagHeaderValue(etag);
+        if (etag != null)
+            response.Headers.ETag = new EntityTagHeaderValue(etag);
         return response;
     }
     sealed class FakeHttp : HttpMessageHandler
     {
         public readonly Queue<Func<HttpRequestMessage, HttpResponseMessage>> Queue = new();
-        public int Calls { get; private set; }
+        public int Calls
+        {
+            get; private set;
+        }
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
             Calls++;
-            if (Queue.Count == 0) throw new InvalidOperationException("Unexpected avatar request.");
+            if (Queue.Count == 0)
+                throw new InvalidOperationException("Unexpected avatar request.");
             return Task.FromResult(Queue.Dequeue()(request));
         }
     }

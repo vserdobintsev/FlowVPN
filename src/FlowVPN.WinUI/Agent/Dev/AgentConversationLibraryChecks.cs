@@ -25,7 +25,8 @@ internal sealed partial class FluentWindow
                 throw new InvalidOperationException("Unexpected history test destination");
             using var payload = JsonDocument.Parse(await request.Content!.ReadAsByteArrayAsync(token));
             string model = payload.RootElement.GetProperty("model").GetString()!;
-            if (model != (alternate ? "dev-alt" : "dev")) throw new InvalidOperationException("Unexpected conversation model");
+            if (model != (alternate ? "dev-alt" : "dev"))
+                throw new InvalidOperationException("Unexpected conversation model");
             var messages = payload.RootElement.GetProperty("messages");
             if (messages[0].GetProperty("content").GetString()!.StartsWith(ConversationMetadataTask, StringComparison.Ordinal))
             {
@@ -39,7 +40,10 @@ internal sealed partial class FluentWindow
                 if (FailNextTitle)
                 {
                     FailNextTitle = false;
-                    return new(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("{}") };
+                    return new(HttpStatusCode.ServiceUnavailable)
+                    {
+                        Content = new StringContent("{}")
+                    };
                 }
                 return AgentLabTransport.MetadataReply(false);
             }
@@ -47,11 +51,17 @@ internal sealed partial class FluentWindow
             if (FailNextChat)
             {
                 FailNextChat = false;
-                return new(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("{}") };
+                return new(HttpStatusCode.ServiceUnavailable)
+                {
+                    Content = new StringContent("{}")
+                };
             }
-            return new(HttpStatusCode.OK) { Content = new StringContent(
+            return new(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
                 "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Ответ по **маршрутам**\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
-                Encoding.UTF8, "text/event-stream") };
+                Encoding.UTF8, "text/event-stream")
+            };
         }
     }
 
@@ -59,7 +69,8 @@ internal sealed partial class FluentWindow
     {
         var tabs = conversationTabs.ToArray();
         var previous = currentConversation;
-        foreach (var id in tabs) await CloseAgentConversation(id);
+        foreach (var id in tabs)
+            await CloseAgentConversation(id);
         check(currentConversation == null, "Closing the last tab leaves the editor available");
         var input = AgentView<TextBox>("Input");
         input.Text = "Черновик с вложениями";
@@ -74,7 +85,10 @@ internal sealed partial class FluentWindow
         agentTurns.Add(new("assistant", new string('x', AgentProviderClient.MaxHistoryChars - draft.Message.Text.Length)));
         CheckAgentDraftBudget(draft);
         bool rejected = false;
-        try { CheckAgentDraftBudget(new(draft.Text + "x", draft.Files, new())); }
+        try
+        {
+            CheckAgentDraftBudget(new(draft.Text + "x", draft.Files, new()));
+        }
         catch (InvalidOperationException) { rejected = true; }
         agentTurns.Clear();
         check(rejected && input.Text == draft.Text && agentAttachments.Count == 2,
@@ -96,8 +110,10 @@ internal sealed partial class FluentWindow
         check(currentConversation != null && input.Text == "Черновик перед выходом" && agentQueue.Count == 0,
             "Exiting from a tabless editor restores its nonempty draft on the next launch");
         await CloseAgentConversation(currentConversation!);
-        foreach (var id in tabs) await OpenAgentConversation(id);
-        if (previous != null) await OpenAgentConversation(previous);
+        foreach (var id in tabs)
+            await OpenAgentConversation(id);
+        if (previous != null)
+            await OpenAgentConversation(previous);
     }
 
     async Task CheckAgentConversationLibrary(Action<bool, string> check)
@@ -124,7 +140,10 @@ internal sealed partial class FluentWindow
             await SubmitAgentMessage();
             await provider.Started.Task.WaitAsync(deadline.Token);
             bool blocked = false;
-            try { RenameAgentConversation(first, "Преждевременное имя"); }
+            try
+            {
+                RenameAgentConversation(first, "Преждевременное имя");
+            }
             catch (InvalidOperationException) { blocked = true; }
             check(blocked && !conversations[first].MetadataReady && !conversations[first].CanRename,
                 "A pending model request cannot unlock renaming");
@@ -133,7 +152,8 @@ internal sealed partial class FluentWindow
             agentAccount = contextAccount = fixture;
             agentModel = new("dev", "Модель лаборатории", fixture.BaseUrl, false, false, "chat-completions");
             provider.Finish.SetResult(true);
-            while (conversationMetadata.ContainsKey(first)) await Task.Delay(20, deadline.Token);
+            while (conversationMetadata.ContainsKey(first))
+                await Task.Delay(20, deadline.Token);
             check(first != second && conversations[first].Title == "Проверка маршрутов" && conversations[first].IconKey == "network" &&
                 conversations[first].CanRename && agentTurns.Count == 0 && conversationLines.Count == 0,
                 "A validated late title and icon reach only their original tab and unlock renaming");
@@ -141,13 +161,17 @@ internal sealed partial class FluentWindow
             provider.FailNextTitle = true;
             AgentView<TextBox>("Input").Text = "Статистика маршрутов";
             await SubmitAgentMessage();
-            while (conversationMetadata.ContainsKey(second)) await Task.Delay(20, deadline.Token);
+            while (conversationMetadata.ContainsKey(second))
+                await Task.Delay(20, deadline.Token);
             check(conversations[second].MetadataAttempted && !conversations[second].CanRename && CanRetryConversationMetadata(second),
                 "A failed metadata request keeps rename locked and offers explicit retry");
             var savedModel = agentModel;
             agentAccount = null;
             agentModel = null;
-            AgentAccounts.Save(fixture with { Name = "Переименованное подключение" });
+            AgentAccounts.Save(fixture with
+            {
+                Name = "Переименованное подключение"
+            });
             await RetryAgentConversationMetadata(second);
             AgentAccounts.Save(fixture);
             agentAccount = fixture;
@@ -166,7 +190,8 @@ internal sealed partial class FluentWindow
                 "Closing a tab leaves its saved conversation in the library and selects its neighbor");
             FlushAgentConversation();
             conversationIndexLoaded = false;
-            conversations.Clear(); conversationTabs.Clear();
+            conversations.Clear();
+            conversationTabs.Clear();
             LoadAgentConversations();
             check(CurrentAgentConversationId == second && !conversationTabs.Contains(first) && conversations[first].Title == "Моя проверка",
                 "A fresh load restores the active tab, closed conversations and custom title");
@@ -189,14 +214,16 @@ internal sealed partial class FluentWindow
             provider.FailNextChat = provider.FailNextTitle = true;
             AgentView<TextBox>("Input").Text = firstPrompt;
             await SubmitAgentMessage();
-            while (conversationMetadata.ContainsKey(empty)) await Task.Delay(20, deadline.Token);
+            while (conversationMetadata.ContainsKey(empty))
+                await Task.Delay(20, deadline.Token);
             check(agentFailure && agentQueue.Count == 1 && CanRetryConversationMetadata(empty) &&
                 conversations[empty].MetadataSource == new AgentConversationMetadataSeed(firstPrompt, fixture, savedModel!),
                 "A dispatched request that receives a 503 still owns this chat's first text, provider, model and route");
             var remove = ((Grid)AgentView<StackPanel>("Pending").Children.Single()).Children.OfType<Button>().Last();
             var removePeer = new ButtonAutomationPeer(remove);
             ((IInvokeProvider)removePeer.GetPattern(PatternInterface.Invoke)).Invoke();
-            while (agentQueue.Count != 0) await Task.Delay(20, deadline.Token);
+            while (agentQueue.Count != 0)
+                await Task.Delay(20, deadline.Token);
             agentAccount = contextAccount = alternate;
             agentModel = new("dev-alt", "Другая модель", alternate.BaseUrl, false, false, "chat-completions");
             AgentView<TextBox>("Input").Text = "Теперь обсудим фотографии";
@@ -205,7 +232,10 @@ internal sealed partial class FluentWindow
                 "Removing the failed draft and sending a different topic through a second provider cannot replace the first dispatch");
             provider.FailNextTitle = true;
             bool retryFailed = false;
-            try { await RetryAgentConversationMetadata(empty); }
+            try
+            {
+                await RetryAgentConversationMetadata(empty);
+            }
             catch (InvalidOperationException) { retryFailed = true; }
             check(retryFailed && CanRetryConversationMetadata(empty) && provider.TitleInputs.Skip(priorTitleRequests).SequenceEqual(
                 new[] { ("history-test.invalid", "dev", firstPrompt), ("history-test.invalid", "dev", firstPrompt) }),
@@ -235,7 +265,8 @@ internal sealed partial class FluentWindow
         {
             provider.Finish.TrySetResult(true);
             CancelAgentConversationMetadata(fixture.Id);
-            if (previous != null) await OpenAgentConversation(previous);
+            if (previous != null)
+                await OpenAgentConversation(previous);
             agentTestTransport = previousTransport;
             AgentAccounts.Delete(fixture.Id);
             AgentAccounts.Delete(alternate.Id);
@@ -262,7 +293,11 @@ internal sealed partial class FluentWindow
         var originalManifest = File.ReadAllBytes(manifest);
         byte[] invalid = [7, 11, 13];
         File.WriteAllBytes(manifest, invalid);
-        try { _ = store.ReadIndex(); throw new InvalidOperationException("Damaged chat index unexpectedly accepted"); }
+        try
+        {
+            _ = store.ReadIndex();
+            throw new InvalidOperationException("Damaged chat index unexpectedly accepted");
+        }
         catch (Exception error) when (AgentConversationStore.StorageError(error)) { }
         var recovered = store.RecoverIndex(true)!;
         check(recovered.Chats.Select(c => c.Id).ToHashSet().SetEquals([first, second]), "An unreadable manifest does not hide other conversations");
@@ -273,10 +308,17 @@ internal sealed partial class FluentWindow
         store = new(directory, errors.Add);
         recovered = store.OpenIndex()!;
         File.WriteAllBytes(firstFile, invalid);
-        try { _ = store.ReadChat(first); throw new InvalidOperationException("Damaged chat document unexpectedly accepted"); }
+        try
+        {
+            _ = store.ReadChat(first);
+            throw new InvalidOperationException("Damaged chat document unexpectedly accepted");
+        }
         catch (Exception error) when (AgentConversationStore.StorageError(error)) { }
         check(store.ReadChat(second).Lines.Single().Text == document.Lines[0].Text, "A damaged chat does not affect a healthy transcript");
-        store.Save(recovered with { Chats = [secondChat] }, discard: first);
+        store.Save(recovered with
+        {
+            Chats = [secondChat]
+        }, discard: first);
         store.Flush();
         check(!File.Exists(firstFile) && store.ReadIndex()!.Chats.Single().Id == second && errors.Count == 0,
             "Deleting a saved chat removes only its encrypted document after updating navigation");

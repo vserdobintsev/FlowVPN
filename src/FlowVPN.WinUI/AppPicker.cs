@@ -58,11 +58,24 @@ internal sealed partial class FluentWindow
         navigation.Children.Add(back);
         Grid.SetColumn(breadcrumb, 1);
         navigation.Children.Add(breadcrumb);
-        var panel = new Grid { Width = Math.Min(480, Math.Max(320, root.ActualWidth - 120)), RowSpacing = 12,
-            MaxHeight = Math.Max(240, root.ActualHeight - 280) };
-        panel.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        panel.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
-        panel.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        var panel = new Grid
+        {
+            Width = Math.Min(480, Math.Max(320, root.ActualWidth - 120)),
+            RowSpacing = 12,
+            MaxHeight = Math.Max(240, root.ActualHeight - 280)
+        };
+        panel.RowDefinitions.Add(new()
+        {
+            Height = GridLength.Auto
+        });
+        panel.RowDefinitions.Add(new()
+        {
+            Height = new GridLength(1, GridUnitType.Star)
+        });
+        panel.RowDefinitions.Add(new()
+        {
+            Height = GridLength.Auto
+        });
         var header = new StackPanel { Spacing = 12 };
         header.Children.Add(query);
         header.Children.Add(filter);
@@ -252,15 +265,21 @@ internal sealed partial class FluentWindow
                     bool revealPending = false, revealQueued = false;
                     void RevealFirstComponent()
                     {
-                        if (!revealPending || revealQueued) return;
+                        if (!revealPending || revealQueued)
+                            return;
                         revealQueued = true;
                         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                         {
                             try
                             {
-                                if (cancel.IsCancellationRequested || windowClosed || !details.IsExpanded || !list.Items.Contains(item)) { revealPending = false; return; }
+                                if (cancel.IsCancellationRequested || windowClosed || !details.IsExpanded || !list.Items.Contains(item))
+                                {
+                                    revealPending = false;
+                                    return;
+                                }
                                 list.UpdateLayout();
-                                if (!firstComponent.IsLoaded || firstComponent.ActualHeight <= 0) return;
+                                if (!firstComponent.IsLoaded || firstComponent.ActualHeight <= 0)
+                                    return;
                                 // Let the list scroll its own item after expansion changes its extent.
                                 // Leading keeps the application's header with its first component;
                                 // a single request never fights later user scrolling.
@@ -378,7 +397,8 @@ internal sealed partial class FluentWindow
                     var wait = System.Diagnostics.Stopwatch.StartNew();
                     while (!first.IsLoaded || first.ActualHeight <= 0)
                     {
-                        if (wait.Elapsed > TimeSpan.FromSeconds(3)) throw new InvalidOperationException("Expanded preset component was not measured");
+                        if (wait.Elapsed > TimeSpan.FromSeconds(3))
+                            throw new InvalidOperationException("Expanded preset component was not measured");
                         await Task.Delay(25);
                         list.UpdateLayout();
                     }
@@ -408,15 +428,28 @@ internal sealed partial class FluentWindow
                     var viewports = new List<ScrollViewer>();
                     DependencyObject? ancestor = firstComponent;
                     while ((ancestor = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(ancestor)) != null)
-                        if (ancestor is ScrollViewer viewport) viewports.Add(viewport);
+                        if (ancestor is ScrollViewer viewport)
+                            viewports.Add(viewport);
                     var geometry = viewports.Select(viewport =>
                     {
                         var bounds = VisualBounds(firstComponent, viewport);
-                        return new { bounds.Top, bounds.Bottom, viewport.ViewportHeight, viewport.ExtentHeight, viewport.VerticalOffset, viewport.ScrollableHeight };
+                        return new
+                        {
+                            bounds.Top,
+                            bounds.Bottom,
+                            viewport.ViewportHeight,
+                            viewport.ExtentHeight,
+                            viewport.VerticalOffset,
+                            viewport.ScrollableHeight
+                        };
                     }).ToArray();
                     File.WriteAllText(Path.Combine(Store.Root, "design-preview", visualDialogName + "-viewport.json"), System.Text.Json.JsonSerializer.Serialize(new
                     {
-                        firstComponent.IsLoaded, firstComponent.ActualHeight, Viewports = geometry, ListHeight = list.ActualHeight, PanelHeight = panel.ActualHeight
+                        firstComponent.IsLoaded,
+                        firstComponent.ActualHeight,
+                        Viewports = geometry,
+                        ListHeight = list.ActualHeight,
+                        PanelHeight = panel.ActualHeight
                     }, Store.JsonOptions));
                     if (!firstComponent.IsLoaded || firstComponent.ActualHeight <= 0 || geometry.Length == 0 ||
                         geometry.Any(bounds => bounds.Top < -1 || bounds.Bottom > bounds.ViewportHeight + 1))
@@ -442,7 +475,12 @@ internal sealed partial class FluentWindow
         }
         finally
         {
-            searchDelay.Stop(); motion.Stop(list); dialogOpen = false; cancel.Cancel(); iconBatch?.Cancel(); iconBatch?.Dispose();
+            searchDelay.Stop();
+            motion.Stop(list);
+            dialogOpen = false;
+            cancel.Cancel();
+            iconBatch?.Cancel();
+            iconBatch?.Dispose();
             root.SizeChanged -= ResizePicker;
         }
     }

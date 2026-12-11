@@ -39,7 +39,8 @@ internal sealed partial class FluentWindow : Window
         motion = new Motion(DispatcherQueue);
         Title = "FlowVPN";
 #if FLOWVPN_AGENT_DEV
-        if (Entry.AgentLab) Title = "FlowVPN · Лаборатория";
+        if (Entry.AgentLab)
+            Title = "FlowVPN · Лаборатория";
 #endif
         settings = Store.Load();
         using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("FlowVPN.Interface.xml") ?? throw new Exception("Interface resource missing");
@@ -120,7 +121,8 @@ internal sealed partial class FluentWindow : Window
         C<ComboBox>("BaseUpdateTimingCombo").SelectionChanged += (sender, _) =>
         {
             var combo = (ComboBox)sender;
-            if (binding || combo.SelectedIndex is not (>= 0 and <= 2)) return;
+            if (binding || combo.SelectedIndex is not (>= 0 and <= 2))
+                return;
             var previous = settings.BaseUpdateTiming;
             if (TrySaveSetting(() => settings.BaseUpdateTiming = (BaseUpdateTiming)combo.SelectedIndex,
                 () => settings.BaseUpdateTiming = previous, () => combo.SelectedIndex = (int)settings.BaseUpdateTiming))
@@ -201,7 +203,8 @@ internal sealed partial class FluentWindow : Window
         finally { binding = previous; }
         // Profile pages bind in SelectPage below. Binding twice would discard
         // the selection and expanded rows restored after preset discovery.
-        if (Page(page).General) BindProfile();
+        if (Page(page).General)
+            BindProfile();
         UpdateBase();
         UpdateState();
         UpdateTray();
@@ -265,7 +268,8 @@ internal sealed partial class FluentWindow : Window
         toggle.Toggled += (_, _) =>
         {
             bool previous = read();
-            if (binding || previous == toggle.IsOn) return;
+            if (binding || previous == toggle.IsOn)
+                return;
             if (TrySaveSetting(() => write(toggle.IsOn), () => write(previous), () => toggle.IsOn = read()))
                 changed?.Invoke();
         };
@@ -281,7 +285,8 @@ internal sealed partial class FluentWindow : Window
     void UpdateBase()
     {
         refreshBaseOnRestore = inTray;
-        if (inTray) return;
+        if (inTray)
+            return;
         bool previous = binding;
         binding = true;
         try
@@ -295,11 +300,14 @@ internal sealed partial class FluentWindow : Window
             C<FontIcon>("BaseBadgeIcon").Glyph = settings.BaseRulesEnabled ? "\uE73E" : "\uE738";
             var badge = C<Button>("BaseBadge");
             badge.Opacity = 1;
-            if (settings.BaseRulesEnabled) badge.Style = (Style)root.Resources["BaseBadgeEnabledStyle"];
-            else badge.ClearValue(FrameworkElement.StyleProperty);
+            if (settings.BaseRulesEnabled)
+                badge.Style = (Style)root.Resources["BaseBadgeEnabledStyle"];
+            else
+                badge.ClearValue(FrameworkElement.StyleProperty);
             ToolTipService.SetToolTip(badge, badgeText + " для всех профилей. Открыть настройки общей базы.");
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(badge, badgeText + " для всех профилей. Настройки общей базы");
-            if (page == 1) UpdateBaseMetadata();
+            if (page == 1)
+                UpdateBaseMetadata();
             BindBaseCategories();
         }
         finally { binding = previous; }
@@ -316,7 +324,8 @@ internal sealed partial class FluentWindow : Window
             return;
         }
         refreshStateOnRestore = false;
-        if (!engine.Running) pendingProfile = null;
+        if (!engine.Running)
+            pendingProfile = null;
         C<InfoBar>("PendingInfo").IsOpen = pendingProfile != null && pendingProfile == engine.ActiveProfileId && pendingProfile == Profile?.Id;
         if (page == 5)
             RefreshUpdates();
@@ -353,15 +362,21 @@ internal sealed partial class FluentWindow : Window
         try
         {
             UpdateState();
-            try { if (!await PrepareConnectionRules(previousSession)) return; }
+            try
+            {
+                if (!await PrepareConnectionRules(previousSession))
+                    return;
+            }
             catch (OperationCanceledException) when (previousSession.IsCancellationRequested) { return; }
-            if (windowClosed || previousSession.IsCancellationRequested || !settings.Profiles.Contains(profile) || stagingUpdate) return;
+            if (windowClosed || previousSession.IsCancellationRequested || !settings.Profiles.Contains(profile) || stagingUpdate)
+                return;
             while (true)
             {
                 try
                 {
                     bool connected = await engine.Connect(settings, profile, EnsureModuleAvailableAsync, reconnect);
-                    if (!connected) return;
+                    if (!connected)
+                        return;
                     break;
                 }
                 catch (DownloadInterruptedException error)
@@ -370,7 +385,8 @@ internal sealed partial class FluentWindow : Window
                         await Dialog("Загрузка прервалась", new TextBlock { Text = error.Message, TextWrapping = TextWrapping.Wrap, MaxWidth = 440 },
                             "Повторить", cancellation: previousSession) != ContentDialogResult.Primary)
                         return;
-                    if (windowClosed || previousSession.IsCancellationRequested || stagingUpdate || !settings.Profiles.Contains(profile)) return;
+                    if (windowClosed || previousSession.IsCancellationRequested || stagingUpdate || !settings.Profiles.Contains(profile))
+                        return;
                 }
             }
         }
@@ -463,14 +479,20 @@ internal sealed partial class FluentWindow : Window
     void Theme()
     {
         int previous = theme, next = (theme + 1) % 3;
-        if (!TrySaveSetting(() => settings.Appearance = next, () => settings.Appearance = previous)) return;
+        if (!TrySaveSetting(() => settings.Appearance = next, () => settings.Appearance = previous))
+            return;
         theme = next;
         root.RequestedTheme = theme == 1 ? ElementTheme.Light : theme == 2 ? ElementTheme.Dark : ElementTheme.Default;
         UpdateThemeButton();
     }
     void UpdateThemeButton()
     {
-        string label = root.RequestedTheme switch { ElementTheme.Light => "Светлая тема", ElementTheme.Dark => "Тёмная тема", _ => "Системная тема" };
+        string label = root.RequestedTheme switch
+        {
+            ElementTheme.Light => "Светлая тема",
+            ElementTheme.Dark => "Тёмная тема",
+            _ => "Системная тема"
+        };
         string glyph = root.RequestedTheme == ElementTheme.Light ? "☀" : "◐";
         var button = C<Button>("ThemeButton");
         button.Content = compact ? glyph : glyph + "  " + label;
@@ -500,7 +522,8 @@ internal sealed partial class FluentWindow : Window
             var showing = fromAgentChat ? ShowAgentModal(dialog, cancellation) : dialog.ShowAsync().AsTask();
             using var dismiss = cancellation.Register(() => DispatcherQueue.TryEnqueue(() =>
             {
-                if (!windowClosed && !showing.IsCompleted) dialog.Hide();
+                if (!windowClosed && !showing.IsCompleted)
+                    dialog.Hide();
             }));
             return await showing;
         }
@@ -558,7 +581,8 @@ internal sealed partial class FluentWindow : Window
         CheckUsed();
         if (await Dialog("Удалить подключение?", new TextBlock { Text = source.Name }, "Удалить") == ContentDialogResult.Primary)
         {
-            if (windowClosed) return;
+            if (windowClosed)
+                return;
             SettingsEdits.DeleteSource(settings, source);
             BindAll();
         }

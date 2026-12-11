@@ -6,7 +6,10 @@ internal static class SettingsEdits
 
     internal static void Persist(Action save, Action restore)
     {
-        try { save(); }
+        try
+        {
+            save();
+        }
         catch { restore(); throw; }
     }
 
@@ -28,10 +31,12 @@ internal static class SettingsEdits
     internal static void DeleteProfile(Settings settings, VpnProfile profile)
     {
         int index = settings.Profiles.IndexOf(profile);
-        if (index < 0) return;
+        if (index < 0)
+            return;
         string previous = settings.SelectedProfileId;
         settings.Profiles.RemoveAt(index);
-        if (previous == profile.Id) settings.SelectedProfileId = settings.Profiles.FirstOrDefault()?.Id ?? "";
+        if (previous == profile.Id)
+            settings.SelectedProfileId = settings.Profiles.FirstOrDefault()?.Id ?? "";
         Persist(settings, () =>
         {
             settings.Profiles.Insert(index, profile);
@@ -51,7 +56,8 @@ internal static class SettingsEdits
         if (settings.Profiles.Any(profile => profile.SourceId == source.Id))
             throw new InvalidOperationException("Подключение используется профилем. Сначала выберите другой источник в этом профиле.");
         int index = settings.Sources.IndexOf(source);
-        if (index < 0) return;
+        if (index < 0)
+            return;
         settings.Sources.RemoveAt(index);
         Persist(settings, () => settings.Sources.Insert(index, source));
     }
@@ -66,7 +72,8 @@ internal static class SettingsEdits
         {
             needsModule |= ModuleTransport.RequiredModule(source) != null;
             selected = merged.FirstOrDefault(item => Store.SameSource(item, source));
-            if (selected != null) continue;
+            if (selected != null)
+                continue;
             merged.Add(source);
             selected = source;
         }

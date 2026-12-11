@@ -86,7 +86,10 @@ internal static class ReleaseChecks
             foreach (string invalidRule in new[] { "{\"ip_cidr\":\"192.0.2.0/24\",\"domain\":\"example.com\"}", "{\"ip_cidr\":[]}", "{\"ip_cidr\":42}", "{\"ip_cidr\":[\"not-a-network\"]}" })
             {
                 bool rejected = false;
-                try { GeoIpRules.Parse(System.Text.Encoding.UTF8.GetBytes("{\"rules\":[" + invalidRule + "]}"), default); }
+                try
+                {
+                    GeoIpRules.Parse(System.Text.Encoding.UTF8.GetBytes("{\"rules\":[" + invalidRule + "]}"), default);
+                }
                 catch (InvalidDataException) { rejected = true; }
                 Check(rejected, "IP rule parser rejects unsupported or invalid input " + invalidRule);
             }

@@ -112,7 +112,8 @@ internal sealed partial class FluentWindow
             var formHost = new ContentControl { Content = content, HorizontalContentAlignment = HorizontalAlignment.Stretch };
             var scroll = new ScrollViewer
             {
-                Content = formHost, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = formHost,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
             };
             int columns = 0;
@@ -265,7 +266,10 @@ internal sealed partial class FluentWindow
             {
                 bool wasCompleted = settings.ProfileOnboardingCompleted;
                 settings.ProfileOnboardingCompleted = true;
-                try { Store.Save(settings); }
+                try
+                {
+                    Store.Save(settings);
+                }
                 catch { settings.ProfileOnboardingCompleted = wasCompleted; throw; }
                 UpdateProfileOnboarding();
             }
@@ -333,9 +337,14 @@ internal sealed partial class FluentWindow
         grid.Children.Add(detail);
         var button = new ToggleButton
         {
-            Content = grid, IsChecked = false, CornerRadius = new CornerRadius(12), Padding = new Thickness(14),
-            HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Top
+            Content = grid,
+            IsChecked = false,
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(14),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            VerticalContentAlignment = VerticalAlignment.Top
         };
         AutomationProperties.SetName(button, suggestion.Name + ". " + suggestion.Description + ". " + count);
         button.Checked += (_, _) => selected.Opacity = 1;

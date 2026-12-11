@@ -187,7 +187,10 @@ internal static class UpdateChecks
             using var redirect = new RedirectHandler(target);
             using var local = new HttpClient(redirect);
             bool rejected = false;
-            try { await BoundedHttp.DownloadRule(local, "https://raw.githubusercontent.com/runetfreedom/russia-blocked-geosite/main/data", 32, default, null, "Test"); }
+            try
+            {
+                await BoundedHttp.DownloadRule(local, "https://raw.githubusercontent.com/runetfreedom/russia-blocked-geosite/main/data", 32, default, null, "Test");
+            }
             catch (InvalidDataException) { rejected = true; }
             Check(rejected && redirect.Requests == 1, "Built-in rule downloads stop before requesting a redirected resource");
         }

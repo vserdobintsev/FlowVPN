@@ -6,8 +6,14 @@ using Microsoft.Win32.SafeHandles;
 
 namespace FlowVPN;
 
-internal enum ModuleState { Missing, Installed, Corrupt, Unavailable, Installing, InUse }
-internal enum ModuleProgressStage { Downloading, Verifying, Installing }
+internal enum ModuleState
+{
+    Missing, Installed, Corrupt, Unavailable, Installing, InUse
+}
+internal enum ModuleProgressStage
+{
+    Downloading, Verifying, Installing
+}
 internal sealed record ModuleStatus(ModuleDefinition Definition, ModuleState State, string? Detail = null);
 internal sealed record ModuleProgress(string ModuleId, long BytesReceived, long TotalBytes, ModuleProgressStage Stage = ModuleProgressStage.Downloading)
 {
@@ -18,7 +24,10 @@ internal sealed class ModuleLease : IDisposable
 {
     ModuleFiles? files;
     Action? released;
-    public string ExecutablePath { get; }
+    public string ExecutablePath
+    {
+        get;
+    }
     internal ModuleLease(string executablePath, ModuleFiles files, Action released) =>
         (ExecutablePath, this.files, this.released) = (executablePath, files, released);
     public void Dispose()
@@ -40,9 +49,19 @@ internal sealed class ModuleManager
     readonly object sync = new();
     readonly Dictionary<string, int> active = new(StringComparer.Ordinal);
     ModuleProgress? downloadProgress;
-    public IReadOnlyList<ModuleDefinition> Modules { get; }
+    public IReadOnlyList<ModuleDefinition> Modules
+    {
+        get;
+    }
     public event EventHandler? Changed;
-    public ModuleProgress? DownloadProgress { get { lock (sync) return downloadProgress; } }
+    public ModuleProgress? DownloadProgress
+    {
+        get
+        {
+            lock (sync)
+                return downloadProgress;
+        }
+    }
 
     internal ModuleManager(string moduleRoot, IModuleCatalog catalog, HttpClient client)
     {
@@ -55,23 +74,36 @@ internal sealed class ModuleManager
     ModuleDefinition Find(string id) => Modules.FirstOrDefault(entry => entry.Id == id)
         ?? throw new InvalidDataException("Неизвестный модуль.");
     string Folder(ModuleDefinition definition) => Path.Combine(root, definition.Id, definition.Version);
-    bool InUse(string id) { lock (sync) return active.GetValueOrDefault(id) > 0; }
+    bool InUse(string id)
+    {
+        lock (sync)
+            return active.GetValueOrDefault(id) > 0;
+    }
     void Notify()
     {
         // UI observers must not interrupt verified placement or resource cleanup.
         if (Changed is { } changed)
             foreach (EventHandler observer in changed.GetInvocationList())
-                try { observer(this, EventArgs.Empty); } catch (Exception) { }
+                try
+                {
+                    observer(this, EventArgs.Empty);
+                }
+                catch (Exception) { }
     }
 
     public async Task<ModuleStatus> GetStatusAsync(string id, CancellationToken token = default)
     {
         var definition = Find(id);
-        if (!definition.CanDownload || !ModuleCatalog.IsCompatible(definition)) return new(definition, ModuleState.Unavailable);
-        if (DownloadProgress?.ModuleId == id) return new(definition, ModuleState.Installing);
-        if (InUse(id)) return new(definition, ModuleState.InUse);
+        if (!definition.CanDownload || !ModuleCatalog.IsCompatible(definition))
+            return new(definition, ModuleState.Unavailable);
+        if (DownloadProgress?.ModuleId == id)
+            return new(definition, ModuleState.Installing);
+        if (InUse(id))
+            return new(definition, ModuleState.InUse);
         await mutation.WaitAsync(token).ConfigureAwait(false);
-        try { return await Task.Run(() =>
+        try
+        {
+            return await Task.Run(() =>
         {
             token.ThrowIfCancellationRequested();
             try
@@ -83,8 +115,11 @@ internal sealed class ModuleManager
             catch (FileNotFoundException) { return new(definition, ModuleState.Missing); }
             catch (DirectoryNotFoundException) { return new(definition, ModuleState.Missing); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
-            { return new(definition, ModuleState.Corrupt, "Файл модуля повреждён или недоступен. Установите модуль повторно."); }
-        }, token).ConfigureAwait(false); }
+            {
+                return new(definition, ModuleState.Corrupt, "Файл модуля повреждён или недоступен. Установите модуль повторно.");
+            }
+        }, token).ConfigureAwait(false);
+        }
         finally { mutation.Release(); }
     }
 
@@ -96,7 +131,8 @@ internal sealed class ModuleManager
         await mutation.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            if (InUse(id)) throw new InvalidOperationException("Сначала отключите соединение, использующее этот модуль.");
+            if (InUse(id))
+                throw new InvalidOperationException("Сначала отключите соединение, использующее этот модуль.");
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(TimeSpan.FromMinutes(10));
             await Task.Run(async () =>
@@ -123,15 +159,21 @@ internal sealed class ModuleManager
         }
         finally
         {
-            lock (sync) downloadProgress = null;
+            lock (sync)
+                downloadProgress = null;
             mutation.Release();
             Notify();
         }
         void Report(long bytes, ModuleProgressStage stage = ModuleProgressStage.Downloading)
         {
             var value = new ModuleProgress(id, bytes, definition.SizeBytes, stage);
-            lock (sync) downloadProgress = value;
-            try { progress?.Report(value); } catch (Exception) { } // Progress is observational, not part of the transaction.
+            lock (sync)
+                downloadProgress = value;
+            try
+            {
+                progress?.Report(value);
+            }
+            catch (Exception) { } // Progress is observational, not part of the transaction.
             Notify();
         }
     }
@@ -142,7 +184,8 @@ internal sealed class ModuleManager
         await mutation.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            if (InUse(id)) throw new InvalidOperationException("Модуль используется подключением. Сначала отключитесь.");
+            if (InUse(id))
+                throw new InvalidOperationException("Модуль используется подключением. Сначала отключитесь.");
             await Task.Run(() =>
             {
                 token.ThrowIfCancellationRequested();
@@ -162,20 +205,28 @@ internal sealed class ModuleManager
     public async Task<ModuleLease> AcquireAsync(string id, CancellationToken token = default)
     {
         var definition = Find(id);
-        if (!definition.CanDownload || !ModuleCatalog.IsCompatible(definition)) throw new InvalidOperationException("Модуль недоступен.");
+        if (!definition.CanDownload || !ModuleCatalog.IsCompatible(definition))
+            throw new InvalidOperationException("Модуль недоступен.");
         await mutation.WaitAsync(token).ConfigureAwait(false);
         try
         {
             var files = await Task.Run(() =>
             {
                 var opened = ModuleFiles.Open(Folder(definition), false);
-                try { opened.Verify(definition, token); return opened; }
+                try
+                {
+                    opened.Verify(definition, token);
+                    return opened;
+                }
                 catch { opened.Dispose(); throw; }
             }, token).ConfigureAwait(false);
-            lock (sync) active[id] = active.GetValueOrDefault(id) + 1;
+            lock (sync)
+                active[id] = active.GetValueOrDefault(id) + 1;
             return new(Path.Combine(Folder(definition), definition.ExecutableName), files, () =>
             {
-                lock (sync) if (--active[id] == 0) active.Remove(id);
+                lock (sync)
+                    if (--active[id] == 0)
+                        active.Remove(id);
                 Notify();
             });
         }
@@ -183,7 +234,9 @@ internal sealed class ModuleManager
     }
 
     sealed class DownloadObserver(Action<TransferProgress> report) : IProgress<TransferProgress>
-    { public void Report(TransferProgress value) => report(value); }
+    {
+        public void Report(TransferProgress value) => report(value);
+    }
     internal static void ValidateDownloadUri(Uri uri)
     {
         if (uri.Scheme != Uri.UriSchemeHttps || !uri.IsDefaultPort || uri.UserInfo.Length != 0 || uri.Fragment.Length != 0 ||
@@ -213,7 +266,8 @@ internal sealed class ModuleFiles : IDisposable
             foreach (string component in lease.folder[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
             {
                 current = Path.Combine(current, component);
-                if (create) Directory.CreateDirectory(current); // The parent is already pinned against retargeting.
+                if (create)
+                    Directory.CreateDirectory(current); // The parent is already pinned against retargeting.
                 lease.directories.Add(OpenChecked(current, true));
             }
             return lease;
@@ -223,13 +277,21 @@ internal sealed class ModuleFiles : IDisposable
     internal void Verify(ModuleDefinition definition, CancellationToken token)
     {
         var handle = OpenChecked(Path.Combine(folder, definition.ExecutableName), false);
-        try { executable = new FileStream(handle, FileAccess.Read); }
+        try
+        {
+            executable = new FileStream(handle, FileAccess.Read);
+        }
         catch { handle.Dispose(); throw; }
-        if (executable.Length != definition.SizeBytes) throw new InvalidDataException("Размер модуля изменён.");
+        if (executable.Length != definition.SizeBytes)
+            throw new InvalidDataException("Размер модуля изменён.");
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         byte[] buffer = new byte[64 * 1024];
         int count;
-        while ((count = executable.Read(buffer)) != 0) { token.ThrowIfCancellationRequested(); hash.AppendData(buffer, 0, count); }
+        while ((count = executable.Read(buffer)) != 0)
+        {
+            token.ThrowIfCancellationRequested();
+            hash.AppendData(buffer, 0, count);
+        }
         token.ThrowIfCancellationRequested();
         if (!Convert.ToHexString(hash.GetHashAndReset()).Equals(definition.Sha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("SHA-256 модуля изменён.");
@@ -242,9 +304,13 @@ internal sealed class ModuleFiles : IDisposable
         {
             string name = Path.GetFileName(path);
             if (name.Length != prefix.Length + 32 + suffix.Length ||
-                !Guid.TryParseExact(name.AsSpan(prefix.Length, 32), "N", out _)) continue;
+                !Guid.TryParseExact(name.AsSpan(prefix.Length, 32), "N", out _))
+                continue;
             // An installer still writing holds this file without delete sharing.
-            try { Delete(name); }
+            try
+            {
+                Delete(name);
+            }
             catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { }
         }
     }
@@ -273,8 +339,10 @@ internal sealed class ModuleFiles : IDisposable
         {
             int error = Marshal.GetLastWin32Error();
             handle.Dispose();
-            if (error == 2) throw new FileNotFoundException("Файл модуля отсутствует.");
-            if (error == 3) throw new DirectoryNotFoundException("Каталог модуля отсутствует.");
+            if (error == 2)
+                throw new FileNotFoundException("Файл модуля отсутствует.");
+            if (error == 3)
+                throw new DirectoryNotFoundException("Каталог модуля отсутствует.");
             throw new IOException("Не удалось защитить путь модуля от изменения.", new Win32Exception(error));
         }
         try
@@ -325,16 +393,29 @@ internal sealed class ModuleFiles : IDisposable
     {
         executable?.Dispose();
         executable = null;
-        for (int index = directories.Count - 1; index >= 0; index--) directories[index].Dispose();
+        for (int index = directories.Count - 1; index >= 0; index--)
+            directories[index].Dispose();
         directories.Clear();
     }
-    [StructLayout(LayoutKind.Sequential)] struct AttributeInfo { public FileAttributes Attributes; public uint ReparseTag; }
-    [StructLayout(LayoutKind.Sequential)] struct StandardInfo { public long AllocationSize, EndOfFile; public uint NumberOfLinks; public byte DeletePending, Directory; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct AttributeInfo
+    {
+        public FileAttributes Attributes; public uint ReparseTag;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct StandardInfo
+    {
+        public long AllocationSize, EndOfFile; public uint NumberOfLinks; public byte DeletePending, Directory;
+    }
     [DllImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
     static extern bool GetStandardInformation(SafeFileHandle handle, int informationClass, out StandardInfo info, uint size);
-    [StructLayout(LayoutKind.Sequential)] struct IoStatusBlock { public IntPtr Status; public UIntPtr Information; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct IoStatusBlock
+    {
+        public IntPtr Status; public UIntPtr Information;
+    }
     [DllImport("ntdll.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     static extern int NtSetInformationFile(SafeFileHandle handle, out IoStatusBlock status, IntPtr info, uint length, int informationClass);
@@ -356,18 +437,32 @@ internal sealed class ModuleFiles : IDisposable
 
 internal sealed class TemporaryModule : IDisposable
 {
-    public FileStream Stream { get; }
+    public FileStream Stream
+    {
+        get;
+    }
     bool committed;
     internal TemporaryModule(string path)
     {
         var handle = ModuleFiles.OpenChecked(path, false, deleteAccess: true, create: true);
-        try { Stream = new FileStream(handle, FileAccess.ReadWrite, bufferSize: 1); }
+        try
+        {
+            Stream = new FileStream(handle, FileAccess.ReadWrite, bufferSize: 1);
+        }
         catch { handle.Dispose(); throw; }
     }
-    internal void Commit(string target) { ModuleFiles.Rename(Stream.SafeFileHandle, target); committed = true; }
+    internal void Commit(string target)
+    {
+        ModuleFiles.Rename(Stream.SafeFileHandle, target);
+        committed = true;
+    }
     public void Dispose()
     {
-        try { if (!committed) ModuleFiles.MarkDeleted(Stream.SafeFileHandle); }
+        try
+        {
+            if (!committed)
+                ModuleFiles.MarkDeleted(Stream.SafeFileHandle);
+        }
         finally { Stream.Dispose(); }
     }
 }

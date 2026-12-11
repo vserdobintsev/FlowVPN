@@ -37,7 +37,13 @@ internal sealed partial class FluentWindow
                         if (indicatorBounds.Width <= 0 || indicatorBounds.Left < editBounds.Right || indicatorBounds.Right > removeBounds.Left)
                             throw new InvalidOperationException("Domain warning overlaps the field or removal action");
                     }
-                    reports.Add(new { Marked = marked, InputLeft = inputBounds.Left, Row = editBounds, Remove = removeBounds });
+                    reports.Add(new
+                    {
+                        Marked = marked,
+                        InputLeft = inputBounds.Left,
+                        Row = editBounds,
+                        Remove = removeBounds
+                    });
                 }
             }
             finally { row.Indicator.Visibility = previous; panel.UpdateLayout(); }

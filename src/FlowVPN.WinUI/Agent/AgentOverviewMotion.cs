@@ -9,7 +9,10 @@ namespace FlowVPN;
 
 internal sealed partial class FluentWindow
 {
-    enum OverviewPresentation { None, Shortcut, Rail, Compact, Full, Expanded }
+    enum OverviewPresentation
+    {
+        None, Shortcut, Rail, Compact, Full, Expanded
+    }
     OverviewPresentation lastOverviewPresentation;
     long lastOverviewCrossing;
     CompositionScopedBatch? overviewMotionBatch;
@@ -33,7 +36,8 @@ internal sealed partial class FluentWindow
                 _ => OverviewPresentation.Full
             };
         var previous = lastOverviewPresentation;
-        if (previous == next) return;
+        if (previous == next)
+            return;
         lastOverviewPresentation = next;
         StopAgentOverviewMotion();
         // Initial layout, module activation and an explicit open use their own final presentation.
@@ -44,7 +48,8 @@ internal sealed partial class FluentWindow
         }
         bool rapidReversal = lastOverviewCrossing != 0 && Stopwatch.GetElapsedTime(lastOverviewCrossing) < TimeSpan.FromMilliseconds(190);
         lastOverviewCrossing = Stopwatch.GetTimestamp();
-        if (rapidReversal || !(motion.TestEnabled ?? motion.Enabled)) return;
+        if (rapidReversal || !(motion.TestEnabled ?? motion.Enabled))
+            return;
 
         // Revealed content changes contrast in place. Only decorative glyphs or labels move:
         // every button remains hittable at the position announced to accessibility clients.
@@ -65,10 +70,10 @@ internal sealed partial class FluentWindow
         var shiftVisual = ElementCompositionPreview.GetElementVisual(moving);
         var fadeVisual = ElementCompositionPreview.GetElementVisual(surface);
         var duration = TimeSpan.FromMilliseconds(overview ? 180 : 125);
-        var ease = compositor.CreateCubicBezierEasingFunction(new(.2f,.78f), new(.32f,1));
+        var ease = compositor.CreateCubicBezierEasingFunction(new(.2f, .78f), new(.32f, 1));
         var slide = compositor.CreateVector3KeyFrameAnimation();
         // At the first breakpoint the existing glyph is already at the rail's centre.
-        slide.InsertKeyFrame(0, sameEntry ? Vector3.Zero : overview ? new Vector3(7,-3,0) : new Vector3(4,0,0));
+        slide.InsertKeyFrame(0, sameEntry ? Vector3.Zero : overview ? new Vector3(7, -3, 0) : new Vector3(4, 0, 0));
         slide.InsertKeyFrame(1, Vector3.Zero, ease);
         slide.Duration = duration;
         slide.StopBehavior = AnimationStopBehavior.SetToFinalValue;
@@ -89,7 +94,8 @@ internal sealed partial class FluentWindow
         motion.AnimationsDisabled += StopAgentOverviewMotion;
         batch.Completed += (_, _) =>
         {
-            if (ReferenceEquals(batch, overviewMotionBatch)) StopAgentOverviewMotion();
+            if (ReferenceEquals(batch, overviewMotionBatch))
+                StopAgentOverviewMotion();
         };
         shiftVisual.StartAnimation("Translation", slide);
         fadeVisual.StartAnimation("Opacity", fade);
@@ -98,18 +104,20 @@ internal sealed partial class FluentWindow
 
     void AnimateOverviewFrameSize(object sender, SizeChangedEventArgs args)
     {
-        if (sender is not Border frame || !ReferenceEquals(frame, pendingOverviewFrame) || args.NewSize.Height < 1) return;
+        if (sender is not Border frame || !ReferenceEquals(frame, pendingOverviewFrame) || args.NewSize.Height < 1)
+            return;
         frame.SizeChanged -= AnimateOverviewFrameSize;
         pendingOverviewFrame = null;
         var remaining = TimeSpan.FromMilliseconds(180) - Stopwatch.GetElapsedTime(lastOverviewCrossing);
-        if (remaining.TotalMilliseconds < 30 || Math.Abs(args.PreviousSize.Height - args.NewSize.Height) < 2) return;
+        if (remaining.TotalMilliseconds < 30 || Math.Abs(args.PreviousSize.Height - args.NewSize.Height) < 2)
+            return;
         // The background alone interpolates between the outgoing and the newly arranged heights.
         // Its upper edge stays fixed. Text, width and input targets are already at their final geometry.
         float ratio = args.PreviousSize.Height > 0 ? (float)(args.PreviousSize.Height / args.NewSize.Height) : .8f;
         var visual = overviewFrameVisual = ElementCompositionPreview.GetElementVisual(frame);
-        var ease = visual.Compositor.CreateCubicBezierEasingFunction(new(.2f,.78f), new(.32f,1));
+        var ease = visual.Compositor.CreateCubicBezierEasingFunction(new(.2f, .78f), new(.32f, 1));
         var shape = visual.Compositor.CreateVector3KeyFrameAnimation();
-        shape.InsertKeyFrame(0, new Vector3(1, Math.Clamp(ratio,.16f,5f), 1));
+        shape.InsertKeyFrame(0, new Vector3(1, Math.Clamp(ratio, .16f, 5f), 1));
         shape.InsertKeyFrame(1, Vector3.One, ease);
         shape.Duration = remaining;
         shape.StopBehavior = AnimationStopBehavior.SetToFinalValue;
@@ -118,7 +126,8 @@ internal sealed partial class FluentWindow
 
     void StopAgentOverviewMotion()
     {
-        if (overviewMotionBatch == null) return;
+        if (overviewMotionBatch == null)
+            return;
         overviewMotionBatch = null;
         motion.AnimationsDisabled -= StopAgentOverviewMotion;
         pendingOverviewFrame?.SizeChanged -= AnimateOverviewFrameSize;

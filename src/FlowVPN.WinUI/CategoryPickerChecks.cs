@@ -11,7 +11,8 @@ internal sealed partial class FluentWindow
         var checks = new List<string>();
         void Check(bool value, string name)
         {
-            if (!value) throw new InvalidOperationException("Category picker: " + name);
+            if (!value)
+                throw new InvalidOperationException("Category picker: " + name);
             checks.Add(name);
         }
         foreach (string id in new[] { "ap", "dw", "ea", "ft", "hm", "hp", "lg", "qt", "st", "vk", "unknown-provider" })
@@ -30,13 +31,19 @@ internal sealed partial class FluentWindow
             picker.Choices.Where(c => c.HintVisibility == Visibility.Collapsed).All(c => c.SelectionHint.Length == 0), "Only meaningful warnings are shown");
         var chosen = picker.Choices.Single(c => c.Id == "google");
         var limited = CreateCategoryPicker(Enumerable.Range(0, 33).Select(i => DomainCategories.Describe("fixture-" + i)).ToArray(), BaseDomainSelection.Create("ru-blocked"));
-        foreach (var choice in limited.Choices) choice.Selected = true;
+        foreach (var choice in limited.Choices)
+            choice.Selected = true;
         Check(limited.Selected.Count == 32 && limited.Choices.Count(c => c.Selected) == 32, "Selection limit remains 32 across choices");
 
         var dialog = new ContentDialog
         {
-            XamlRoot = root.XamlRoot, RequestedTheme = root.ActualTheme, Title = "Дополнительные категории",
-            Content = picker.Panel, PrimaryButtonText = "Сохранить выбор", CloseButtonText = "Отмена", DefaultButton = ContentDialogButton.Primary
+            XamlRoot = root.XamlRoot,
+            RequestedTheme = root.ActualTheme,
+            Title = "Дополнительные категории",
+            Content = picker.Panel,
+            PrimaryButtonText = "Сохранить выбор",
+            CloseButtonText = "Отмена",
+            DefaultButton = ContentDialogButton.Primary
         };
         picker.BindDialog(dialog);
         var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -116,7 +123,10 @@ internal sealed partial class FluentWindow
             catch (Exception error)
             {
                 failure = error;
-                try { await CaptureElement(dialog, "domain-categories-failure"); }
+                try
+                {
+                    await CaptureElement(dialog, "domain-categories-failure");
+                }
                 catch { /* Keep the original assertion if the failed visual cannot be captured. */ }
             }
             finally { finished.TrySetResult(); dialog.Hide(); }
@@ -126,7 +136,8 @@ internal sealed partial class FluentWindow
         {
             await dialog.ShowAsync();
             await finished.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            if (failure != null) throw new InvalidOperationException("Category picker visual check failed", failure);
+            if (failure != null)
+                throw new InvalidOperationException("Category picker visual check failed", failure);
         }
         finally { dialogOpen = false; }
     }

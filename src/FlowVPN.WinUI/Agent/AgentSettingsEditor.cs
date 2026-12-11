@@ -35,8 +35,14 @@ internal sealed partial class FluentWindow
         var refresh = AgentSettingsIconButton("\uE72C", "Обновить каталог провайдеров");
         refresh.VerticalAlignment = VerticalAlignment.Bottom;
         var providerRow = new Grid { ColumnSpacing = 6 };
-        providerRow.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-        providerRow.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        providerRow.ColumnDefinitions.Add(new()
+        {
+            Width = new GridLength(1, GridUnitType.Star)
+        });
+        providerRow.ColumnDefinitions.Add(new()
+        {
+            Width = GridLength.Auto
+        });
         Grid.SetColumn(refresh, 1);
         providerRow.Children.Add(provider);
         providerRow.Children.Add(refresh);
@@ -50,8 +56,13 @@ internal sealed partial class FluentWindow
         var name = new TextBox { Header = "Название подключения", PlaceholderText = "Например, «Рабочее»", MaxLength = 80, Text = previous?.Name ?? "" };
         var model = new AutoSuggestBox { Header = "Модель по умолчанию", PlaceholderText = "Выберите модель или введите её ID", Text = previous?.ModelId ?? "" };
         var endpoint = new TextBox { Header = "Адрес API", PlaceholderText = "https://…/v1", MaxLength = 2048, Text = previous?.BaseUrl ?? "" };
-        var password = new PasswordBox { Header = "Ключ API", PasswordRevealMode = PasswordRevealMode.Hidden, MaxLength = 8192,
-            PlaceholderText = previous == null ? "Введите ключ провайдера" : "Оставьте пустым, чтобы сохранить ключ" };
+        var password = new PasswordBox
+        {
+            Header = "Ключ API",
+            PasswordRevealMode = PasswordRevealMode.Hidden,
+            MaxLength = 8192,
+            PlaceholderText = previous == null ? "Введите ключ провайдера" : "Оставьте пустым, чтобы сохранить ключ"
+        };
         var source = AgentSettingText("", true);
         var loginAgain = new CheckBox { Content = "Заново войти через ChatGPT" };
         var route = new ComboBox { Header = "Маршрут запросов", HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -77,14 +88,25 @@ internal sealed partial class FluentWindow
         }
         SetRouteHint();
         route.SelectionChanged += (_, _) => SetRouteHint();
-        var enabled = new ToggleSwitch { Header = "Использовать подключение", IsOn = previous?.Enabled ?? true,
-            OnContent = "Включено", OffContent = "Выключено", Visibility = previous == null ? Visibility.Collapsed : Visibility.Visible };
+        var enabled = new ToggleSwitch
+        {
+            Header = "Использовать подключение",
+            IsOn = previous?.Enabled ?? true,
+            OnContent = "Включено",
+            OffContent = "Выключено",
+            Visibility = previous == null ? Visibility.Collapsed : Visibility.Visible
+        };
         var error = new InfoBar { IsClosable = false, Severity = InfoBarSeverity.Error };
         var optional = new StackPanel { Spacing = 12 };
         optional.Children.Add(name);
         optional.Children.Add(model);
-        var preferences = new Expander { Header = "Название и модель", HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch, Content = optional };
+        var preferences = new Expander
+        {
+            Header = "Название и модель",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Content = optional
+        };
         var form = new StackPanel { Spacing = 12 };
         var formHost = new ContentControl { Content = form, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         foreach (var item in new UIElement[] { auth, providerRow, catalogStatus, endpoint, password, source, loginAgain, route, routeHint, preferences, enabled, error })
@@ -102,7 +124,8 @@ internal sealed partial class FluentWindow
         bool NeedsLogin() => IsPlan() && (previous == null || loginAgain.IsChecked == true);
         void UpdateAction()
         {
-            if (active == null) return;
+            if (active == null)
+                return;
             active.PrimaryButtonText = busy ? "Подождите…" : NeedsLogin() ? "Войти через ChatGPT" : "Сохранить";
             active.IsPrimaryButtonEnabled = !busy && !saved && Current() != null;
         }
@@ -118,7 +141,8 @@ internal sealed partial class FluentWindow
                 : fromEnvironment ? "Ключ и адрес читаются из переменных OPENAI_API_KEY и OPENAI_BASE_URL."
                 : "Ключ будет использоваться для запросов по указанному адресу API.";
             loginAgain.Visibility = plan && previous?.Enabled == true && enabled.IsOn ? Visibility.Visible : Visibility.Collapsed;
-            if (loginAgain.Visibility == Visibility.Collapsed) loginAgain.IsChecked = false;
+            if (loginAgain.Visibility == Visibility.Collapsed)
+                loginAgain.IsChecked = false;
             UpdateAction();
         }
         void UpdateSuggestions()
@@ -131,11 +155,13 @@ internal sealed partial class FluentWindow
         model.GotFocus += (_, _) =>
         {
             UpdateSuggestions();
-            if (availableModels.Count > 0) model.IsSuggestionListOpen = true;
+            if (availableModels.Count > 0)
+                model.IsSuggestionListOpen = true;
         };
         model.SuggestionChosen += (_, args) =>
         {
-            if (args.SelectedItem is not AgentModel choice) return;
+            if (args.SelectedItem is not AgentModel choice)
+                return;
             model.Text = choice.Id;
             if (previous == null && endpoint.Text.Trim().Length == 0 && !IsPlan())
                 endpoint.Text = choice.BaseUrl;
@@ -155,15 +181,18 @@ internal sealed partial class FluentWindow
             {
                 availableModels = catalog.GetCachedModels(selected.Id);
                 UpdateSuggestions();
-                if (selected.Id is "custom" or "chatgpt" || Entry.ReleaseUiTest || Entry.VisualTest) return;
+                if (selected.Id is "custom" or "chatgpt" || Entry.ReleaseUiTest || Entry.VisualTest)
+                    return;
                 var found = await catalog.GetModelsAsync(selected.Id, request.Token);
-                if (request.IsCancellationRequested || closed || Current()?.Id != selected.Id) return;
+                if (request.IsCancellationRequested || closed || Current()?.Id != selected.Id)
+                    return;
                 availableModels = found;
                 UpdateSuggestions();
                 if (previous == null && endpoint.Text.Trim().Length == 0 && !busy)
                 {
                     var urls = found.Select(m => m.BaseUrl).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.Ordinal).Take(2).ToArray();
-                    if (urls.Length == 1) endpoint.Text = urls[0];
+                    if (urls.Length == 1)
+                        endpoint.Text = urls[0];
                 }
             }
             catch (OperationCanceledException) when (request.IsCancellationRequested) { }
@@ -184,7 +213,8 @@ internal sealed partial class FluentWindow
                 SetCatalogStatus("");
             }
             UpdateProviderFields();
-            if (selected.Id != modelOwner) _ = LoadModelsAsync(selected);
+            if (selected.Id != modelOwner)
+                _ = LoadModelsAsync(selected);
         }
         provider.SelectionChanged += (_, _) =>
         {
@@ -194,7 +224,8 @@ internal sealed partial class FluentWindow
         void ChooseAuth(bool plan)
         {
             subscriptionSelected = plan;
-            if (Current() is { } selected) SelectProvider(selected, changed: previous == null);
+            if (Current() is { } selected)
+                SelectProvider(selected, changed: previous == null);
         }
         withKey.Checked += (_, _) => ChooseAuth(false);
         withSubscription.Checked += (_, _) => ChooseAuth(true);
@@ -202,7 +233,8 @@ internal sealed partial class FluentWindow
         {
             string wanted = (provider.SelectedItem as AgentProvider)?.Id ?? previous?.ProviderId ?? "openai";
             var known = catalog.Providers.ToList();
-            if (known.All(p => p.Id != "custom")) known.Add(new("custom", "Свой провайдер", ""));
+            if (known.All(p => p.Id != "custom"))
+                known.Add(new("custom", "Свой провайдер", ""));
             if (previous != null && !IsPlan() && known.All(p => p.Id != previous.ProviderId))
                 known.Add(new(previous.ProviderId, previous.ProviderId, previous.BaseUrl));
             var chosen = known.FirstOrDefault(p => p.Id == wanted) ?? known.First(p => p.Id == "custom");
@@ -212,7 +244,8 @@ internal sealed partial class FluentWindow
                 provider.ItemsSource = known;
                 provider.SelectedItem = chosen;
                 provider.IsEnabled = previous == null;
-                if (previous == null && modelOwner == null) endpoint.Text = chosen.BaseUrl;
+                if (previous == null && modelOwner == null)
+                    endpoint.Text = chosen.BaseUrl;
             }
             finally { populating = false; }
             SelectProvider(Current()!, changed: false);
@@ -224,7 +257,8 @@ internal sealed partial class FluentWindow
             try
             {
                 await catalog.RefreshAsync(lifetime, force);
-                if (closed || lifetime.IsCancellationRequested) return;
+                if (closed || lifetime.IsCancellationRequested)
+                    return;
                 PopulateProviders();
                 SetCatalogStatus("");
             }
@@ -238,11 +272,15 @@ internal sealed partial class FluentWindow
 
         async Task SubmitAsync()
         {
-            if (busy || saved || Current() is not { } chosen || active == null) return;
+            if (busy || saved || Current() is not { } chosen || active == null)
+                return;
             error.IsOpen = false;
             string url;
             string newKey = password.Password;
-            try { url = AgentAccounts.NormalizeBaseUrl(IsPlan() ? AgentAccounts.OpenAiUrl : endpoint.Text); }
+            try
+            {
+                url = AgentAccounts.NormalizeBaseUrl(IsPlan() ? AgentAccounts.OpenAiUrl : endpoint.Text);
+            }
             catch (ArgumentException)
             {
                 error.Message = "Введите адрес HTTPS без параметров, пароля и фрагмента.";
@@ -288,24 +326,33 @@ internal sealed partial class FluentWindow
                     }
                     catch
                     {
-                        if (oldSession == null) await TryRevokeAgentSessionAsync(profileId, session.Serialize());
+                        if (oldSession == null)
+                            await TryRevokeAgentSessionAsync(profileId, session.Serialize());
                         throw;
                     }
-                    if (!session.CanUsePlan) savedNotice = "Вход выполнен. Для этого аккаунта ChatGPT не предоставил доступ к запросам по подписке. Можно выбрать другое подключение или войти снова после изменения условий подписки.";
-                    else if (previous == null) savedNotice = "Подписка ChatGPT подключена. Запросы из FlowVPN расходуют её лимит. В настройках ChatGPT можно проверить расход и отозвать доступ.";
+                    if (!session.CanUsePlan)
+                        savedNotice = "Вход выполнен. Для этого аккаунта ChatGPT не предоставил доступ к запросам по подписке. Можно выбрать другое подключение или войти снова после изменения условий подписки.";
+                    else if (previous == null)
+                        savedNotice = "Подписка ChatGPT подключена. Запросы из FlowVPN расходуют её лимит. В настройках ChatGPT можно проверить расход и отозвать доступ.";
                 }
-                else AgentAccounts.Save(account, newKey.Length > 0 ? newKey : null);
+                else
+                    AgentAccounts.Save(account, newKey.Length > 0 ? newKey : null);
                 saved = true;
                 DispatcherQueue.TryEnqueue(() => { if (!closed) active.Hide(); });
             }
             catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
             catch (AgentProviderException providerError)
             {
-                if (!closed) { error.Message = providerError.Message; error.IsOpen = true; }
+                if (!closed)
+                {
+                    error.Message = providerError.Message;
+                    error.IsOpen = true;
+                }
             }
             catch
             {
-                if (closed || lifetime.IsCancellationRequested) return;
+                if (closed || lifetime.IsCancellationRequested)
+                    return;
                 error.Message = login ? "Не удалось войти через ChatGPT. Проверьте выбранный маршрут и повторите вход."
                     : "Не удалось сохранить подключение. Проверьте адрес API, ключ и ID модели.";
                 error.IsOpen = true;
@@ -313,7 +360,11 @@ internal sealed partial class FluentWindow
             finally
             {
                 busy = false;
-                if (!closed && !saved) { formHost.IsEnabled = true; UpdateAction(); }
+                if (!closed && !saved)
+                {
+                    formHost.IsEnabled = true;
+                    UpdateAction();
+                }
             }
         }
 
@@ -326,11 +377,13 @@ internal sealed partial class FluentWindow
                 d.PrimaryButtonClick += (_, args) =>
                 {
                     args.Cancel = true;
-                    if (!busy) submission = SubmitAsync();
+                    if (!busy)
+                        submission = SubmitAsync();
                 };
                 d.Opened += (_, _) =>
                 {
-                    if (previous == null && !Entry.ReleaseUiTest && !Entry.VisualTest) _ = RefreshCatalogAsync();
+                    if (previous == null && !Entry.ReleaseUiTest && !Entry.VisualTest)
+                        _ = RefreshCatalogAsync();
 #if FLOWVPN_AGENT_DEV
                     onOpened?.Invoke(d);
 #endif
@@ -343,19 +396,25 @@ internal sealed partial class FluentWindow
             closed = true;
             cts.Cancel();
             password.Password = "";
-            if (submission != null) await submission;
+            if (submission != null)
+                await submission;
             cts.Dispose();
         }
-        if (savedNotice != null && !windowClosed) await Message(savedNotice, "Доступ по подписке", fromAgentChat: fromAgentChat);
+        if (savedNotice != null && !windowClosed)
+            await Message(savedNotice, "Доступ по подписке", fromAgentChat: fromAgentChat);
     }
 
     string GetAgentHostId()
     {
         if (settings.AgentHostId.StartsWith("urn:uuid:", StringComparison.Ordinal)
-            && Guid.TryParse(settings.AgentHostId[9..], out _)) return settings.AgentHostId;
+            && Guid.TryParse(settings.AgentHostId[9..], out _))
+            return settings.AgentHostId;
         string id = "urn:uuid:" + Guid.NewGuid().ToString("D");
         settings.AgentHostId = id;
-        try { Store.Save(settings); }
+        try
+        {
+            Store.Save(settings);
+        }
         catch { settings.AgentHostId = ""; throw; }
         return id;
     }

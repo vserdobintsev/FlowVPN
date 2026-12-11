@@ -69,10 +69,16 @@ internal static class BrokerWire
         {
             switch (reader.TokenType)
             {
-                case JsonTokenType.StartObject: objects.Push(new(StringComparer.Ordinal)); break;
-                case JsonTokenType.StartArray: objects.Push(null); break;
+                case JsonTokenType.StartObject:
+                    objects.Push(new(StringComparer.Ordinal));
+                    break;
+                case JsonTokenType.StartArray:
+                    objects.Push(null);
+                    break;
                 case JsonTokenType.EndObject:
-                case JsonTokenType.EndArray: objects.Pop(); break;
+                case JsonTokenType.EndArray:
+                    objects.Pop();
+                    break;
                 case JsonTokenType.PropertyName:
                     if (!objects.Peek()!.Add(reader.GetString()!))
                         throw new InvalidDataException("Повторяющиеся поля в сообщении VPN недопустимы.");

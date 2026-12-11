@@ -18,19 +18,35 @@ internal sealed partial class FluentWindow
             throw new InvalidOperationException("Pane width checks need the isolated chat window.");
         var presenter = AppWindow.Presenter as OverlappedPresenter;
         bool maximized = presenter?.State == OverlappedPresenterState.Maximized;
-        if (maximized) { presenter!.Restore(); await Task.Delay(200); }
+        if (maximized)
+        {
+            presenter!.Restore();
+            await Task.Delay(200);
+        }
         var size = AppWindow.Size;
         double scale = root.XamlRoot.RasterizationScale;
         int chrome = size.Width - (int)Math.Round(root.ActualWidth * scale);
         var pane = agentPane!;
         var active = CurrentAgentConversationId;
         var messages = conversationLines.ToArray();
-        void Layout() { root.UpdateLayout(); Responsive(); root.UpdateLayout(); }
+        void Layout()
+        {
+            root.UpdateLayout();
+            Responsive();
+            root.UpdateLayout();
+        }
         static bool Near(double x, double y) => Math.Abs(x - y) <= 1;
         async Task WaitFor(Func<bool> predicate, string label)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            try { while (!predicate()) { await Task.Delay(20, timeout.Token); root.UpdateLayout(); } }
+            try
+            {
+                while (!predicate())
+                {
+                    await Task.Delay(20, timeout.Token);
+                    root.UpdateLayout();
+                }
+            }
             catch (OperationCanceledException) { throw new InvalidOperationException("Splitter check timed out: " + label); }
         }
         async Task Resize(double width)
@@ -140,7 +156,8 @@ internal sealed partial class FluentWindow
         finally
         {
             AppWindow.Resize(size);
-            if (maximized) presenter!.Maximize();
+            if (maximized)
+                presenter!.Maximize();
             await Task.Delay(150);
             Layout();
         }

@@ -9,7 +9,8 @@ internal static class DomainRepositoryChecks
     {
         public void Report(TransferProgress value)
         {
-            if (value.Stage == TransferStage.Applying) cancel.Cancel();
+            if (value.Stage == TransferStage.Applying)
+                cancel.Cancel();
         }
     }
     public static async Task Run(Action<bool, string> check)
@@ -34,7 +35,10 @@ internal static class DomainRepositoryChecks
         async Task Reject(Func<Task> action, string label)
         {
             bool rejected = false;
-            try { await action(); }
+            try
+            {
+                await action();
+            }
             catch (Exception error) when (error is InvalidDataException or OperationCanceledException or IOException or UnauthorizedAccessException) { rejected = true; }
             check(rejected, label);
         }
@@ -63,7 +67,11 @@ internal static class DomainRepositoryChecks
                 check(DomainRepository.Description(rules, ["ru-blocked"]).Contains("правила: 1"),
                     "The base settings page displays the prepared count while the payload is locked");
                 bool needsRead = false;
-                try { DomainRepository.CurrentPath(a); } catch (IOException) { needsRead = true; }
+                try
+                {
+                    DomainRepository.CurrentPath(a);
+                }
+                catch (IOException) { needsRead = true; }
                 check(needsRead, "Preparation and the settings summary leave the full coverage index unloaded");
             }
             byte[] savedA = File.ReadAllBytes(a), savedMetadataA = File.ReadAllBytes(metaA);
@@ -261,20 +269,30 @@ internal static class DomainRepositoryChecks
             && rules.Regex.SequenceEqual(["^mail$"]) && count == 4 && brokerIndex.Count == 4,
             "Compact publication preserves route semantics, typed exact hosts and the same count as the broker");
         bool tooLarge = false;
-        try { terms.Write(Stream.Null, bytes.Length - 1, default); }
+        try
+        {
+            terms.Write(Stream.Null, bytes.Length - 1, default);
+        }
         catch (InvalidDataException) { tooLarge = true; }
         check(tooLarge, "Streaming prepared domain output enforces its byte limit including the closing JSON tokens");
         using var canceled = new CancellationTokenSource();
         canceled.Cancel();
         bool stopped = false;
-        try { terms.Write(Stream.Null, 1024, canceled.Token); }
+        try
+        {
+            terms.Write(Stream.Null, 1024, canceled.Token);
+        }
         catch (OperationCanceledException) { stopped = true; }
         check(stopped, "Canceled compact publication does not emit a replacement rule set");
         foreach (var (kind, value) in new[] { (DomainTermKind.Keyword, new string('x', 1025)),
             (DomainTermKind.Regex, new string('x', 4097)), (DomainTermKind.Keyword, "line\nbreak") })
         {
             bool rejected = false;
-            try { terms.Add(kind, value); } catch (InvalidDataException) { rejected = true; }
+            try
+            {
+                terms.Add(kind, value);
+            }
+            catch (InvalidDataException) { rejected = true; }
             check(rejected, "Preparation rejects expressions the broker cannot accept");
         }
     }
@@ -302,11 +320,17 @@ internal static class DomainRepositoryChecks
             "The windowed parser preserves category order, selected terms and UTF-8 across short reads and late entry names");
         bool truncated = false;
         using var incomplete = new ShortReads(bytes[..^1]);
-        try { GeoSiteReader.ReadMany(incomplete, ["window"]); }
+        try
+        {
+            GeoSiteReader.ReadMany(incomplete, ["window"]);
+        }
         catch (InvalidDataException) { truncated = true; }
         check(truncated, "The windowed parser rejects a truncated final field");
         bool cancelled = false;
-        try { GeoSiteReader.ReadMany(input, ["window"], new CancellationToken(true)); }
+        try
+        {
+            GeoSiteReader.ReadMany(input, ["window"], new CancellationToken(true));
+        }
         catch (OperationCanceledException) { cancelled = true; }
         check(cancelled, "The windowed parser observes cancellation on the hashed input handle");
     }
@@ -332,7 +356,11 @@ internal static class DomainRepositoryChecks
     {
         destination.WriteByte(tag);
         uint size = (uint)bytes.Length;
-        while (size >= 128) { destination.WriteByte((byte)(size | 128)); size >>= 7; }
+        while (size >= 128)
+        {
+            destination.WriteByte((byte)(size | 128));
+            size >>= 7;
+        }
         destination.WriteByte((byte)size);
         destination.Write(bytes);
     }

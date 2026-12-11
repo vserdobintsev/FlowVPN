@@ -91,8 +91,10 @@ public static class Native
         {
             var b = new System.Text.StringBuilder(initialCapacity);
             var n = b.Capacity;
-            if (QueryFullProcessImageName(h, 0, b, ref n)) return b.ToString();
-            if (Marshal.GetLastWin32Error() != 122) return null; // ERROR_INSUFFICIENT_BUFFER
+            if (QueryFullProcessImageName(h, 0, b, ref n))
+                return b.ToString();
+            if (Marshal.GetLastWin32Error() != 122)
+                return null; // ERROR_INSUFFICIENT_BUFFER
             n = b.EnsureCapacity(32768);
             return QueryFullProcessImageName(h, 0, b, ref n) ? b.ToString() : null;
         }

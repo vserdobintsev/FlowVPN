@@ -21,7 +21,11 @@ internal sealed partial class FluentWindow
             selected.Apps.Add(AppRule.File(Path.Combine(Store.Root, $"app{i}.exe"), $"Приложение {i}"));
         var domains = Enumerable.Range(0, 100_000).Select(i => $"site{i}.example");
         Store.Atomic(DomainRepository.RulePath("ru-blocked"), JsonSerializer.SerializeToUtf8Bytes(
-            new { version = 3, rules = new[] { new { domain_suffix = domains } } }));
+            new
+            {
+                version = 3,
+                rules = new[] { new { domain_suffix = domains } }
+            }));
         BindAll();
         SelectPage(0);
         using var process = Process.GetCurrentProcess();
@@ -35,10 +39,14 @@ internal sealed partial class FluentWindow
             var now = clock.Elapsed;
             results.Add(new
             {
-                Cycle = cycle, Phase = phase, Seconds = (now - lastTime).TotalSeconds,
+                Cycle = cycle,
+                Phase = phase,
+                Seconds = (now - lastTime).TotalSeconds,
                 CpuMilliseconds = (cpu - lastCpu).TotalMilliseconds,
-                process.PrivateMemorySize64, process.WorkingSet64,
-                ManagedBytes = GC.GetTotalMemory(false), RestoreLayoutMilliseconds = layoutMs
+                process.PrivateMemorySize64,
+                process.WorkingSet64,
+                ManagedBytes = GC.GetTotalMemory(false),
+                RestoreLayoutMilliseconds = layoutMs
             });
             lastCpu = cpu;
             lastTime = now;
@@ -70,7 +78,11 @@ internal sealed partial class FluentWindow
             Sample(cycle, "restored", restore.Elapsed.TotalMilliseconds);
         }
         Store.Atomic(Path.Combine(Store.Data, "tray-performance.json"), JsonSerializer.SerializeToUtf8Bytes(
-            new { TunnelStarted = engine.Running, Results = results }, Store.JsonOptions));
+            new
+            {
+                TunnelStarted = engine.Running,
+                Results = results
+            }, Store.JsonOptions));
     }
 }
 #endif

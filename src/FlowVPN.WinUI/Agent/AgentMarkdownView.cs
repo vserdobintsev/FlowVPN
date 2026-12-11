@@ -47,7 +47,10 @@ internal sealed class AgentMarkdownView(Action<string> copy)
             return;
         }
         MarkdownDocument document;
-        try { document = Markdown.Parse(source, Pipeline); }
+        try
+        {
+            document = Markdown.Parse(source, Pipeline);
+        }
         catch (ArgumentException)
         {
             // Markdig rejects excessive nesting. Keep the complete reply readable and copyable.
@@ -66,13 +69,16 @@ internal sealed class AgentMarkdownView(Action<string> copy)
             while (kept < blocks.Count && kept < document.Count)
             {
                 var block = document[kept];
-                if (blocks[kept].Kind != block.GetType() || blocks[kept].Span != block.Span) break;
+                if (blocks[kept].Kind != block.GetType() || blocks[kept].Span != block.Span)
+                    break;
                 kept++;
             }
         }
         // In plain fallback there is one text control and no entry in blocks.
-        while (Element.Children.Count > kept) Element.Children.RemoveAt(Element.Children.Count - 1);
-        if (blocks.Count > kept) blocks.RemoveRange(kept, blocks.Count - kept);
+        while (Element.Children.Count > kept)
+            Element.Children.RemoveAt(Element.Children.Count - 1);
+        if (blocks.Count > kept)
+            blocks.RemoveRange(kept, blocks.Count - kept);
         for (int i = kept; i < document.Count; i++)
         {
             var block = document[i];
@@ -97,8 +103,11 @@ internal sealed class AgentMarkdownView(Action<string> copy)
 
     static TextBlock Label(string text = "") => new()
     {
-        Text = text, IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap,
-        FontSize = 14, LineHeight = 20
+        Text = text,
+        IsTextSelectionEnabled = true,
+        TextWrapping = TextWrapping.Wrap,
+        FontSize = 14,
+        LineHeight = 20
     };
 
     UIElement? Block(MdBlock block)
@@ -107,15 +116,24 @@ internal sealed class AgentMarkdownView(Action<string> copy)
         {
             case HeadingBlock heading:
                 var title = Paragraph(heading);
-                title.FontSize = heading.Level switch { 1 => 21, 2 => 18, 3 => 16, _ => 14 };
+                title.FontSize = heading.Level switch
+                {
+                    1 => 21,
+                    2 => 18,
+                    3 => 16,
+                    _ => 14
+                };
                 title.LineHeight = title.FontSize + 6;
                 title.FontWeight = FontWeights.SemiBold;
                 title.Margin = new Thickness(0, 4, 0, 0);
                 AutomationProperties.SetHeadingLevel(title, (AutomationHeadingLevel)heading.Level);
                 return title;
-            case ParagraphBlock paragraph: return Paragraph(paragraph);
-            case CodeBlock code: return Code(code);
-            case ListBlock list: return List(list);
+            case ParagraphBlock paragraph:
+                return Paragraph(paragraph);
+            case CodeBlock code:
+                return Code(code);
+            case ListBlock list:
+                return List(list);
             case QuoteBlock quote:
                 var frame = (Border)XamlReader.Load("""
                     <Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Padding="10,2,4,2"
@@ -123,13 +141,15 @@ internal sealed class AgentMarkdownView(Action<string> copy)
                     """);
                 frame.Child = Children(quote);
                 return frame;
-            case Table table: return TableView(table);
+            case Table table:
+                return TableView(table);
             case ThematicBreakBlock:
                 return (Border)XamlReader.Load("""
                     <Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Height="1"
                             Margin="0,4" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
                     """);
-            default: return null;
+            default:
+                return null;
         }
     }
 
@@ -137,7 +157,8 @@ internal sealed class AgentMarkdownView(Action<string> copy)
     {
         var panel = new StackPanel { Spacing = 4 };
         foreach (var block in container)
-            if (Block(block) is { } child) panel.Children.Add(child);
+            if (Block(block) is { } child)
+                panel.Children.Add(child);
         return panel;
     }
 
@@ -146,7 +167,8 @@ internal sealed class AgentMarkdownView(Action<string> copy)
         var text = Label();
         if (leaf.Inline?.FirstChild is LiteralInline { NextSibling: null } only)
             text.Text = only.Content.ToString();
-        else if (leaf.Inline != null) Inlines(leaf.Inline, text.Inlines);
+        else if (leaf.Inline != null)
+            Inlines(leaf.Inline, text.Inlines);
         return text;
     }
 
@@ -207,8 +229,13 @@ internal sealed class AgentMarkdownView(Action<string> copy)
     {
         var button = new Button
         {
-            Width = 28, Height = 26, MinWidth = 0, MinHeight = 0, Padding = new Thickness(0),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)), BorderThickness = new Thickness(0),
+            Width = 28,
+            Height = 26,
+            MinWidth = 0,
+            MinHeight = 0,
+            Padding = new Thickness(0),
+            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)),
+            BorderThickness = new Thickness(0),
             Content = new FontIcon { Glyph = "\uE8C8", FontSize = 13 }
         };
         AutomationProperties.SetName(button, title);
@@ -222,7 +249,8 @@ internal sealed class AgentMarkdownView(Action<string> copy)
         var grid = new Grid { ColumnSpacing = 1, RowSpacing = 1 };
         // Keep wide tables inside the message; the page itself never scrolls horizontally.
         int count = Math.Max(1, table.ColumnDefinitions.Count);
-        for (int c = 0; c < count; c++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        for (int c = 0; c < count; c++)
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         int rowIndex = 0;
         foreach (var row in table.OfType<TableRow>())
         {
@@ -230,7 +258,8 @@ internal sealed class AgentMarkdownView(Action<string> copy)
             int column = 0;
             foreach (var cell in row.OfType<TableCell>())
             {
-                if (column >= count) break;
+                if (column >= count)
+                    break;
                 var border = (Border)XamlReader.Load("""
                     <Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Padding="7,4"
                             Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"/>
@@ -238,7 +267,8 @@ internal sealed class AgentMarkdownView(Action<string> copy)
                 var content = Children(cell);
                 content.MaxWidth = 200;
                 if (row.IsHeader)
-                    foreach (var label in content.Children.OfType<TextBlock>()) label.FontWeight = FontWeights.SemiBold;
+                    foreach (var label in content.Children.OfType<TextBlock>())
+                        label.FontWeight = FontWeights.SemiBold;
                 border.Child = content;
                 Grid.SetRow(border, rowIndex);
                 Grid.SetColumn(border, column++);
@@ -248,9 +278,12 @@ internal sealed class AgentMarkdownView(Action<string> copy)
         }
         return new ScrollViewer
         {
-            Content = grid, HorizontalScrollMode = ScrollMode.Enabled,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollMode = ScrollMode.Disabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, IsTabStop = false
+            Content = grid,
+            HorizontalScrollMode = ScrollMode.Enabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollMode = ScrollMode.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            IsTabStop = false
         };
     }
 
@@ -260,15 +293,26 @@ internal sealed class AgentMarkdownView(Action<string> copy)
         {
             switch (inline)
             {
-                case LiteralInline literal: output.Add(new Run { Text = literal.Content.ToString() }); break;
-                case CodeInline code: output.Add(new Run { Text = code.Content, FontFamily = CodeFont }); break;
-                case LineBreakInline: output.Add(new LineBreak()); break;
-                case HtmlEntityInline entity: output.Add(new Run { Text = entity.Transcoded.ToString() }); break;
+                case LiteralInline literal:
+                    output.Add(new Run { Text = literal.Content.ToString() });
+                    break;
+                case CodeInline code:
+                    output.Add(new Run { Text = code.Content, FontFamily = CodeFont });
+                    break;
+                case LineBreakInline:
+                    output.Add(new LineBreak());
+                    break;
+                case HtmlEntityInline entity:
+                    output.Add(new Run { Text = entity.Transcoded.ToString() });
+                    break;
                 case EmphasisInline emphasis:
                     var span = new Span();
-                    if (emphasis.DelimiterChar == '~') span.TextDecorations = Windows.UI.Text.TextDecorations.Strikethrough;
-                    else if (emphasis.DelimiterCount == 2) span.FontWeight = FontWeights.Bold;
-                    else span.FontStyle = Windows.UI.Text.FontStyle.Italic;
+                    if (emphasis.DelimiterChar == '~')
+                        span.TextDecorations = Windows.UI.Text.TextDecorations.Strikethrough;
+                    else if (emphasis.DelimiterCount == 2)
+                        span.FontWeight = FontWeights.Bold;
+                    else
+                        span.FontStyle = Windows.UI.Text.FontStyle.Italic;
                     Inlines(emphasis, span.Inlines);
                     output.Add(span);
                     break;
@@ -284,7 +328,8 @@ internal sealed class AgentMarkdownView(Action<string> copy)
                         anchored.Inlines.Add(new Run { Text = auto.Url });
                         output.Add(anchored);
                     }
-                    else output.Add(new Run { Text = auto.Url });
+                    else
+                        output.Add(new Run { Text = auto.Url });
                     break;
                 case ContainerInline container:
                     // Images become their alt text. Rejected URI schemes retain the human-readable label.

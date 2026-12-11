@@ -68,7 +68,11 @@ internal static class BrokerHost
 
     static async Task WatchParent(Process parent, CancellationTokenSource lifetime)
     {
-        try { await parent.WaitForExitAsync(lifetime.Token); lifetime.Cancel(); }
+        try
+        {
+            await parent.WaitForExitAsync(lifetime.Token);
+            lifetime.Cancel();
+        }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (InvalidOperationException) { lifetime.Cancel(); }
     }
@@ -172,7 +176,10 @@ internal static class BrokerHost
 
     internal interface IBrokerSession : IAsyncDisposable
     {
-        bool Running { get; }
+        bool Running
+        {
+            get;
+        }
         Task Start(BrokerPlan plan, CancellationToken token);
         Task Stop();
         BrokerState LocalState(bool includeCredentials = false);
@@ -214,7 +221,10 @@ internal static class BrokerHost
             CoreTcpPeer peer;
             try
             {
-                try { peer = await StartCore(configuration, proxyReservation, controlReservation, token); }
+                try
+                {
+                    peer = await StartCore(configuration, proxyReservation, controlReservation, token);
+                }
                 finally { CryptographicOperations.ZeroMemory(configuration); }
                 await peer.WaitForListeners(core!.Process, control.Port, proxyPort, token);
             }
@@ -262,13 +272,20 @@ internal static class BrokerHost
             // sing-box binds only after it receives the configuration on stdin.
             proxyReservation.Stop();
             controlReservation.Stop();
-            try { await WriteConfiguration(core.Process, configuration, token); }
+            try
+            {
+                await WriteConfiguration(core.Process, configuration, token);
+            }
             catch (IOException error) when (core.Process.HasExited || BrokerPortHandoff.IsClosedPipe(error))
             {
                 // Pipe closure can be observable just before the process handle is signalled.
-                try { await core.Process.WaitForExitAsync(token).WaitAsync(TimeSpan.FromSeconds(1), token); }
+                try
+                {
+                    await core.Process.WaitForExitAsync(token).WaitAsync(TimeSpan.FromSeconds(1), token);
+                }
                 catch (TimeoutException) { }
-                if (core.Process.HasExited) throw new CoreExitedBeforeReadyException(error);
+                if (core.Process.HasExited)
+                    throw new CoreExitedBeforeReadyException(error);
                 throw;
             }
             return peer;
@@ -278,8 +295,12 @@ internal static class BrokerHost
         {
             var start = new ProcessStartInfo
             {
-                UseShellExecute = false, CreateNoWindow = !hiddenConsole, WindowStyle = ProcessWindowStyle.Hidden,
-                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = !hiddenConsole,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
                 StandardInputEncoding = new UTF8Encoding(false)
             };
             foreach (string arg in new[] { "--disable-color", command, "-c", "stdin" })
@@ -314,15 +335,24 @@ internal static class BrokerHost
                     var snapshot = await control.Snapshot(token);
                     traffic?.State.RecordTotals(snapshot);
                     // Bound reply size independently of the engine's HTTP response limit.
-                    boundedSnapshot = snapshot with { Version = Short(snapshot.Version, 64), Connections = snapshot.Connections.Take(CoreControl.MaximumConnections).Select(c => c with
+                    boundedSnapshot = snapshot with
                     {
-                        Id = Guid.Parse(c.Id).ToString("D"), Host = Short(c.Host, 253), ProcessPath = Short(c.ProcessPath, 512), Route = Short(c.Route, 256), DestinationIp = Short(c.DestinationIp, 64)
-                    }).ToArray() };
+                        Version = Short(snapshot.Version, 64),
+                        Connections = snapshot.Connections.Take(CoreControl.MaximumConnections).Select(c => c with
+                        {
+                            Id = Guid.Parse(c.Id).ToString("D"),
+                            Host = Short(c.Host, 253),
+                            ProcessPath = Short(c.ProcessPath, 512),
+                            Route = Short(c.Route, 256),
+                            DestinationIp = Short(c.DestinationIp, 64)
+                        }).ToArray()
+                    };
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                 catch (Exception e) when (e is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException or InvalidDataException or InvalidOperationException or FormatException)
                 {
-                    if (includeCredentials) throw new IOException("Не удалось подтвердить готовность API движка.", e);
+                    if (includeCredentials)
+                        throw new IOException("Не удалось подтвердить готовность API движка.", e);
                     controlError = "API движка временно недоступен.";
                 }
             }
@@ -352,11 +382,15 @@ internal static class BrokerHost
                 if (core != null && !core.Process.HasExited)
                 {
                     Task stopping = Native.Stop(core.Process);
-                    try { await stopping.WaitAsync(TimeSpan.FromSeconds(10)); }
+                    try
+                    {
+                        await stopping.WaitAsync(TimeSpan.FromSeconds(10));
+                    }
                     catch (TimeoutException)
                     {
                         // Closing our job terminates its child. Confirm exit before a replacement can start.
-                        job?.Dispose(); job = null;
+                        job?.Dispose();
+                        job = null;
                         _ = stopping.ContinueWith(static task => { _ = task.Exception; }, CancellationToken.None,
                             TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                         await stopping.WaitAsync(TimeSpan.FromSeconds(3));
@@ -365,10 +399,14 @@ internal static class BrokerHost
             }
             finally
             {
-                job?.Dispose(); job = null;
-                core?.Dispose(); core = null;
-                control?.Dispose(); control = null;
-                proxy = null; proxyPort = 0;
+                job?.Dispose();
+                job = null;
+                core?.Dispose();
+                core = null;
+                control?.Dispose();
+                control = null;
+                proxy = null;
+                proxyPort = 0;
                 interfaceName = "";
                 if (readers.Length != 0)
                     await Task.WhenAll(readers).WaitAsync(TimeSpan.FromSeconds(3));
@@ -386,7 +424,14 @@ internal static class BrokerHost
         readonly Queue<string> lines = new();
         readonly object gate = new();
         long lineCount;
-        public long LineCount { get { lock (gate) return lineCount; } }
+        public long LineCount
+        {
+            get
+            {
+                lock (gate)
+                    return lineCount;
+            }
+        }
 
         public bool ReportsOtherStartupFailure(long firstLine, int controlPort, int proxyPort)
         {
@@ -417,12 +462,15 @@ internal static class BrokerHost
                         if (character == '\n')
                         {
                             Add(line.ToString() + (truncated ? "…" : ""));
-                            line.Clear(); truncated = false;
+                            line.Clear();
+                            truncated = false;
                         }
                         else if (character != '\r')
                         {
-                            if (line.Length < MaxLineCharacters) line.Append(character);
-                            else truncated = true;
+                            if (line.Length < MaxLineCharacters)
+                                line.Append(character);
+                            else
+                                truncated = true;
                         }
                     }
                 if (line.Length != 0)
@@ -435,7 +483,11 @@ internal static class BrokerHost
             lock (gate)
             {
                 lineCount++;
-                if (lines.Count == MaxLines) { lines.Dequeue(); dropped++; }
+                if (lines.Count == MaxLines)
+                {
+                    lines.Dequeue();
+                    dropped++;
+                }
                 lines.Enqueue(value);
             }
         }
@@ -444,7 +496,8 @@ internal static class BrokerHost
             lock (gate)
             {
                 string[] result = dropped == 0 ? [.. lines] : ["Пропущено старых строк журнала: " + dropped, .. lines];
-                lines.Clear(); dropped = 0;
+                lines.Clear();
+                dropped = 0;
                 return result;
             }
         }

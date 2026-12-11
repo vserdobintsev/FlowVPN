@@ -28,7 +28,10 @@ internal static class ProfileValidator
         {
             // Diagnostic endpoints are never dialed. This preserves the actual SOCKS routing shape
             // while checking the typed module options without downloading or starting its executable.
-            ModuleId = required, ProtocolVersion = 1, InterfaceName = uplink.Name, Port = 15877,
+            ModuleId = required,
+            ProtocolVersion = 1,
+            InterfaceName = uplink.Name,
+            Port = 15877,
             Username = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),
             Password = Convert.ToHexString(RandomNumberGenerator.GetBytes(32))
         };

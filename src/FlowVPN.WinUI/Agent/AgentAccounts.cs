@@ -33,9 +33,18 @@ internal static class AgentAccounts
     {
         public int Version { get; set; } = 1;
         public List<Saved> Items { get; set; } = [];
-        public AgentAccount? EnvironmentSettings { get; set; }
-        public bool HideEnvironment { get; set; }
-        public string? LastAccountId { get; set; }
+        public AgentAccount? EnvironmentSettings
+        {
+            get; set;
+        }
+        public bool HideEnvironment
+        {
+            get; set;
+        }
+        public string? LastAccountId
+        {
+            get; set;
+        }
         public Dictionary<string, ModelChoice> ModelChoices { get; set; } = new(StringComparer.Ordinal);
     }
 
@@ -49,8 +58,10 @@ internal static class AgentAccounts
 
     static IEnumerable<AgentAccount> VisibleAccounts(AccountsFile file)
     {
-        foreach (var item in file.Items) yield return item.Account;
-        if (EnvironmentAccount(file) is { } env) yield return env;
+        foreach (var item in file.Items)
+            yield return item.Account;
+        if (EnvironmentAccount(file) is { } env)
+            yield return env;
     }
 
     static bool ValidSelection(AgentModel model) => !string.IsNullOrWhiteSpace(model.Id) && SafeLabel(model.Id, 256) &&
@@ -63,7 +74,8 @@ internal static class AgentAccounts
 
     internal static AgentModel? RememberedModel(AgentAccount account)
     {
-        lock (Gate) return RememberedModel(Load(), account);
+        lock (Gate)
+            return RememberedModel(Load(), account);
     }
 
     internal static (AgentAccount? Account, AgentModel? Model) DefaultSelection(AgentCatalog catalog)
@@ -75,11 +87,14 @@ internal static class AgentAccounts
             var enabled = VisibleAccounts(file).Where(a => a.Enabled).ToArray();
             selected = enabled.FirstOrDefault(a => a.Id == file.LastAccountId && RememberedModel(file, a) != null);
             selected ??= enabled.Length == 1 ? enabled[0] : null;
-            if (selected == null) return (null, null);
-            if (RememberedModel(file, selected) is { } remembered) return (selected, remembered);
+            if (selected == null)
+                return (null, null);
+            if (RememberedModel(file, selected) is { } remembered)
+                return (selected, remembered);
         }
         // Resolve only the configured ID. Custom IDs may work without a catalog entry; capabilities stay conservative.
-        if (string.IsNullOrWhiteSpace(selected.ModelId) || !SafeLabel(selected.ModelId, 256)) return (selected, null);
+        if (string.IsNullOrWhiteSpace(selected.ModelId) || !SafeLabel(selected.ModelId, 256))
+            return (selected, null);
         var known = catalog.GetCachedModels(selected.ProviderId == "chatgpt" ? "openai" : selected.ProviderId)
             .FirstOrDefault(m => m.Id == selected.ModelId);
         return (selected, new(selected.ModelId, known?.Name ?? selected.ModelId, selected.BaseUrl,
@@ -91,11 +106,16 @@ internal static class AgentAccounts
         lock (Gate)
         {
             var file = Load();
-            if (Active(file, account.Id) != account) throw ChangedAccount();
+            if (Active(file, account.Id) != account)
+                throw ChangedAccount();
             if (!ValidSelection(model) || account.ProviderId == "chatgpt" && model.Protocol != "responses")
                 throw new ArgumentException("Проверьте идентификатор и протокол модели.");
-            var choice = new ModelChoice(account.ProviderId, account.BaseUrl, model with { BaseUrl = account.BaseUrl });
-            if (file.LastAccountId == account.Id && file.ModelChoices.GetValueOrDefault(account.Id) == choice) return;
+            var choice = new ModelChoice(account.ProviderId, account.BaseUrl, model with
+            {
+                BaseUrl = account.BaseUrl
+            });
+            if (file.LastAccountId == account.Id && file.ModelChoices.GetValueOrDefault(account.Id) == choice)
+                return;
             file.ModelChoices[account.Id] = choice;
             file.LastAccountId = account.Id;
             Write(file);
@@ -105,12 +125,14 @@ internal static class AgentAccounts
     static void ForgetModel(AccountsFile file, string id)
     {
         file.ModelChoices.Remove(id);
-        if (file.LastAccountId == id) file.LastAccountId = null;
+        if (file.LastAccountId == id)
+            file.LastAccountId = null;
     }
 
     internal static AgentAccount GetAccount(string id)
     {
-        lock (Gate) return Active(Load(), id);
+        lock (Gate)
+            return Active(Load(), id);
     }
 
     internal static string GetKey(string id)
@@ -128,7 +150,8 @@ internal static class AgentAccounts
         {
             var file = Load();
             var account = Active(file, expected.Id);
-            if (expected != account) throw ChangedAccount();
+            if (expected != account)
+                throw ChangedAccount();
             return Key(file, account);
         }
     }
@@ -140,21 +163,26 @@ internal static class AgentAccounts
         var headers = http.DefaultRequestHeaders;
         headers.Remove(organizationHeader);
         headers.Remove(projectHeader);
-        if (!account.FromEnvironment || account.BaseUrl != OpenAiUrl) return;
+        if (!account.FromEnvironment || account.BaseUrl != OpenAiUrl)
+            return;
         lock (Gate)
         {
-            if (Active(Load(), account.Id) != account) throw ChangedAccount();
+            if (Active(Load(), account.Id) != account)
+                throw ChangedAccount();
             string? organization = EnvironmentHeader("OPENAI_ORG_ID");
             string? project = EnvironmentHeader("OPENAI_PROJECT_ID");
-            if (organization != null) headers.Add(organizationHeader, organization);
-            if (project != null) headers.Add(projectHeader, project);
+            if (organization != null)
+                headers.Add(organizationHeader, organization);
+            if (project != null)
+                headers.Add(projectHeader, project);
         }
     }
 
     static string? EnvironmentHeader(string variable)
     {
         string? value = ReadEnvironment(variable);
-        if (string.IsNullOrEmpty(value)) return null;
+        if (string.IsNullOrEmpty(value))
+            return null;
         if (value.Length > 256 || !value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.'))
             throw new InvalidOperationException("Проверьте идентификатор в переменной " + variable + ".");
         return value;
@@ -162,7 +190,8 @@ internal static class AgentAccounts
 
     static string Key(AccountsFile file, AgentAccount account)
     {
-        if (account.ProviderId == "chatgpt") throw new InvalidOperationException("Для ChatGPT требуется вход в аккаунт.");
+        if (account.ProviderId == "chatgpt")
+            throw new InvalidOperationException("Для ChatGPT требуется вход в аккаунт.");
         if (account.FromEnvironment)
             return ReadEnvironment("OPENAI_API_KEY")?.Trim() is { Length: > 0 } key
                 ? ValidateKey(key) : throw ChangedAccount();
@@ -184,15 +213,23 @@ internal static class AgentAccounts
                 var env = EnvironmentAccount(file) ?? throw ChangedAccount();
                 if (secret != null || requested.BaseUrl != env.BaseUrl || requested.ProviderId != env.ProviderId)
                     throw new InvalidOperationException("Адрес и ключ этого подключения задаются в переменных окружения.");
-                account = Clean(requested with { FromEnvironment = true });
+                account = Clean(requested with
+                {
+                    FromEnvironment = true
+                });
                 file.EnvironmentSettings = account;
             }
             else
             {
-                if (requested.FromEnvironment) throw ChangedAccount();
+                if (requested.FromEnvironment)
+                    throw ChangedAccount();
                 var previous = file.Items.SingleOrDefault(item => item.Account.Id == requested.Id);
-                if (previous == null && !string.IsNullOrEmpty(requested.Id)) throw ChangedAccount();
-                account = Clean(requested with { Id = previous?.Account.Id ?? Guid.NewGuid().ToString("N") });
+                if (previous == null && !string.IsNullOrEmpty(requested.Id))
+                    throw ChangedAccount();
+                account = Clean(requested with
+                {
+                    Id = previous?.Account.Id ?? Guid.NewGuid().ToString("N")
+                });
                 if (previous != null && (previous.Account.BaseUrl != account.BaseUrl || previous.Account.ProviderId != account.ProviderId))
                     ForgetModel(file, account.Id);
                 bool isOAuth = account.ProviderId == "chatgpt";
@@ -217,7 +254,8 @@ internal static class AgentAccounts
         lock (Gate)
         {
             var file = Load();
-            if (Active(file, id).ProviderId != "chatgpt") return null;
+            if (Active(file, id).ProviderId != "chatgpt")
+                return null;
             return Reveal(file.Items.Single(item => item.Account.Id == id).Secret);
         }
     }
@@ -227,12 +265,16 @@ internal static class AgentAccounts
         lock (Gate)
         {
             var file = Load();
-            if (Active(file, id).ProviderId != "chatgpt") throw ChangedAccount();
+            if (Active(file, id).ProviderId != "chatgpt")
+                throw ChangedAccount();
             int index = file.Items.FindIndex(item => item.Account.Id == id);
             var saved = file.Items[index];
             if (expectedPreviousJson != null && !string.Equals(expectedPreviousJson, Reveal(saved.Secret), StringComparison.Ordinal))
                 throw ChangedAccount();
-            file.Items[index] = saved with { Secret = Protect(ValidateSession(json)) };
+            file.Items[index] = saved with
+            {
+                Secret = Protect(ValidateSession(json))
+            };
             Write(file);
         }
     }
@@ -245,14 +287,24 @@ internal static class AgentAccounts
             if (id == EnvironmentId)
             {
                 var account = EnvironmentAccount(file) ?? throw ChangedAccount();
-                file.EnvironmentSettings = account with { Enabled = enabled };
+                file.EnvironmentSettings = account with
+                {
+                    Enabled = enabled
+                };
             }
             else
             {
                 int index = file.Items.FindIndex(item => item.Account.Id == id);
-                if (index < 0) throw ChangedAccount();
+                if (index < 0)
+                    throw ChangedAccount();
                 var saved = file.Items[index];
-                file.Items[index] = saved with { Account = saved.Account with { Enabled = enabled } };
+                file.Items[index] = saved with
+                {
+                    Account = saved.Account with
+                    {
+                        Enabled = enabled
+                    }
+                };
             }
             Write(file);
         }
@@ -273,8 +325,10 @@ internal static class AgentAccounts
             else
             {
                 var saved = file.Items.SingleOrDefault(item => item.Account.Id == id);
-                if (saved == null) return null;
-                if (saved.Account.ProviderId == "chatgpt") oauth = Reveal(saved.Secret);
+                if (saved == null)
+                    return null;
+                if (saved.Account.ProviderId == "chatgpt")
+                    oauth = Reveal(saved.Secret);
                 file.Items.Remove(saved);
             }
             ForgetModel(file, id);
@@ -291,7 +345,8 @@ internal static class AgentAccounts
             lock (Gate)
             {
                 var file = Load();
-                if (!file.HideEnvironment) return false;
+                if (!file.HideEnvironment)
+                    return false;
                 file.HideEnvironment = false;
                 return EnvironmentAccount(file) != null;
             }
@@ -303,7 +358,8 @@ internal static class AgentAccounts
         lock (Gate)
         {
             var file = Load();
-            if (!file.HideEnvironment) return;
+            if (!file.HideEnvironment)
+                return;
             file.HideEnvironment = false;
             Write(file);
         }
@@ -318,12 +374,17 @@ internal static class AgentAccounts
 
     static AgentAccount? EnvironmentAccount(AccountsFile file)
     {
-        if (file.HideEnvironment || string.IsNullOrWhiteSpace(ReadEnvironment("OPENAI_API_KEY"))) return null;
+        if (file.HideEnvironment || string.IsNullOrWhiteSpace(ReadEnvironment("OPENAI_API_KEY")))
+            return null;
         string? value = ReadEnvironment("OPENAI_BASE_URL");
         string baseUrl;
-        try { baseUrl = NormalizeBaseUrl(string.IsNullOrWhiteSpace(value) ? OpenAiUrl : value); }
+        try
+        {
+            baseUrl = NormalizeBaseUrl(string.IsNullOrWhiteSpace(value) ? OpenAiUrl : value);
+        }
         catch (ArgumentException) { return null; }
-        if (file.EnvironmentSettings is { } saved && saved.BaseUrl == baseUrl) return saved;
+        if (file.EnvironmentSettings is { } saved && saved.BaseUrl == baseUrl)
+            return saved;
         return new(EnvironmentId, baseUrl == OpenAiUrl ? "openai" : "custom", "OpenAI · окружение",
             baseUrl, baseUrl == OpenAiUrl && file.EnvironmentSettings?.Enabled != false, null, true);
     }
@@ -331,20 +392,29 @@ internal static class AgentAccounts
     static AgentAccount Clean(AgentAccount a)
     {
         string url = NormalizeBaseUrl(a.BaseUrl);
-        if (a.ProviderId == "chatgpt" && url != OpenAiUrl) throw new ArgumentException("Вход через ChatGPT работает только на официальном адресе OpenAI.");
-        if (!AgentCatalog.ValidId(a.ProviderId)) throw new ArgumentException("Выберите провайдера.");
+        if (a.ProviderId == "chatgpt" && url != OpenAiUrl)
+            throw new ArgumentException("Вход через ChatGPT работает только на официальном адресе OpenAI.");
+        if (!AgentCatalog.ValidId(a.ProviderId))
+            throw new ArgumentException("Выберите провайдера.");
         string name = a.Name?.Trim() ?? "";
-        if (name.Length == 0) name = AgentCatalog.ProviderName(a.ProviderId) ?? new Uri(url).Host;
+        if (name.Length == 0)
+            name = AgentCatalog.ProviderName(a.ProviderId) ?? new Uri(url).Host;
         string model = a.ModelId?.Trim() ?? "";
         if (!SafeLabel(name, 160) || !SafeLabel(model, 256) || !SafeLabel(a.VpnProfileId ?? "", 128))
             throw new ArgumentException("Проверьте название подключения и идентификатор модели.");
-        return a with { Name = name, BaseUrl = url, ModelId = model, VpnProfileId = string.IsNullOrWhiteSpace(a.VpnProfileId) ? null : a.VpnProfileId };
+        return a with
+        {
+            Name = name,
+            BaseUrl = url,
+            ModelId = model,
+            VpnProfileId = string.IsNullOrWhiteSpace(a.VpnProfileId) ? null : a.VpnProfileId
+        };
     }
 
     internal static string NormalizeBaseUrl(string input)
     {
         string text = input?.Trim() ?? "";
-        if (text.Length > 2048 || text.Any(char.IsControl) || text.IndexOfAny(['\\','{','}','#','?']) >= 0 ||
+        if (text.Length > 2048 || text.Any(char.IsControl) || text.IndexOfAny(['\\', '{', '}', '#', '?']) >= 0 ||
             !Uri.TryCreate(text, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
             uri.UserInfo.Length != 0 || string.IsNullOrEmpty(uri.Host))
             throw new ArgumentException("Введите HTTPS-адрес API без пароля, параметров и фрагмента.");
@@ -365,7 +435,8 @@ internal static class AgentAccounts
         try
         {
             using var file = new FileStream(PathName, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            if (file.Length is < 1 or > 8 * 1024 * 1024) throw new InvalidDataException("Не удалось прочитать подключения ИИ.");
+            if (file.Length is < 1 or > 8 * 1024 * 1024)
+                throw new InvalidDataException("Не удалось прочитать подключения ИИ.");
             encrypted = new byte[(int)file.Length];
             file.ReadExactly(encrypted);
         }
@@ -386,7 +457,8 @@ internal static class AgentAccounts
         byte[] clear = JsonSerializer.SerializeToUtf8Bytes(file);
         try
         {
-            if (clear.Length > 6 * 1024 * 1024) throw new InvalidOperationException("Хранилище подключений ИИ заполнено.");
+            if (clear.Length > 6 * 1024 * 1024)
+                throw new InvalidOperationException("Хранилище подключений ИИ заполнено.");
             Directory.CreateDirectory(Path.GetDirectoryName(PathName)!);
             Store.Atomic(PathName, Native.Protect(clear));
         }
@@ -396,14 +468,20 @@ internal static class AgentAccounts
     static byte[] Protect(string secret)
     {
         byte[] clear = Encoding.UTF8.GetBytes(secret);
-        try { return Native.Protect(clear); }
+        try
+        {
+            return Native.Protect(clear);
+        }
         finally { CryptographicOperations.ZeroMemory(clear); }
     }
 
     static string Reveal(byte[] encrypted)
     {
         byte[] clear = Native.Unprotect(encrypted);
-        try { return Encoding.UTF8.GetString(clear); }
+        try
+        {
+            return Encoding.UTF8.GetString(clear);
+        }
         finally { CryptographicOperations.ZeroMemory(clear); }
     }
 }

@@ -9,7 +9,10 @@ namespace FlowVPN;
 
 internal sealed partial class FluentWindow
 {
-    enum OperationKind { Module, BaseRules }
+    enum OperationKind
+    {
+        Module, BaseRules
+    }
     readonly record struct OperationTicket(OperationKind Kind, int Generation);
     sealed class OperationSlot(InfoBar bar, ProgressBar progress, TextBlock detail, Button cancel, Button retry)
     {
@@ -34,7 +37,8 @@ internal sealed partial class FluentWindow
 
     OperationSlot Operation(OperationKind kind)
     {
-        if (operationSlots.TryGetValue(kind, out var existing)) return existing;
+        if (operationSlots.TryGetValue(kind, out var existing))
+            return existing;
         if (operationSlots.Count == 0)
             C<ScrollViewer>("MainScroll").SizeChanged += (_, _) => Responsive();
         OperationSlot slot;
@@ -48,14 +52,29 @@ internal sealed partial class FluentWindow
             var cancel = new Button { Content = "Отменить" };
             var retry = new Button { Content = "Повторить", Visibility = Visibility.Collapsed };
             var layout = new Grid { ColumnSpacing = 12, RowSpacing = 8 };
-            layout.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-            layout.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            layout.RowDefinitions.Add(new() { Height = GridLength.Auto });
-            layout.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            layout.ColumnDefinitions.Add(new()
+            {
+                Width = new(1, GridUnitType.Star)
+            });
+            layout.ColumnDefinitions.Add(new()
+            {
+                Width = GridLength.Auto
+            });
+            layout.RowDefinitions.Add(new()
+            {
+                Height = GridLength.Auto
+            });
+            layout.RowDefinitions.Add(new()
+            {
+                Height = GridLength.Auto
+            });
             Grid.SetColumnSpan(progress, 2);
             Grid.SetRow(detail, 1);
-            Grid.SetRow(cancel, 1); Grid.SetColumn(cancel, 1);
-            layout.Children.Add(progress); layout.Children.Add(detail); layout.Children.Add(cancel);
+            Grid.SetRow(cancel, 1);
+            Grid.SetColumn(cancel, 1);
+            layout.Children.Add(progress);
+            layout.Children.Add(detail);
+            layout.Children.Add(cancel);
             bar.Content = layout;
             C<StackPanel>("OperationStatusPanel").Children.Add(bar);
             slot = new(bar, progress, detail, cancel, retry);
@@ -72,7 +91,8 @@ internal sealed partial class FluentWindow
         slot.Bar.Closed += (_, _) =>
         {
             StopOperationDismiss(slot);
-            if (!slot.Active) slot.Bar.Visibility = Visibility.Collapsed;
+            if (!slot.Active)
+                slot.Bar.Visibility = Visibility.Collapsed;
             C<StackPanel>("OperationStatusPanel").Visibility = operationSlots.Values.Any(s => s.Bar.IsOpen) ? Visibility.Visible : Visibility.Collapsed;
             UpdateWindowCloseHint();
         };
@@ -85,9 +105,13 @@ internal sealed partial class FluentWindow
         slot.Retry.Click += async (_, _) =>
         {
             var retry = slot.RetryAction;
-            if (slot.Active || retry == null || windowClosed) return;
+            if (slot.Active || retry == null || windowClosed)
+                return;
             slot.Retry.IsEnabled = false;
-            try { await retry(); }
+            try
+            {
+                await retry();
+            }
             finally { if (!windowClosed) slot.Retry.IsEnabled = true; }
         };
         return slot;
@@ -98,28 +122,39 @@ internal sealed partial class FluentWindow
         var slot = Operation(kind);
         StopOperationDismiss(slot);
         slot.Generation++;
-        slot.Active = true; slot.Cancelling = false;
-        slot.CancelAction = cancel; slot.RetryAction = null;
-        slot.Bar.Title = title; slot.Bar.Message = "";
+        slot.Active = true;
+        slot.Cancelling = false;
+        slot.CancelAction = cancel;
+        slot.RetryAction = null;
+        slot.Bar.Title = title;
+        slot.Bar.Message = "";
         slot.Bar.Severity = InfoBarSeverity.Informational;
-        slot.Bar.IsClosable = false; slot.Bar.IsOpen = true; slot.Bar.Visibility = Visibility.Visible;
+        slot.Bar.IsClosable = false;
+        slot.Bar.IsOpen = true;
+        slot.Bar.Visibility = Visibility.Visible;
         C<StackPanel>("OperationStatusPanel").Visibility = Visibility.Visible;
         UpdateWindowCloseHint();
-        if (slot.Bar.Content is FrameworkElement content) content.Visibility = Visibility.Visible;
-        slot.Progress.IsIndeterminate = true; slot.Progress.Visibility = Visibility.Visible;
-        slot.Detail.Text = "Подготавливаем…"; slot.Detail.Visibility = Visibility.Visible;
+        if (slot.Bar.Content is FrameworkElement content)
+            content.Visibility = Visibility.Visible;
+        slot.Progress.IsIndeterminate = true;
+        slot.Progress.Visibility = Visibility.Visible;
+        slot.Detail.Text = "Подготавливаем…";
+        slot.Detail.Visibility = Visibility.Visible;
         slot.Cancel.Visibility = cancel != null ? Visibility.Visible : Visibility.Collapsed;
-        slot.Cancel.IsEnabled = true; slot.Retry.Visibility = Visibility.Collapsed;
+        slot.Cancel.IsEnabled = true;
+        slot.Retry.Visibility = Visibility.Collapsed;
         AutomationProperties.SetName(slot.Progress, title);
         return new(kind, slot.Generation);
     }
 
     void ReportOperation(OperationTicket ticket, TransferProgress report)
     {
-        if (windowClosed || !operationSlots.TryGetValue(ticket.Kind, out var slot) || slot.Generation != ticket.Generation || !slot.Active || slot.Cancelling) return;
+        if (windowClosed || !operationSlots.TryGetValue(ticket.Kind, out var slot) || slot.Generation != ticket.Generation || !slot.Active || slot.Cancelling)
+            return;
         bool known = report.Stage == TransferStage.Downloading && report.TotalBytes is > 0;
         slot.Progress.IsIndeterminate = !known;
-        if (known) slot.Progress.Value = Math.Clamp(report.BytesReceived / (double)report.TotalBytes!.Value * 100, 0, 100);
+        if (known)
+            slot.Progress.Value = Math.Clamp(report.BytesReceived / (double)report.TotalBytes!.Value * 100, 0, 100);
         slot.Detail.Text = report.Stage switch
         {
             TransferStage.Verifying => "Проверяем · " + report.Item,
@@ -131,13 +166,19 @@ internal sealed partial class FluentWindow
 
     void CompleteOperation(OperationTicket ticket, string title, string message, InfoBarSeverity severity, Func<Task>? retry = null)
     {
-        if (windowClosed || !operationSlots.TryGetValue(ticket.Kind, out var slot) || slot.Generation != ticket.Generation) return;
+        if (windowClosed || !operationSlots.TryGetValue(ticket.Kind, out var slot) || slot.Generation != ticket.Generation)
+            return;
         StopOperationDismiss(slot);
         slot.Active = false;
-        slot.CancelAction = null; slot.RetryAction = retry;
-        slot.Bar.Title = title; slot.Bar.Message = message; slot.Bar.Severity = severity; slot.Bar.IsClosable = true;
+        slot.CancelAction = null;
+        slot.RetryAction = retry;
+        slot.Bar.Title = title;
+        slot.Bar.Message = message;
+        slot.Bar.Severity = severity;
+        slot.Bar.IsClosable = true;
         slot.Progress.Visibility = slot.Detail.Visibility = slot.Cancel.Visibility = Visibility.Collapsed;
-        if (slot.Bar.Content is FrameworkElement content) content.Visibility = Visibility.Collapsed;
+        if (slot.Bar.Content is FrameworkElement content)
+            content.Visibility = Visibility.Collapsed;
         slot.Retry.Visibility = retry == null ? Visibility.Collapsed : Visibility.Visible;
         slot.Retry.IsEnabled = true;
         ScheduleOperationDismiss(slot);
@@ -145,10 +186,12 @@ internal sealed partial class FluentWindow
 
     bool HasOperationFocus(OperationSlot slot)
     {
-        if (root.XamlRoot == null) return false;
+        if (root.XamlRoot == null)
+            return false;
         for (var element = FocusManager.GetFocusedElement(root.XamlRoot) as DependencyObject;
             element != null; element = VisualTreeHelper.GetParent(element))
-            if (ReferenceEquals(element, slot.Bar)) return true;
+            if (ReferenceEquals(element, slot.Bar))
+                return true;
         return false;
     }
 
@@ -167,7 +210,8 @@ internal sealed partial class FluentWindow
     void ScheduleOperationDismiss(OperationSlot slot)
     {
         StopOperationDismiss(slot);
-        if (!CanDismissOperation(slot)) return;
+        if (!CanDismissOperation(slot))
+            return;
         if (slot.DismissTimer == null)
         {
             var timer = DispatcherQueue.CreateTimer();
@@ -211,7 +255,8 @@ internal sealed partial class FluentWindow
 
     static void CancelOperation(OperationSlot slot)
     {
-        if (!slot.Active || slot.Cancelling) return;
+        if (!slot.Active || slot.Cancelling)
+            return;
         slot.Cancelling = true;
         slot.Cancel.IsEnabled = false;
         slot.Detail.Text = "Отменяем…";

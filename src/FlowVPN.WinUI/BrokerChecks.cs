@@ -23,7 +23,10 @@ internal static class BrokerChecks
         void Reject(Action action, string label)
         {
             bool rejected = false;
-            try { action(); }
+            try
+            {
+                action();
+            }
             catch (Exception error) when (error is InvalidDataException or JsonException or InvalidOperationException or KeyNotFoundException or ArgumentException or FormatException) { rejected = true; }
             Check(rejected, label);
         }
@@ -32,10 +35,17 @@ internal static class BrokerChecks
             .CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddDays(1));
         var openvpn = new JsonObject
         {
-            ["type"] = "openvpn-client", ["tag"] = "vpn", ["mode"] = "tls", ["network"] = "udp",
+            ["type"] = "openvpn-client",
+            ["tag"] = "vpn",
+            ["mode"] = "tls",
+            ["network"] = "udp",
             ["servers"] = new JsonArray(new JsonObject { ["server"] = "127.0.0.1", ["server_port"] = 1194, ["network"] = "udp" }),
             ["tls"] = new JsonObject { ["certificate"] = new JsonArray(cert.ExportCertificatePem()), ["client_certificate"] = new JsonArray(cert.ExportCertificatePem()), ["client_key"] = new JsonArray(key.ExportPkcs8PrivateKeyPem()), ["remote_certificate_tls"] = "server" },
-            ["remote_random"] = false, ["route_no_pull"] = true, ["redirect_gateway"] = false, ["system"] = false, ["domain_resolver"] = "dns-direct"
+            ["remote_random"] = false,
+            ["route_no_pull"] = true,
+            ["redirect_gateway"] = false,
+            ["system"] = false,
+            ["domain_resolver"] = "dns-direct"
         };
         var outline = Importers.Outline("ss://YWVzLTEyOC1nY206Zml4dHVyZS1vbmx5@127.0.0.1:23456");
         foreach (string kind in new[] { "Outline", "OpenVPN" })
@@ -44,8 +54,12 @@ internal static class BrokerChecks
                 {
                     var plan = new BrokerPlan
                     {
-                        Kind = kind, ConnectionJson = kind == "Outline" ? outline.ConnectionJson : openvpn.ToJsonString(), Mode = mode,
-                        ProcessPatterns = [AppRule.Folder(@"D:\Apps\Fixture").Pattern], Domains = ["example.org"], BaseEnabled = enabled,
+                        Kind = kind,
+                        ConnectionJson = kind == "Outline" ? outline.ConnectionJson : openvpn.ToJsonString(),
+                        Mode = mode,
+                        ProcessPatterns = [AppRule.Folder(@"D:\Apps\Fixture").Pattern],
+                        Domains = ["example.org"],
+                        BaseEnabled = enabled,
                         IpCidrs = enabled ? ["192.0.2.0/24", "2001:db8::/32"] : [],
                         BaseDomains = enabled ? new() { Domain = ["Exact.Example."], Suffix = ["сайт.рф."], Keyword = ["fixture"], Regex = ["^test[0-9]+\\.example$"] } : null
                     };
@@ -65,19 +79,23 @@ internal static class BrokerChecks
                         $"Broker {kind}/{mode}/base={enabled} has no privileged log or rule file paths");
                     await CheckStdin(config);
                     Check(true, $"Broker {kind}/{mode}/base={enabled} passes pinned sing-box check over stdin without TUN");
-                      if (kind == "Outline")
-                      {
-                          plan.LocalTransport = new()
-                          {
-                              ModuleId = ModuleTransport.OutlineModuleId, ProtocolVersion = 1, Port = 23456,
-                              Username = new string('A', 64), Password = new string('B', 64), InterfaceName = "Fixture adapter"
-                          };
-                          var moduleConfig = BrokerConfig.Build(plan, new("Fixture adapter", "127.0.0.1"), 15876, api, new());
-                          Check(JsonNode.DeepEquals(config["route"], moduleConfig["route"]) && JsonNode.DeepEquals(config["dns"], moduleConfig["dns"]),
-                              $"Module transport preserves all routing and DNS rules in {mode}/base={enabled}");
-                          await CheckStdin(moduleConfig);
-                          Check(true, $"Module transport {mode}/base={enabled} passes pinned engine validation");
-                      }
+                    if (kind == "Outline")
+                    {
+                        plan.LocalTransport = new()
+                        {
+                            ModuleId = ModuleTransport.OutlineModuleId,
+                            ProtocolVersion = 1,
+                            Port = 23456,
+                            Username = new string('A', 64),
+                            Password = new string('B', 64),
+                            InterfaceName = "Fixture adapter"
+                        };
+                        var moduleConfig = BrokerConfig.Build(plan, new("Fixture adapter", "127.0.0.1"), 15876, api, new());
+                        Check(JsonNode.DeepEquals(config["route"], moduleConfig["route"]) && JsonNode.DeepEquals(config["dns"], moduleConfig["dns"]),
+                            $"Module transport preserves all routing and DNS rules in {mode}/base={enabled}");
+                        await CheckStdin(moduleConfig);
+                        Check(true, $"Module transport {mode}/base={enabled} passes pinned engine validation");
+                    }
                 }
         using (var api = new CoreControl(15876))
         {
@@ -117,50 +135,83 @@ internal static class BrokerChecks
         using (var api = new CoreControl(15876))
         {
             JsonObject Build(BrokerPlan plan) => BrokerConfig.Build(plan, new("Fixture", "127.0.0.1"), 15876, api, new());
-            BrokerPlan Plan() => new() { Kind = "Outline", ConnectionJson = outline.ConnectionJson };
-            var plan = Plan(); plan.Mode = "custom";
+            BrokerPlan Plan() => new()
+            {
+                Kind = "Outline",
+                ConnectionJson = outline.ConnectionJson
+            };
+            var plan = Plan();
+            plan.Mode = "custom";
             Reject(() => Build(plan), "Broker rejects unknown routing mode");
-            plan = Plan(); plan.ProcessPatterns = null!;
+            plan = Plan();
+            plan.ProcessPatterns = null!;
             Reject(() => Build(plan), "Broker rejects null process rule array");
-            plan = Plan(); plan.ProcessPatterns = [new string('a', 4097)];
+            plan = Plan();
+            plan.ProcessPatterns = [new string('a', 4097)];
             Reject(() => Build(plan), "Broker bounds process expression size");
-            plan = Plan(); plan.IpCidrs = ["192.0.2.0/24"];
+            plan = Plan();
+            plan.IpCidrs = ["192.0.2.0/24"];
             Reject(() => Build(plan), "Disabled base cannot carry hidden rules");
-            plan = Plan(); plan.BaseEnabled = true; plan.IpCidrs = ["not-a-network"]; plan.BaseDomains = new() { Suffix = ["example.org"] };
+            plan = Plan();
+            plan.BaseEnabled = true;
+            plan.IpCidrs = ["not-a-network"];
+            plan.BaseDomains = new()
+            {
+                Suffix = ["example.org"]
+            };
             Reject(() => Build(plan), "Broker rejects malformed IP network");
-            plan = Plan(); plan.BaseEnabled = true; plan.IpCidrs = ["192.0.2.0/24"]; plan.BaseDomains = new();
+            plan = Plan();
+            plan.BaseEnabled = true;
+            plan.IpCidrs = ["192.0.2.0/24"];
+            plan.BaseDomains = new();
             Reject(() => Build(plan), "Enabled base cannot silently omit its domain category");
-              BrokerLocalTransport Transport() => new()
-              {
-                  ModuleId = ModuleTransport.OutlineModuleId, ProtocolVersion = 1, Port = 23456,
-                  Username = new string('A', 64), Password = new string('B', 64), InterfaceName = "Fixture"
-              };
-              plan = Plan(); plan.LocalTransport = Transport();
-              var localConfig = Build(plan);
-              var localTarget = localConfig["outbounds"]!.AsArray().Single(item => item!["tag"]!.ToString() == "vpn")!;
-              Check(localTarget["type"]!.ToString() == "socks" && localTarget["server"]!.ToString() == "127.0.0.1" &&
-                  localTarget["inet4_bind_address"]!.ToString() == "127.0.0.1" && localTarget["bind_interface"] != null,
-                  "Module outbound is authenticated SOCKS bound to Windows loopback rather than the physical default interface");
-              await CheckStdin(localConfig);
-              Check(true, "Module SOCKS outbound passes pinned sing-box validation without TUN");
-              foreach (Action<BrokerLocalTransport> mutate in new Action<BrokerLocalTransport>[]
-              {
+            BrokerLocalTransport Transport() => new()
+            {
+                ModuleId = ModuleTransport.OutlineModuleId,
+                ProtocolVersion = 1,
+                Port = 23456,
+                Username = new string('A', 64),
+                Password = new string('B', 64),
+                InterfaceName = "Fixture"
+            };
+            plan = Plan();
+            plan.LocalTransport = Transport();
+            var localConfig = Build(plan);
+            var localTarget = localConfig["outbounds"]!.AsArray().Single(item => item!["tag"]!.ToString() == "vpn")!;
+            Check(localTarget["type"]!.ToString() == "socks" && localTarget["server"]!.ToString() == "127.0.0.1" &&
+                localTarget["inet4_bind_address"]!.ToString() == "127.0.0.1" && localTarget["bind_interface"] != null,
+                "Module outbound is authenticated SOCKS bound to Windows loopback rather than the physical default interface");
+            await CheckStdin(localConfig);
+            Check(true, "Module SOCKS outbound passes pinned sing-box validation without TUN");
+            foreach (Action<BrokerLocalTransport> mutate in new Action<BrokerLocalTransport>[]
+            {
                   value => value.ModuleId = "unknown", value => value.ProtocolVersion = 2,
                   value => value.Port = 80, value => value.Port = 65536,
                   value => value.Username = "weak", value => value.Password = "weak", value => value.InterfaceName = "Changed"
-              })
-              {
-                  plan = Plan(); plan.LocalTransport = Transport(); mutate(plan.LocalTransport);
-                  Reject(() => Build(plan), "Broker rejects an unrecognized or unsafe local-module transport");
-              }
-              plan = new() { Kind = "OpenVPN", ConnectionJson = openvpn.ToJsonString(), LocalTransport = Transport() };
-              Reject(() => Build(plan), "Local Outline module cannot replace an OpenVPN connection");
+            })
+            {
+                plan = Plan();
+                plan.LocalTransport = Transport();
+                mutate(plan.LocalTransport);
+                Reject(() => Build(plan), "Broker rejects an unrecognized or unsafe local-module transport");
+            }
+            plan = new()
+            {
+                Kind = "OpenVPN",
+                ConnectionJson = openvpn.ToJsonString(),
+                LocalTransport = Transport()
+            };
+            Reject(() => Build(plan), "Local Outline module cannot replace an OpenVPN connection");
         }
         await BrokerTransportChecks.Run(Check);
         await CoreCliCancellationChecks.Run(Check);
         Store.Atomic(Path.Combine(Store.Data, "broker-checks.json"), JsonSerializer.SerializeToUtf8Bytes(new
         {
-            Passed = passed.Count, Tests = passed, UsesTun = false, UsesElevation = false, ExternalTraffic = false
+            Passed = passed.Count,
+            Tests = passed,
+            UsesTun = false,
+            UsesElevation = false,
+            ExternalTraffic = false
         }, Store.JsonOptions));
     }
 
@@ -168,8 +219,11 @@ internal static class BrokerChecks
     {
         var info = new ProcessStartInfo
         {
-            UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
             StandardInputEncoding = new UTF8Encoding(false)
         };
         foreach (string arg in new[] { "--disable-color", "check", "-c", "stdin" })

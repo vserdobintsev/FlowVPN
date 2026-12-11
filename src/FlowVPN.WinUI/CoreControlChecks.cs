@@ -57,12 +57,21 @@ internal static class CoreControlChecks
             sessionPeer = peer;
             await peer.WaitForListeners(process, api.Port, proxyPort, timeout.Token);
             bool unboundRefused = false;
-            try { await api.Snapshot(timeout.Token); }
+            try
+            {
+                await api.Snapshot(timeout.Token);
+            }
             catch (HttpRequestException ex) when (ex.InnerException is IOException) { unboundRefused = true; }
             Check(unboundRefused, "Management requests require an explicitly bound child");
-            var mismatchedGeneration = peer with { CreatedAt = peer.CreatedAt - 1 };
+            var mismatchedGeneration = peer with
+            {
+                CreatedAt = peer.CreatedAt - 1
+            };
             bool staleRefused = false;
-            try { using var unused = await mismatchedGeneration.Connect(new DnsEndPoint("127.0.0.1", proxyPort), proxyPort, timeout.Token); }
+            try
+            {
+                using var unused = await mismatchedGeneration.Connect(new DnsEndPoint("127.0.0.1", proxyPort), proxyPort, timeout.Token);
+            }
             catch (IOException) { staleRefused = true; }
             Check(staleRefused, "A matching PID with a different process creation time is rejected");
             api.Bind(peer);
@@ -142,7 +151,8 @@ internal static class CoreControlChecks
         finally
         {
             target.Stop();
-            if (monitor != null) await monitor.DisposeAsync();
+            if (monitor != null)
+                await monitor.DisposeAsync();
             job?.Dispose();
             if (process != null)
             {
@@ -157,7 +167,10 @@ internal static class CoreControlChecks
             File.Delete(file);
         }
         bool exitedRefused = false;
-        try { using var unused = await sessionPeer!.Connect(new DnsEndPoint("127.0.0.1", proxyPort), proxyPort, timeout.Token); }
+        try
+        {
+            using var unused = await sessionPeer!.Connect(new DnsEndPoint("127.0.0.1", proxyPort), proxyPort, timeout.Token);
+        }
         catch (IOException) { exitedRefused = true; }
         Check(exitedRefused, "The completed session cannot create a new authenticated connection");
         Store.Atomic(Path.Combine(Store.Data, "core-api-checks.json"), JsonSerializer.SerializeToUtf8Bytes(new
@@ -187,15 +200,23 @@ internal static class CoreControlChecks
             var stream = accepted.GetStream();
             using var reader = new StreamReader(stream, leaveOpen: true);
             check(await reader.ReadLineAsync(token) == "GET /agent HTTP/1.1", "The pinned agent SOCKS route reaches the loopback fixture");
-            while (await reader.ReadLineAsync(token) is { Length: > 0 }) { }
+            while (await reader.ReadLineAsync(token) is { Length: > 0 })
+            {
+            }
             await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"u8.ToArray(), token);
         }
         check(await pending == "ok", "The local agent route accepts the provider response");
 
-        var stale = new CoreProxy(proxyPort, new NetworkCredential(access.Username, access.Password), peer with { CreatedAt = peer.CreatedAt - 1 });
+        var stale = new CoreProxy(proxyPort, new NetworkCredential(access.Username, access.Password), peer with
+        {
+            CreatedAt = peer.CreatedAt - 1
+        });
         using var retired = new HttpClient(stale.CreateAgentHandler());
         bool rejected = false;
-        try { using var response = await retired.GetAsync(uri, token); }
+        try
+        {
+            using var response = await retired.GetAsync(uri, token);
+        }
         catch (HttpRequestException error) when (error.InnerException is IOException) { rejected = true; }
         check(rejected, "An agent client bound to another core generation fails before the SOCKS handshake");
     }

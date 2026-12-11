@@ -7,7 +7,11 @@ internal static class TransferProgressChecks
     sealed class Recorder(Action<TransferProgress>? received = null) : IProgress<TransferProgress>
     {
         public readonly List<TransferProgress> Reports = [];
-        public void Report(TransferProgress value) { Reports.Add(value); received?.Invoke(value); }
+        public void Report(TransferProgress value)
+        {
+            Reports.Add(value);
+            received?.Invoke(value);
+        }
     }
     sealed class ResponseHandler(Func<HttpResponseMessage> response) : HttpMessageHandler
     {
@@ -20,8 +24,12 @@ internal static class TransferProgressChecks
     static HttpClient Client(byte[] bytes, long? length, bool unknown = false) => new(new ResponseHandler(() =>
     {
         HttpContent content = unknown ? new StreamContent(new NonSeekingMemory(bytes)) : new ByteArrayContent(bytes);
-        if (!unknown) content.Headers.ContentLength = length;
-        return new(HttpStatusCode.OK) { Content = content };
+        if (!unknown)
+            content.Headers.ContentLength = length;
+        return new(HttpStatusCode.OK)
+        {
+            Content = content
+        };
     }));
 
     public static async Task Run(Action<bool, string> check)
@@ -40,27 +48,42 @@ internal static class TransferProgressChecks
         check(unknown.Reports.All(r => r.TotalBytes == null) && unknown.Reports[^1].BytesReceived == bytes.Length, "Chunked downloads expose bytes without inventing a percentage");
         bool truncated = false;
         using (var client = Client([1, 2], 3))
-            try { await BoundedHttp.Download(client, "https://example.test/data", 10, CancellationToken.None); }
+            try
+            {
+                await BoundedHttp.Download(client, "https://example.test/data", 10, CancellationToken.None);
+            }
             catch (EndOfStreamException) { truncated = true; }
         check(truncated, "Truncated Content-Length remains a validation error");
         bool extra = false;
         using (var client = Client([1, 2, 3], 2))
-            try { await BoundedHttp.Download(client, "https://example.test/data", 10, CancellationToken.None); }
+            try
+            {
+                await BoundedHttp.Download(client, "https://example.test/data", 10, CancellationToken.None);
+            }
             catch (InvalidDataException) { extra = true; }
         check(extra, "Bytes beyond Content-Length remain a validation error");
         bool oversized = false;
         using (var client = Client(bytes, null, unknown: true))
-            try { await BoundedHttp.Download(client, "https://example.test/data", 1000, CancellationToken.None); }
+            try
+            {
+                await BoundedHttp.Download(client, "https://example.test/data", 1000, CancellationToken.None);
+            }
             catch (InvalidDataException) { oversized = true; }
         check(oversized, "Unknown-length transfers still stop at their configured size limit");
         using var cancellation = new CancellationTokenSource();
         bool cancelled = false;
         using (var client = Client(bytes, bytes.Length))
-            try { await BoundedHttp.Download(client, "https://example.test/data", bytes.Length, cancellation.Token, new Recorder(_ => cancellation.Cancel())); }
+            try
+            {
+                await BoundedHttp.Download(client, "https://example.test/data", bytes.Length, cancellation.Token, new Recorder(_ => cancellation.Cancel()));
+            }
             catch (OperationCanceledException) { cancelled = true; }
         check(cancelled, "Cancellation interrupts a transfer before reading further chunks");
         bool parsingCancelled = false;
-        try { GeoSiteReader.Read([10, 0], token: cancellation.Token); }
+        try
+        {
+            GeoSiteReader.Read([10, 0], token: cancellation.Token);
+        }
         catch (OperationCanceledException) { parsingCancelled = true; }
         check(parsingCancelled, "Category parsing observes cancellation before processing entries");
     }

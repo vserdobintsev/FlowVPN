@@ -13,7 +13,8 @@ internal static class TrafficHistoryChecks
         check(history.Gap(time.AddSeconds(1)) && !history.Gap(time.AddSeconds(2)) && !history.Copy()[1].Available, "An outage adds one explicit gap instead of zero samples");
         check(history.Add(2, time.AddSeconds(3), 10, 20) && !TrafficHistory.Continuous(history.Copy()[1], history.Copy()[2]), "Fresh samples resume after an outage without bridging it");
         var paused = history.Copy();
-        for (int i = 3; i < 1200; i++) history.Add(i, time.AddSeconds(i + 1), i, i * 2);
+        for (int i = 3; i < 1200; i++)
+            history.Add(i, time.AddSeconds(i + 1), i, i * 2);
         check(history.Count == TrafficHistory.Capacity && history.Copy()[0].At == time.AddSeconds(301) && history.Copy()[^1].At == time.AddSeconds(1200), "Traffic ring keeps the newest 900 ordered samples");
         var expected = history.Copy();
         foreach (var (from, through) in new[] { (0, 2), (300, 301), (885, 945), (1140, 1200), (1200, 5000), (1300, 1400), (1200, 1199) })
@@ -25,10 +26,12 @@ internal static class TrafficHistoryChecks
                 "Live and paused chart windows preserve inclusive boundaries across ring wrap: " + (from, through));
         }
         var before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 32; i++) GC.KeepAlive(history.Copy());
+        for (int i = 0; i < 32; i++)
+            GC.KeepAlive(history.Copy());
         long fullBytes = GC.GetAllocatedBytesForCurrentThread() - before;
         before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 32; i++) GC.KeepAlive(history.Window(time.AddSeconds(1140), time.AddSeconds(1200)));
+        for (int i = 0; i < 32; i++)
+            GC.KeepAlive(history.Window(time.AddSeconds(1140), time.AddSeconds(1200)));
         long windowBytes = GC.GetAllocatedBytesForCurrentThread() - before;
         check(windowBytes < fullBytes / 8, $"One-minute chart allocates less than one eighth of a full ring copy ({windowBytes} vs {fullBytes} bytes per 32 renders)");
         check(TrafficHistory.Nearest([], time) == -1 && TrafficHistory.Nearest(expected, time) == 0 &&

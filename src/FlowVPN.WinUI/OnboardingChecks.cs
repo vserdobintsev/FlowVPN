@@ -14,7 +14,15 @@ internal static class OnboardingChecks
             rule.IconPath = rule.Path;
             rule.ComponentRole = "engine";
             rule.ScopeNote = "Fixture scope";
-            return new(new() { Id = id, Name = id, Description = id + " description", RecommendedProfile = recommended, ParentId = parent, ProfileIcon = "code" }, [new(rule, rule.Path)]);
+            return new(new()
+            {
+                Id = id,
+                Name = id,
+                Description = id + " description",
+                RecommendedProfile = recommended,
+                ParentId = parent,
+                ProfileIcon = "code"
+            }, [new(rule, rule.Path)]);
         }
         static Settings SettingsWithSources() => new()
         {
@@ -24,9 +32,15 @@ internal static class OnboardingChecks
         var second = Preset("beta");
         var addon = Preset("addon", parent: "alpha");
         var missing = Preset("missing");
-        missing.Components[0] = missing.Components[0] with { Executable = "" };
+        missing.Components[0] = missing.Components[0] with
+        {
+            Executable = ""
+        };
         var optionalOnly = Preset("optional");
-        optionalOnly.Components[0] = optionalOnly.Components[0] with { Suggested = false };
+        optionalOnly.Components[0] = optionalOnly.Components[0] with
+        {
+            Suggested = false
+        };
         var duplicate = first.Components[0].Rule.Copy();
         duplicate.Pattern = duplicate.Pattern.ToUpperInvariant();
         first.Components.Add(new(duplicate, duplicate.Path));
@@ -88,8 +102,16 @@ internal static class OnboardingChecks
         check(anotherSource.Added == 1 && settings.Profiles[^1].SourceId == "first", "Identical application rules on another connection remain a distinct profile");
 
         var collisions = SettingsWithSources();
-        collisions.Profiles.Add(new() { Name = "ALPHA", SourceId = "first" });
-        collisions.Profiles.Add(new() { Name = "alpha (2)", SourceId = "first" });
+        collisions.Profiles.Add(new()
+        {
+            Name = "ALPHA",
+            SourceId = "first"
+        });
+        collisions.Profiles.Add(new()
+        {
+            Name = "alpha (2)",
+            SourceId = "first"
+        });
         check(PresetProfileFactory.CreateSelected(collisions, "second", ["preset:alpha"], catalog).Added == 1 &&
             collisions.Profiles[^1].Name == "alpha (3)" && collisions.Profiles[0].Name == "ALPHA" && collisions.Profiles[1].Name == "alpha (2)",
             "New profile names avoid case-insensitive collisions and occupied suffixes without renaming existing profiles");
@@ -98,9 +120,18 @@ internal static class OnboardingChecks
             "Equivalent suggestions on another source receive distinct sidebar names");
 
         var scoped = SettingsWithSources();
-        scoped.Profiles.Add(new() { SourceId = "second", Mode = "exclude", Apps = [.. firstChoice.Apps.Select(a => a.Copy())]
+        scoped.Profiles.Add(new()
+        {
+            SourceId = "second",
+            Mode = "exclude",
+            Apps = [.. firstChoice.Apps.Select(a => a.Copy())]
         });
-        scoped.Profiles.Add(new() { SourceId = "second", Apps = [.. firstChoice.Apps.Select(a => a.Copy())], Domains = ["example.org"] });
+        scoped.Profiles.Add(new()
+        {
+            SourceId = "second",
+            Apps = [.. firstChoice.Apps.Select(a => a.Copy())],
+            Domains = ["example.org"]
+        });
         check(PresetProfileFactory.CreateSelected(scoped, "second", ["preset:alpha"], catalog).Added == 1,
             "Different routing modes or additional domains do not suppress a requested profile");
         var disappeared = PresetProfileFactory.CreateSelected(SettingsWithSources(), "first", ["preset:alpha", combined.Id], [second]);
@@ -122,7 +153,10 @@ internal static class OnboardingChecks
             "Older settings deserialize the onboarding marker without implicit profile creation");
         var many = Enumerable.Range(0, ProfileSetCatalog.MaximumMembers + 1).Select(i => Preset("item-" + i.ToString("D3"))).ToArray();
         bool rejected = false;
-        try { _ = PresetProfileFactory.Suggestions(SettingsWithSources(), many); }
+        try
+        {
+            _ = PresetProfileFactory.Suggestions(SettingsWithSources(), many);
+        }
         catch (InvalidDataException) { rejected = true; }
         check(rejected, "An oversized future catalog is rejected explicitly instead of silently hiding profile choices");
     }

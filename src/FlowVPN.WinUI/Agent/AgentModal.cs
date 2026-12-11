@@ -17,10 +17,12 @@ internal sealed partial class FluentWindow
             return ContentDialogResult.None;
         // A scoped dialog anchors to the live composer in its settled position.
         // A dismissal already in progress takes precedence over a late dialog request.
-        if (AgentPaneTransitionRunning && !AgentWantsExpanded) return ContentDialogResult.None;
+        if (AgentPaneTransitionRunning && !AgentWantsExpanded)
+            return ContentDialogResult.None;
         Task? opening = agentCompact ? SetAgentPane(true) : null;
         FinishAgentPaneTransition();
-        if (opening != null) await opening;
+        if (opening != null)
+            await opening;
         if (windowClosed || inTray || cancellation.IsCancellationRequested || !AppWindow.IsVisible ||
             !AgentPresentsExpanded || !ReferenceEquals(agentPane, pane) || pane.XamlRoot == null ||
             pane.Visibility != Visibility.Visible)
@@ -44,7 +46,8 @@ internal sealed partial class FluentWindow
         static bool Inside(DependencyObject? item, DependencyObject parent)
         {
             for (; item != null; item = VisualTreeHelper.GetParent(item))
-                if (ReferenceEquals(item, parent)) return true;
+                if (ReferenceEquals(item, parent))
+                    return true;
             return false;
         }
         void FocusDialog()
@@ -64,14 +67,16 @@ internal sealed partial class FluentWindow
         void OnKeyDown(object sender, KeyRoutedEventArgs args)
         {
             if (args.Key != Windows.System.VirtualKey.Escape ||
-                VisualDescendants<ComboBox>(dialog).Any(box => box.IsDropDownOpen)) return;
+                VisualDescendants<ComboBox>(dialog).Any(box => box.IsDropDownOpen))
+                return;
             args.Handled = true;
             dialog.Hide();
         }
 
         void Position(object? sender, object args)
         {
-            if (windowClosed || inTray || pane.XamlRoot == null || pane.Visibility != Visibility.Visible) return;
+            if (windowClosed || inTray || pane.XamlRoot == null || pane.Visibility != Visibility.Visible)
+                return;
             var bounds = VisualBounds(pane, root);
             var input = VisualBounds(composer, root);
             bool hasInput = !agentLibraryOpen && composer.ActualWidth > 0;
@@ -79,12 +84,18 @@ internal sealed partial class FluentWindow
             double top = bounds.Top + 8;
             double width = Math.Max(1, hasInput ? input.Width : bounds.Width - 24);
             double height = Math.Max(1, (hasInput ? input.Top - 6 : bounds.Bottom - 12) - top);
-            if (Canvas.GetLeft(host) != left) Canvas.SetLeft(host, left);
-            if (Canvas.GetTop(host) != top) Canvas.SetTop(host, top);
-            if (host.Width != width) host.Width = width;
-            if (host.Height != height) host.Height = height;
-            if (dialog.Width != Math.Min(width, 480)) dialog.Width = Math.Min(width, 480);
-            if (dialog.MaxHeight != height) dialog.MaxHeight = height;
+            if (Canvas.GetLeft(host) != left)
+                Canvas.SetLeft(host, left);
+            if (Canvas.GetTop(host) != top)
+                Canvas.SetTop(host, top);
+            if (host.Width != width)
+                host.Width = width;
+            if (host.Height != height)
+                host.Height = height;
+            if (dialog.Width != Math.Min(width, 480))
+                dialog.Width = Math.Min(width, 480);
+            if (dialog.MaxHeight != height)
+                dialog.MaxHeight = height;
         }
 
         agentDialogHost = host;

@@ -14,7 +14,10 @@ internal sealed partial class FluentWindow
         (AgentPermissionMode.Full, "Полный доступ", "\uE785", "Автоматически передавать результаты проверок и сохранять изменения профилей.")
     ];
 
-    enum AgentConsent { Unavailable, Deny, Allow, Apply }
+    enum AgentConsent
+    {
+        Unavailable, Deny, Allow, Apply
+    }
     TaskCompletionSource<AgentConsent>? pendingAgentPermission;
 
     AgentPermissionMode CurrentAgentPermissions => settings.AgentPermissions switch
@@ -32,7 +35,9 @@ internal sealed partial class FluentWindow
         {
             var item = new RadioMenuFlyoutItem
             {
-                Text = choice.Title, GroupName = "FlowVPNAgentPermissions", Tag = choice.Mode,
+                Text = choice.Title,
+                GroupName = "FlowVPNAgentPermissions",
+                Tag = choice.Mode,
                 Icon = new FontIcon { Glyph = choice.Glyph },
                 IsChecked = CurrentAgentPermissions == choice.Mode
             };
@@ -51,10 +56,14 @@ internal sealed partial class FluentWindow
 
     void SetAgentPermissions(AgentPermissionMode mode)
     {
-        if (CurrentAgentPermissions == mode) return;
+        if (CurrentAgentPermissions == mode)
+            return;
         var previous = settings.AgentPermissions;
         settings.AgentPermissions = mode;
-        try { Store.Save(settings); }
+        try
+        {
+            Store.Save(settings);
+        }
         catch { settings.AgentPermissions = previous; UpdateAgentPermissionButton(); throw; }
         DismissAgentPermission();
         UpdateAgentPermissionButton();
@@ -62,7 +71,8 @@ internal sealed partial class FluentWindow
 
     void UpdateAgentPermissionButton()
     {
-        if (agentPane == null) return;
+        if (agentPane == null)
+            return;
         var button = AgentView<Button>("AgentPermissions");
         var choice = AgentPermissionChoices.First(entry => entry.Mode == CurrentAgentPermissions);
         string name = "Разрешения агента · " + choice.Title;
@@ -81,7 +91,8 @@ internal sealed partial class FluentWindow
         string? snapshot, string allow, bool reconnect, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (inTray || windowClosed || !AgentChatIsVisible || pendingAgentPermission != null) return AgentConsent.Unavailable;
+        if (inTray || windowClosed || !AgentChatIsVisible || pendingAgentPermission != null)
+            return AgentConsent.Unavailable;
         var host = AgentView<ContentControl>("AgentConsentHost");
         var card = (Border)XamlReader.Load("""
             <Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -124,7 +135,7 @@ internal sealed partial class FluentWindow
         var actions = (StackPanel)card.FindName("DecisionActions");
         if (reconnect)
         {
-            var apply = new SplitButton { Content = "Переподключить", Padding = new Thickness(11,4,11,4) };
+            var apply = new SplitButton { Content = "Переподключить", Padding = new Thickness(11, 4, 11, 4) };
             var menu = new MenuFlyout();
             var save = new MenuFlyoutItem { Text = "Только сохранить", Icon = new FontIcon { Glyph = "\uE74E" } };
             save.Click += (_, _) => pending.TrySetResult(AgentConsent.Allow);

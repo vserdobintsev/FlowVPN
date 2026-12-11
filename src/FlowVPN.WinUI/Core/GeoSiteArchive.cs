@@ -32,7 +32,10 @@ public static class GeoSiteArchive
     {
         // Category refresh and rule preparation share the archive, the catalog and its metadata.
         await updateGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try { return await UpdateArchive(client, force, rulesDirectory, downloadsDirectory, needArchive, cancellationToken, progress).ConfigureAwait(false); }
+        try
+        {
+            return await UpdateArchive(client, force, rulesDirectory, downloadsDirectory, needArchive, cancellationToken, progress).ConfigureAwait(false);
+        }
         finally { updateGate.Release(); }
     }
 
@@ -50,7 +53,8 @@ public static class GeoSiteArchive
         try
         {
             using var input = new FileStream(metaPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            if (input.Length <= 16384) old = await JsonNode.ParseAsync(input, cancellationToken: token) as JsonObject;
+            if (input.Length <= 16384)
+                old = await JsonNode.ParseAsync(input, cancellationToken: token) as JsonObject;
         }
         catch (IOException) { }
         catch (JsonException) { }
@@ -106,10 +110,13 @@ public static class GeoSiteArchive
                 }, token, progress, "Доменная база", validateUri: BoundedHttp.PinResource(url)).ConfigureAwait(false);
         }
         catch (OperationCanceledException error) when (!cancellationToken.IsCancellationRequested)
-        { throw new IOException("Истекло время загрузки доменной базы. Полученные данные сохранены; повторите попытку.", error); }
+        {
+            throw new IOException("Истекло время загрузки доменной базы. Полученные данные сохранены; повторите попытку.", error);
+        }
         var metadata = new JsonObject { ["revision"] = revision, ["url"] = url, ["sha256"] = checksum.ToUpperInvariant(), ["fetched"] = DateTimeOffset.UtcNow.ToString("O") };
         SaveCatalog(catalog, catalogPath, metaPath, metadata, null);
-        if (!needArchive) return null;
+        if (!needArchive)
+            return null;
         return await OpenVerified(archivePath, checksum, token).ConfigureAwait(false) ??
             throw new InvalidDataException("Опубликованный архив GeoSite не прошёл проверку.");
     }
@@ -124,7 +131,8 @@ public static class GeoSiteArchive
     {
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(catalog.Categories, Store.JsonOptions);
         string hash = Convert.ToHexString(SHA256.HashData(bytes));
-        if (hash != previousHash) Store.Atomic(catalogPath, bytes);
+        if (hash != previousHash)
+            Store.Atomic(catalogPath, bytes);
         metadata["categories"] = catalog.Categories.Count;
         metadata["catalogSha256"] = hash;
         Store.WriteJson(metaPath, metadata);
@@ -132,9 +140,13 @@ public static class GeoSiteArchive
 
     static async Task<VerifiedArchive?> OpenVerified(string archivePath, string? expectedHash, CancellationToken token)
     {
-        if (expectedHash?.Length != 64) return null;
+        if (expectedHash?.Length != 64)
+            return null;
         FileStream source;
-        try { source = new(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan); }
+        try
+        {
+            source = new(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        }
         catch (FileNotFoundException) { return null; }
         catch (DirectoryNotFoundException) { return null; }
         try
@@ -161,7 +173,8 @@ public static class GeoSiteArchive
                 savedHash = Convert.ToHexString(await SHA256.HashDataAsync(file, token));
         }
         catch (FileNotFoundException) { }
-        if (savedHash != null && savedHash == metadata["catalogSha256"]?.ToString()) return;
+        if (savedHash != null && savedHash == metadata["catalogSha256"]?.ToString())
+            return;
         // A missing catalog or a pre-hash installation only needs the verified local archive.
         var index = await ReadCatalog(source, token);
         token.ThrowIfCancellationRequested();

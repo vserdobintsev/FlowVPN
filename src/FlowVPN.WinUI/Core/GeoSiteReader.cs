@@ -43,7 +43,8 @@ public static class GeoSiteReader
         var categories = ReadEntries(root, selected, (kind, value) =>
         {
             var term = new DomainTerm(kind, value);
-            if (uniqueTerms.Add(term)) terms.Add(term);
+            if (uniqueTerms.Add(term))
+                terms.Add(term);
             return terms.Count;
         }, token);
         return new(categories, terms);
@@ -111,7 +112,8 @@ public static class GeoSiteReader
                 }
                 if (type is < 0 or > 3 || value.Length is 0 or > 16384)
                     throw new InvalidDataException("Неизвестный формат доменного правила GeoSite.");
-                if (type == (int)DomainTermKind.Exact || type == (int)DomainTermKind.Suffix) value = DomainCoverage.Normalize(value);
+                if (type == (int)DomainTermKind.Exact || type == (int)DomainTermKind.Suffix)
+                    value = DomainCoverage.Normalize(value);
                 if (add((DomainTermKind)type, value) > 2_000_000)
                     throw new InvalidDataException("Слишком много записей в категории GeoSite.");
             }

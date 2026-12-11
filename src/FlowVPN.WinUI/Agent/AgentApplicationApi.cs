@@ -9,8 +9,12 @@ internal static class AgentRoutingStamp
     // The UI may edit a profile while the engine is connecting. Compare to its detached launch settings.
     internal static string From(Settings settings, VpnProfile profile) => Store.Hash(JsonSerializer.Serialize(new
     {
-        profile.SourceId, profile.Mode, profile.Domains, processes = profile.Apps.Select(app => app.Pattern),
-        settings.BaseRulesEnabled, categories = BaseDomainSelection.From(settings).Categories
+        profile.SourceId,
+        profile.Mode,
+        profile.Domains,
+        processes = profile.Apps.Select(app => app.Pattern),
+        settings.BaseRulesEnabled,
+        categories = BaseDomainSelection.From(settings).Categories
     }));
 }
 
@@ -19,7 +23,13 @@ internal sealed partial class FluentWindow
     static AgentToolSpec AgentTool(string name, string description, params string[] required)
     {
         var properties = required.ToDictionary(key => key, _ => new { type = "string", minLength = 1, maxLength = 253 });
-        return new(name, description, JsonSerializer.SerializeToElement(new { type = "object", properties, required, additionalProperties = false }));
+        return new(name, description, JsonSerializer.SerializeToElement(new
+        {
+            type = "object",
+            properties,
+            required,
+            additionalProperties = false
+        }));
     }
 
     static readonly Lazy<AgentToolSpec[]> AgentTools = new(() =>
@@ -44,14 +54,19 @@ internal sealed partial class FluentWindow
 
     Task<string> InvokeAgentTool(AgentToolCall call, AgentToolSession session, AgentAccount account, CancellationToken token)
     {
-        if (DispatcherQueue.HasThreadAccess) return ExecuteAgentTool(call, session, account, token);
+        if (DispatcherQueue.HasThreadAccess)
+            return ExecuteAgentTool(call, session, account, token);
         var result = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (!DispatcherQueue.TryEnqueue(async () =>
         {
-            try { result.TrySetResult(await ExecuteAgentTool(call, session, account, token)); }
+            try
+            {
+                result.TrySetResult(await ExecuteAgentTool(call, session, account, token));
+            }
             catch (OperationCanceledException) { result.TrySetCanceled(token); }
             catch (Exception e) { result.TrySetException(e); }
-        })) result.TrySetCanceled();
+        }))
+            result.TrySetCanceled();
         return result.Task.WaitAsync(token);
     }
 
@@ -62,9 +77,11 @@ internal sealed partial class FluentWindow
         if (!AgentToolContextCurrent(account, chatId))
             return """{"status":"unavailable"}""";
         var spec = AgentTools.Value.FirstOrDefault(t => t.Name == call.Name);
-        if (spec == null || call.Arguments.Length > 4096) return """{"status":"invalid_tool"}""";
+        if (spec == null || call.Arguments.Length > 4096)
+            return """{"status":"invalid_tool"}""";
         using var doc = ParseAgentArguments(call.Arguments);
-        if (doc == null) return """{"status":"invalid_arguments"}""";
+        if (doc == null)
+            return """{"status":"invalid_arguments"}""";
         var args = doc.RootElement;
         var fields = spec.Parameters.GetProperty("required").EnumerateArray().Select(j => j.GetString()!).ToList();
         if (args.ValueKind != JsonValueKind.Object || args.EnumerateObject().Count() != fields.Count ||
@@ -73,7 +90,10 @@ internal sealed partial class FluentWindow
         string Arg(string k) => args.GetProperty(k).GetString()!;
         VpnProfile? profile = fields.Contains("profile_id") ? settings.Profiles.FirstOrDefault(p => p.Id == Arg("profile_id")) : null;
         if (fields.Contains("profile_id") && profile == null)
-            return await AgentReadResult(new { status = "profile_not_found" }, account, chatId, call.Name, token);
+            return await AgentReadResult(new
+            {
+                status = "profile_not_found"
+            }, account, chatId, call.Name, token);
 
         object result;
         switch (call.Name)
@@ -83,69 +103,141 @@ internal sealed partial class FluentWindow
                 return await ConfirmAgentEdit(profile!, call.Name == "vpn_add_domain" ? Arg("domain") : null,
                     call.Name == "vpn_add_app" ? Arg("preset_id") : null, session, account, chatId, token);
             case "vpn_status":
-                result = new { apiVersion = 1, engine.Running, engine.Busy, health = engine.Health.ToString(),
-                    engine.ActiveProfileId, selectedProfileId = settings.SelectedProfileId };
+                result = new
+                {
+                    apiVersion = 1,
+                    engine.Running,
+                    engine.Busy,
+                    health = engine.Health.ToString(),
+                    engine.ActiveProfileId,
+                    selectedProfileId = settings.SelectedProfileId
+                };
                 break;
             case "vpn_profiles":
-                result = new { total = settings.Profiles.Count, profiles = settings.Profiles.Take(100).Select(p => new { p.Id, p.Name }) };
+                result = new
+                {
+                    total = settings.Profiles.Count,
+                    profiles = settings.Profiles.Take(100).Select(p => new { p.Id, p.Name })
+                };
                 break;
             case "vpn_rules":
-                result = new { profile!.Name, profile.Mode, domainCount = profile.Domains.Count, domains = profile.Domains.Take(60),
+                result = new
+                {
+                    profile!.Name,
+                    profile.Mode,
+                    domainCount = profile.Domains.Count,
+                    domains = profile.Domains.Take(60),
                     apps = profile.Apps.Select(a => a.GroupName.Length == 0 ? a.Name : a.GroupName).Distinct().Take(80),
-                    savedRulesDifferFromActive = engine.ActiveProfileId == profile.Id ? (bool?)(engine.AppliedRoutingStamp != AgentRoutingStamp.From(settings, profile)) : null };
+                    savedRulesDifferFromActive = engine.ActiveProfileId == profile.Id ? (bool?)(engine.AppliedRoutingStamp != AgentRoutingStamp.From(settings, profile)) : null
+                };
                 break;
             case "vpn_base":
                 var categories = BaseDomainSelection.From(settings).Categories;
-                result = new { settings.BaseRulesEnabled, categories, ipFileAvailable = File.Exists(Path.Combine(Store.Rules, "ru-blocked.srs")),
-                    domainFileAvailable = categories.Count > 0 && File.Exists(DomainRepository.RulePath(categories)) };
+                result = new
+                {
+                    settings.BaseRulesEnabled,
+                    categories,
+                    ipFileAvailable = File.Exists(Path.Combine(Store.Rules, "ru-blocked.srs")),
+                    domainFileAvailable = categories.Count > 0 && File.Exists(DomainRepository.RulePath(categories))
+                };
                 break;
             case "vpn_traffic":
-                if (!int.TryParse(Arg("minutes"), out int minutes) || minutes is not (1 or 5 or 15)) return """{"status":"invalid_range"}""";
+                if (!int.TryParse(Arg("minutes"), out int minutes) || minutes is not (1 or 5 or 15))
+                    return """{"status":"invalid_range"}""";
                 var traffic = engine.Traffic;
-                if (engine.ActiveProfileId != profile!.Id || traffic == null) { result = new { status = "no_current_sample" }; break; }
+                if (engine.ActiveProfileId != profile!.Id || traffic == null)
+                {
+                    result = new
+                    {
+                        status = "no_current_sample"
+                    };
+                    break;
+                }
                 var now = TrafficNow;
                 var points = Timeline.Window(traffic.SessionId, now.AddMinutes(-minutes), now);
                 var rates = points.Where(p => p.Available).ToArray();
                 long? totalsAge = traffic.HasTotals ? TrafficAge(traffic, totals: true) : null;
-                result = new { traffic.StartedAt, traffic.SampledAt, traffic.HasTotals, traffic.UploadedTotal, traffic.DownloadedTotal,
-                    totalsAgeMilliseconds = totalsAge, totalsFresh = totalsAge is >= 0 and <= 10_000,
+                result = new
+                {
+                    traffic.StartedAt,
+                    traffic.SampledAt,
+                    traffic.HasTotals,
+                    traffic.UploadedTotal,
+                    traffic.DownloadedTotal,
+                    totalsAgeMilliseconds = totalsAge,
+                    totalsFresh = totalsAge is >= 0 and <= 10_000,
                     totalsSampledAt = totalsAge is >= 0 && totalsAge < (now - DateTimeOffset.MinValue).TotalMilliseconds
                         ? (DateTimeOffset?)now.AddMilliseconds(-totalsAge.Value) : null,
-                    requestedMinutes = minutes, sampleCount = rates.Length, firstSample = rates.Length == 0 ? (DateTimeOffset?)null : rates[0].At,
+                    requestedMinutes = minutes,
+                    sampleCount = rates.Length,
+                    firstSample = rates.Length == 0 ? (DateTimeOffset?)null : rates[0].At,
                     lastSample = rates.Length == 0 ? (DateTimeOffset?)null : rates[^1].At,
                     meanUploadedBytesPerSecond = rates.Length == 0 ? (double?)null : rates.Average(p => p.Uploaded),
-                    meanDownloadedBytesPerSecond = rates.Length == 0 ? (double?)null : rates.Average(p => p.Downloaded) };
+                    meanDownloadedBytesPerSecond = rates.Length == 0 ? (double?)null : rates.Average(p => p.Downloaded)
+                };
                 break;
             case "vpn_observations":
-                if (engine.ActiveProfileId != profile!.Id || engine.Snapshot is not { } snapshot) { result = new { status = "no_current_snapshot" }; break; }
+                if (engine.ActiveProfileId != profile!.Id || engine.Snapshot is not { } snapshot)
+                {
+                    result = new
+                    {
+                        status = "no_current_snapshot"
+                    };
+                    break;
+                }
                 string query = Arg("query");
                 var connections = snapshot.Connections.Where(c => string.Equals(c.Host, query, StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(Path.GetFileName(c.ProcessPath), query, StringComparison.OrdinalIgnoreCase)).ToList();
-                result = new { snapshot.CapturedAt, matches = connections.Count, outbounds = connections.GroupBy(c => c.Route).Select(g => new { route = g.Key, count = g.Count() }) };
+                result = new
+                {
+                    snapshot.CapturedAt,
+                    matches = connections.Count,
+                    outbounds = connections.GroupBy(c => c.Route).Select(g => new { route = g.Key, count = g.Count() })
+                };
                 break;
             case "vpn_explain_app":
                 var app = detectedPresets.FirstOrDefault(p => p.Available && p.Id == Arg("preset_id"));
-                if (app == null) { result = new { status = "unknown_preset" }; break; }
+                if (app == null)
+                {
+                    result = new
+                    {
+                        status = "unknown_preset"
+                    };
+                    break;
+                }
                 var configured = profile!.Apps.Select(a => a.Pattern).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var processes = app.Components.Where(c => c.Available).Select(c => c.Executable).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var current = engine.ActiveProfileId == profile.Id ? engine.Snapshot : null;
-                result = new { profile.Name, profile.Mode, app = app.Definition.Name,
+                result = new
+                {
+                    profile.Name,
+                    profile.Mode,
+                    app = app.Definition.Name,
                     components = app.Rules.Select(r => new { r.Name, matchesPresetRule = configured.Contains(r.Pattern) }),
-                    settings.BaseRulesEnabled, explicitDomainCount = profile.Domains.Count,
+                    settings.BaseRulesEnabled,
+                    explicitDomainCount = profile.Domains.Count,
                     changedSinceConnect = current == null ? (bool?)null : engine.AppliedRoutingStamp != AgentRoutingStamp.From(settings, profile),
-                    observedAt = current?.CapturedAt, observedRoutes = current?.Connections.Where(c => processes.Contains(c.ProcessPath))
+                    observedAt = current?.CapturedAt,
+                    observedRoutes = current?.Connections.Where(c => processes.Contains(c.ProcessPath))
                         .GroupBy(c => c.Route).Select(g => new { route = g.Key, count = g.Count() }),
-                    note = "Preset membership compares exact component rules. Broader custom rules, destination rules and private addresses can change routing. Missing observations are inconclusive." };
+                    note = "Preset membership compares exact component rules. Broader custom rules, destination rules and private addresses can change routing. Missing observations are inconclusive."
+                };
                 break;
             case "vpn_log_summary":
                 var lines = Store.Tail(Path.Combine(Store.ProfileLogs(profile!.Id), "sing-box.log"), 150).Where(l => !string.IsNullOrWhiteSpace(l)).ToArray();
-                result = new { lines = lines.Length, warnings = lines.Count(l => l.Contains("WARN", StringComparison.OrdinalIgnoreCase)), errors = lines.Count(l => l.Contains("ERROR", StringComparison.OrdinalIgnoreCase)) };
+                result = new
+                {
+                    lines = lines.Length,
+                    warnings = lines.Count(l => l.Contains("WARN", StringComparison.OrdinalIgnoreCase)),
+                    errors = lines.Count(l => l.Contains("ERROR", StringComparison.OrdinalIgnoreCase))
+                };
                 break;
             case "vpn_app_catalog":
                 detectedPresets = await DiscoverPresets(token);
                 result = detectedPresets.Where(p => p.Available).Take(100).Select(p => new { p.Id, p.Definition.Name });
                 break;
-            default: return """{"status":"invalid_tool"}""";
+            default:
+                return """{"status":"invalid_tool"}""";
         }
         return await AgentReadResult(result, account, chatId, call.Name, token);
     }
@@ -156,18 +248,24 @@ internal sealed partial class FluentWindow
 
     static JsonDocument? ParseAgentArguments(string json)
     {
-        try { return JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 3, AllowDuplicateProperties = false }); }
+        try
+        {
+            return JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 3, AllowDuplicateProperties = false });
+        }
         catch (JsonException) { return null; }
     }
 
     async Task<string> AgentReadResult(object result, AgentAccount account, string? chatId, string tool, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (!AgentToolContextCurrent(account, chatId)) return """{"status":"state_changed"}""";
+        if (!AgentToolContextCurrent(account, chatId))
+            return """{"status":"state_changed"}""";
         var snapshot = JsonSerializer.SerializeToElement(result);
         string json = snapshot.GetRawText();
-        if (json.Length > 16000) return """{"status":"result_too_large"}""";
-        if (CurrentAgentPermissions is AgentPermissionMode.Read or AgentPermissionMode.Full) return json;
+        if (json.Length > 16000)
+            return """{"status":"result_too_large"}""";
+        if (CurrentAgentPermissions is AgentPermissionMode.Read or AgentPermissionMode.Full)
+            return json;
         string title = tool switch
         {
             "vpn_status" => "Передать состояние VPN?",
@@ -184,8 +282,10 @@ internal sealed partial class FluentWindow
         var permission = await AskAgentPermission(title, account, "", JsonSerializer.Serialize(snapshot, AgentConsentFormat),
             "Передать", false, token);
         token.ThrowIfCancellationRequested();
-        if (permission == AgentConsent.Unavailable) return """{"status":"confirmation_unavailable"}""";
-        if (permission == AgentConsent.Deny) return """{"status":"denied_by_user"}""";
+        if (permission == AgentConsent.Unavailable)
+            return """{"status":"confirmation_unavailable"}""";
+        if (permission == AgentConsent.Deny)
+            return """{"status":"denied_by_user"}""";
         return AgentToolContextCurrent(account, chatId) ? json : """{"status":"state_changed"}""";
     }
 
@@ -202,13 +302,26 @@ internal sealed partial class FluentWindow
         if (domain != null)
         {
             var parsed = DomainInput.Parse(domain);
-            if (parsed.InvalidLines.Count != 0 || parsed.Domains.Count != 1) return """{"status":"invalid_domain"}""";
+            if (parsed.InvalidLines.Count != 0 || parsed.Domains.Count != 1)
+                return """{"status":"invalid_domain"}""";
             domain = parsed.Domains[0];
         }
         else if (preset == null)
-            return await AgentReadResult(new { status = "unavailable_app" }, account, chatId, "vpn_add_app", token);
-        string operation = JsonSerializer.Serialize(new { profile.Id, account = account.Id, account.BaseUrl, chatId, domain, presetId });
-        if (session.Receipts.TryGetValue(operation, out var previous)) return previous;
+            return await AgentReadResult(new
+            {
+                status = "unavailable_app"
+            }, account, chatId, "vpn_add_app", token);
+        string operation = JsonSerializer.Serialize(new
+        {
+            profile.Id,
+            account = account.Id,
+            account.BaseUrl,
+            chatId,
+            domain,
+            presetId
+        });
+        if (session.Receipts.TryGetValue(operation, out var previous))
+            return previous;
         string stamp = AgentRoutingStamp.From(settings, profile);
         bool active = engine.Running && !engine.Busy && engine.ActiveProfileId == profile.Id && !Entry.Preview;
         var originalSession = engine.SessionToken;
@@ -216,24 +329,32 @@ internal sealed partial class FluentWindow
         var result = CurrentAgentPermissions == AgentPermissionMode.Full ? AgentConsent.Allow :
             await AskAgentPermission("Изменить профиль «" + profile.Name + "»?", account, change, null, "Сохранить", active, token);
         token.ThrowIfCancellationRequested();
-        if (result == AgentConsent.Unavailable) return """{"status":"confirmation_unavailable"}""";
-        if (result == AgentConsent.Deny) return """{"status":"denied_by_user"}""";
+        if (result == AgentConsent.Unavailable)
+            return """{"status":"confirmation_unavailable"}""";
+        if (result == AgentConsent.Deny)
+            return """{"status":"denied_by_user"}""";
         if (!AgentToolContextCurrent(account, chatId) || !settings.Profiles.Contains(profile) || AgentRoutingStamp.From(settings, profile) != stamp)
             return """{"status":"state_changed"}""";
         if (domain != null && profile.Domains.Contains(domain, StringComparer.OrdinalIgnoreCase) ||
             preset != null && preset.Rules.All(rule => profile.Apps.Any(existing => existing.Pattern == rule.Pattern)))
             return """{"status":"already_saved"}""";
-        if (domain != null) Store.SaveDomains(settings, profile, [.. profile.Domains, domain]);
+        if (domain != null)
+            Store.SaveDomains(settings, profile, [.. profile.Domains, domain]);
         else
         {
             var original = profile.Apps;
             profile.Apps = [.. original.Select(a => a.Copy())];
-            try { ApplicationGroups.Add(profile, preset!.Rules.Select(r => r.Copy())); Store.Save(settings); }
+            try
+            {
+                ApplicationGroups.Add(profile, preset!.Rules.Select(r => r.Copy()));
+                Store.Save(settings);
+            }
             catch { profile.Apps = original; throw; }
         }
         session.Receipts[operation] = """{"status":"saved"}""";
         BindProfile();
-        if (engine.ActiveProfileId == profile.Id) Pending();
+        if (engine.ActiveProfileId == profile.Id)
+            Pending();
         if (active && result == AgentConsent.Apply && !originalSession.IsCancellationRequested && !engine.Busy && engine.ActiveProfileId == profile.Id)
         {
             await Connect(profile, reconnect: true);

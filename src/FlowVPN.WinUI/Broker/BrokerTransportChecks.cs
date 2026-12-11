@@ -14,7 +14,8 @@ internal static class BrokerTransportChecks
     public static async Task Run(Action<bool, string> check)
     {
         var checkInfo = new ProcessStartInfo { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, StandardInputEncoding = new UTF8Encoding(false) };
-        foreach (string arg in new[] { "check", "-c", "stdin" }) checkInfo.ArgumentList.Add(arg);
+        foreach (string arg in new[] { "check", "-c", "stdin" })
+            checkInfo.ArgumentList.Add(arg);
         using (var checkedCore = CoreIntegrity.Start(checkInfo))
         using (var job = new CoreJob(checkedCore.Process))
         using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25)))
@@ -169,7 +170,10 @@ internal static class BrokerTransportChecks
 
         sequence.Clear();
         var conflict = new CorePortConflictException();
-        try { await BrokerPortHandoff.Start((_, _) => { sequence.Add("start"); throw conflict; }, Stop, token); }
+        try
+        {
+            await BrokerPortHandoff.Start((_, _) => { sequence.Add("start"); throw conflict; }, Stop, token);
+        }
         catch (CorePortConflictException error) when (ReferenceEquals(error, conflict)) { sequence.Add("failed"); }
         check(sequence.SequenceEqual(["start", "stop", "start", "stop", "start", "stop", "failed"]),
             "Three unsuccessful handoffs close all attempts and report the last startup error");
@@ -177,7 +181,10 @@ internal static class BrokerTransportChecks
         foreach (Exception failure in new Exception[] { new InvalidDataException(), new UnauthorizedAccessException(), new IOException(), new TimeoutException() })
         {
             sequence.Clear();
-            try { await BrokerPortHandoff.Start((_, _) => { sequence.Add("start"); throw failure; }, Stop, token); }
+            try
+            {
+                await BrokerPortHandoff.Start((_, _) => { sequence.Add("start"); throw failure; }, Stop, token);
+            }
             catch (Exception error) when (ReferenceEquals(error, failure)) { sequence.Add("failed"); }
             check(sequence.SequenceEqual(["start", "failed"]), "The handoff preserves " + failure.GetType().Name + " without a retry");
         }
@@ -228,12 +235,20 @@ internal static class BrokerTransportChecks
     }
     static bool Rejected(Action action)
     {
-        try { action(); return false; }
+        try
+        {
+            action();
+            return false;
+        }
         catch (Exception e) when (e is ArgumentException or InvalidDataException or InvalidOperationException or Win32Exception) { return true; }
     }
     static async Task<bool> Rejected(Func<Task> action)
     {
-        try { await action(); return false; }
+        try
+        {
+            await action();
+            return false;
+        }
         catch (Exception e) when (e is IOException or InvalidDataException or JsonException or ArgumentException) { return true; }
     }
     sealed class FragmentedStream(byte[] data) : MemoryStream(data)

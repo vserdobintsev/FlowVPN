@@ -19,7 +19,10 @@ internal static class ProfileValidationChecks
             && !snapshot.Settings.BaseRulesEnabled && snapshot.Settings.Sources.Count == 1,
             "Validation captures a complete independent settings/profile snapshot before asynchronous work");
         bool missing = false;
-        try { ProfileValidator.Capture(settings, "missing-profile"); }
+        try
+        {
+            ProfileValidator.Capture(settings, "missing-profile");
+        }
         catch (InvalidOperationException) { missing = true; }
         check(missing, "Validation rejects a profile that no longer exists");
 
@@ -35,7 +38,10 @@ internal static class ProfileValidationChecks
         var moduleSettings = new Settings { BaseRulesEnabled = false, Sources = [moduleSource], Profiles = [moduleProfile] };
         var moduleSnapshot = ProfileValidator.Capture(moduleSettings, moduleProfile.Id);
         bool guarded = false;
-        try { await BrokerPlanBuilder.Create(moduleSnapshot.Settings, moduleSnapshot.Profile); }
+        try
+        {
+            await BrokerPlanBuilder.Create(moduleSnapshot.Settings, moduleSnapshot.Profile);
+        }
         catch (InvalidOperationException) { guarded = true; }
         check(guarded, "Production plan creation still requires a started transport for a module-dependent source");
         var module = await ProfileValidator.BuildConfiguration(moduleSnapshot, uplink);
@@ -48,19 +54,34 @@ internal static class ProfileValidationChecks
         check(Directory.GetFiles(Store.Run).Order(StringComparer.Ordinal).SequenceEqual(before),
             "Concurrent stdin validation accepts independent configs without writing or deleting shared runtime files");
         bool rejected = false;
-        try { await CoreCli.Check(new JsonObject { ["outbounds"] = new JsonArray(new JsonObject { ["type"] = "flowvpn-invalid-outbound" }) }); }
+        try
+        {
+            await CoreCli.Check(new JsonObject { ["outbounds"] = new JsonArray(new JsonObject { ["type"] = "flowvpn-invalid-outbound" }) });
+        }
         catch (Exception) { rejected = true; }
         check(rejected, "Stdin validation propagates actual sing-box configuration rejection");
 
-        moduleSnapshot.Settings.Sources[0].Transport = moduleSource.Transport! with { Outline = new() { PrefixBase64 = "not base64" } };
+        moduleSnapshot.Settings.Sources[0].Transport = moduleSource.Transport! with
+        {
+            Outline = new()
+            {
+                PrefixBase64 = "not base64"
+            }
+        };
         rejected = false;
-        try { await ProfileValidator.BuildConfiguration(moduleSnapshot, uplink); }
+        try
+        {
+            await ProfileValidator.BuildConfiguration(moduleSnapshot, uplink);
+        }
         catch (InvalidDataException) { rejected = true; }
         check(rejected, "Validation-only transport descriptors never bypass typed module option validation");
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
         bool cancelled = false;
-        try { await CoreCli.Check(plain, cancellation.Token); }
+        try
+        {
+            await CoreCli.Check(plain, cancellation.Token);
+        }
         catch (OperationCanceledException) { cancelled = true; }
         check(cancelled, "A cancelled validation does not launch or complete a new core operation");
     }

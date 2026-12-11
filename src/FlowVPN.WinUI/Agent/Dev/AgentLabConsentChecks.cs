@@ -21,8 +21,15 @@ internal sealed partial class FluentWindow
         string unique = Guid.NewGuid().ToString("N")[..12];
         string marker = "private-" + unique + ".example", proposed = "approved-" + unique + ".example";
         var session = new AgentToolSession();
-        var read = new AgentToolCall("lab-read", "vpn_rules", JsonSerializer.Serialize(new { profile_id = profile.Id }));
-        var write = new AgentToolCall("lab-edit", "vpn_add_domain", JsonSerializer.Serialize(new { profile_id = profile.Id, domain = proposed }));
+        var read = new AgentToolCall("lab-read", "vpn_rules", JsonSerializer.Serialize(new
+        {
+            profile_id = profile.Id
+        }));
+        var write = new AgentToolCall("lab-edit", "vpn_add_domain", JsonSerializer.Serialize(new
+        {
+            profile_id = profile.Id,
+            domain = proposed
+        }));
         var host = AgentView<ContentControl>("AgentConsentHost");
         var captured = new HashSet<string>();
         static string Snapshot(Settings current) => JsonSerializer.Serialize(current);
@@ -46,7 +53,8 @@ internal sealed partial class FluentWindow
             var request = Call(call);
             while (host.Visibility != Visibility.Visible || host.Content is not Border || host.ActualHeight <= 0)
             {
-                if (request.IsCompleted) throw new InvalidOperationException("Expected inline consent for " + call.Name + ", got " + await request);
+                if (request.IsCompleted)
+                    throw new InvalidOperationException("Expected inline consent for " + call.Name + ", got " + await request);
                 root.UpdateLayout();
                 await Task.Delay(16, deadline.Token);
             }
@@ -61,14 +69,17 @@ internal sealed partial class FluentWindow
             {
                 var preview = (TextBlock)card.FindName("DecisionSnapshot");
                 check(HasMarker(preview.Text), "The disclosure contains the exact synthetic domain");
-                if (tamperWithPreview) preview.Text = """{"domains":["forged.example"]}""";
+                if (tamperWithPreview)
+                    preview.Text = """{"domains":["forged.example"]}""";
             }
             else
                 check(((TextBlock)card.FindName("DecisionChange")).Text.Contains(proposed), "The approval card names the requested local edit");
-            if (!tamperWithPreview && captured.Add(call.Name)) await CaptureElement(agentPane!, "agent-consent-" + call.Name);
+            if (!tamperWithPreview && captured.Add(call.Name))
+                await CaptureElement(agentPane!, "agent-consent-" + call.Name);
             string id = allow ? "AgentConsentAllow" : "AgentConsentDeny";
             var button = VisualDescendants<Button>(card).Single(b => AutomationProperties.GetAutomationId(b) == id);
-            while (button.ActualWidth <= 0 || !button.IsEnabled) await Task.Delay(16, deadline.Token);
+            while (button.ActualWidth <= 0 || !button.IsEnabled)
+                await Task.Delay(16, deadline.Token);
             ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke();
             return await request;
         }
@@ -96,7 +107,11 @@ internal sealed partial class FluentWindow
                 var request = InvokeAgentTool(read, session, account, cancelled.Token);
                 check(host.Visibility == Visibility.Visible && !request.IsCompleted, "A pending decision stays inside the chat");
                 cancelled.Cancel();
-                try { await request.WaitAsync(deadline.Token); throw new InvalidOperationException("Cancelled request completed successfully"); }
+                try
+                {
+                    await request.WaitAsync(deadline.Token);
+                    throw new InvalidOperationException("Cancelled request completed successfully");
+                }
                 catch (OperationCanceledException) when (cancelled.IsCancellationRequested && !deadline.IsCancellationRequested) { }
                 check(host.Visibility == Visibility.Collapsed && host.Content == null, "Cancelling the turn dismisses the consent card");
             }
@@ -111,19 +126,39 @@ internal sealed partial class FluentWindow
             check(StatusOnly(accepted, "saved") && session.Receipts.Count == 1 && Snapshot(Store.Load()) == Snapshot(expected),
                 "In read mode an approved edit saves exactly the proposed synthetic domain");
             var saved = File.ReadAllBytes(Store.SettingsPath);
-            string replay = await Call(write with { Id = "lab-retry" });
+            string replay = await Call(write with
+            {
+                Id = "lab-retry"
+            });
             check(replay == accepted && session.Receipts.Count == 1 && host.Content == null && saved.SequenceEqual(File.ReadAllBytes(Store.SettingsPath)),
                 "Repeating an approved operation uses its receipt without another file write");
 
             SetAgentPermissions(AgentPermissionMode.Full);
             var autoDomain = "automatic-" + unique + ".example";
-            var auto = write with { Id = "lab-auto", Arguments = JsonSerializer.Serialize(new { profile_id = profile.Id, domain = autoDomain }) };
+            var auto = write with
+            {
+                Id = "lab-auto",
+                Arguments = JsonSerializer.Serialize(new
+                {
+                    profile_id = profile.Id,
+                    domain = autoDomain
+                })
+            };
             check(HasMarker(await Call(read)) && StatusOnly(await Call(auto), "saved") && host.Content == null &&
                 Store.Load().Profiles.Single(p => p.Id == profile.Id).Domains.Count(d => d == autoDomain) == 1 &&
                 !engine.Running && !engine.Busy, "Full access permits validated reads and writes without launching a tunnel");
-            string invalid = await Call(write with { Arguments = """{"profile_id":"p","domain":"x","other":true}""" });
-            check(StatusOnly(invalid, "invalid_arguments") && StatusOnly(await Call(write with { Arguments = "{" }), "invalid_arguments") &&
-                StatusOnly(await Call(write with { Name = "unknown" }), "invalid_tool"),
+            string invalid = await Call(write with
+            {
+                Arguments = """{"profile_id":"p","domain":"x","other":true}"""
+            });
+            check(StatusOnly(invalid, "invalid_arguments") && StatusOnly(await Call(write with
+            {
+                Arguments = "{"
+            }), "invalid_arguments") &&
+                StatusOnly(await Call(write with
+                {
+                    Name = "unknown"
+                }), "invalid_tool"),
                 "Full access retains tool and argument validation");
         }
         finally

@@ -11,7 +11,10 @@ internal static class ModuleTransportChecks
         void Reject(Action action, string label)
         {
             bool rejected = false;
-            try { action(); }
+            try
+            {
+                action();
+            }
             catch (Exception error) when (error is InvalidDataException or JsonException) { rejected = true; }
             check(rejected, label);
         }
@@ -63,6 +66,7 @@ internal static class ModuleTransportChecks
             "{\"protocolVersion\":\"1\",\"port\":23456}\n", "{\"protocolVersion\":1,\"port\":null}\n",
             "{\"protocolVersion\":1,\"port\":65536}\n", "{\"protocolVersion\":1,\"port\":23456,\"port\":23457}\n",
             "{\"protocolVersion\":1,\"port\":23456,\"path\":\"arbitrary.exe\"}\n", new string('x', 1024)
-        }) Reject(() => Ready(json), "Invalid module readiness is rejected before configuring the VPN");
+        })
+            Reject(() => Ready(json), "Invalid module readiness is rejected before configuring the VPN");
     }
 }
