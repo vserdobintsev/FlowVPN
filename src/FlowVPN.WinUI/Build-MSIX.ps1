@@ -63,6 +63,12 @@ function Build-Configuration([string]$Name, [string[]]$Options = @()) {
 $variant = if ($Preview) { 'Preview' } else { 'Release' }
 $configuration = 'Msix' + $variant
 $generated = Join-Path $workspace ('work\msix-generated\' + $configuration + '\' + [guid]::NewGuid().ToString('N'))
+trap {
+    if ($generated -and [IO.Directory]::Exists($generated)) {
+        Write-Warning "MSIX staging files for this failed run were retained at $generated"
+    }
+    break
+}
 $output = Join-Path $workspace 'outputs\FlowVPN-MSIX'
 $manifestName = if ($Preview) { 'Package.Preview.appxmanifest' } else { 'Package.appxmanifest' }
 [xml]$manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot $manifestName)
