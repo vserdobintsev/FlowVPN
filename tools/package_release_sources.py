@@ -86,15 +86,21 @@ def licenses(previous, app, msix, output, temp, nuget_cache):
         copy_entry(app, bundle, LOCK, "NuGet/packages.lock.json")
         previous_packages = packages(json.loads(baseline.read("NuGet/packages.lock.json")))
         runtime = json.loads(msix.read("FlowVPN.runtimeconfig.json").decode("utf-8-sig"))
-        for framework in runtime["runtimeOptions"]["includedFrameworks"]:
-            # The self-contained framework license is also published as part of Microsoft's runtime.
-            if framework["name"] == "Microsoft.NETCore.App":
-                prefix = f"NuGet/microsoft.netcore.app.runtime.win-x64/{framework['version']}/"
-                retained = [n for n in baseline.namelist() if n.startswith(prefix)]
-                if not retained:
-                    raise ValueError("Refresh the runtime redistribution notices for the new .NET version")
-                for name in retained:
-                    copy_entry(baseline, bundle, name)
+        runtime_lock = json.loads(app.read("tools/dotnet-runtime.lock.json"))
+        frameworks = {f["name"]: f["version"] for f in runtime["runtimeOptions"]["includedFrameworks"]}
+        if frameworks != dict.fromkeys(runtime_lock["frameworks"], runtime_lock["version"]):
+            raise ValueError("Bundled runtime and redistribution notices must match")
+        for name, version in frameworks.items():
+            package = name.lower() + ".runtime.win-x64"
+            file = f"{package}.{version}.nupkg"
+            url = f"https://api.nuget.org/v3-flatcontainer/{package}/{version}/{file}"
+            cached = nuget_cache / package / version / file if nuget_cache else None
+            path = obtain(url, cached if cached and cached.is_file() else temp / file,
+                          runtime_lock["frameworks"][name]["packageSha256"])
+            with ZipFile(path) as archive:
+                for entry in archive.namelist():
+                    if entry.endswith(".nuspec") or NOTICE.fullmatch(PurePosixPath(entry).name):
+                        copy_entry(archive, bundle, entry, f"NuGet/{package}/{version}/{entry}")
         for (package, version), digest in packages(json.loads(app.read(LOCK))).items():
             if not re.fullmatch(r"[a-z0-9][a-z0-9.-]*", package) or not re.fullmatch(r"[a-zA-Z0-9.+-]+", version):
                 raise ValueError("Invalid locked NuGet identity")
