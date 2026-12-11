@@ -35,7 +35,7 @@ internal static class BrokerPlanBuilder
         DomainCoverage? coverage = null;
         if (plan.BaseEnabled)
         {
-            byte[] binary = await ReadBounded(RuleRepository.CachePath, GeoIpRules.MaxBinaryBytes, token).ConfigureAwait(false);
+            byte[] binary = await GeoIpPublication.ReadForPlan(token).ConfigureAwait(false);
             plan.IpCidrs = await GeoIpRules.Prepare(binary, token).ConfigureAwait(false);
 
             if (categories.Count > 0)

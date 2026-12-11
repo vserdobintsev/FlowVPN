@@ -109,6 +109,7 @@ internal static class GeoIpAdmissionChecks
                 await RuleRepository.ValidCache(RuleRepository.Metadata()!) &&
                 (await File.ReadAllBytesAsync(RuleRepository.CachePath)).SequenceEqual(feed.Binary),
                 "An interrupted candidate resumes at its exact offset, passes Git blob and decoder checks, and can be reused");
+            await CheckCrashRecovery(good, feed.Binary, prior, await File.ReadAllBytesAsync(RuleRepository.MetaPath), check);
         }
         finally
         {
@@ -120,5 +121,88 @@ internal static class GeoIpAdmissionChecks
             else
                 Store.Atomic(RuleRepository.MetaPath, original);
         }
+    }
+
+    static async Task CheckCrashRecovery(byte[] oldData, byte[] nextData, byte[] oldMetadata, byte[] nextMetadata,
+        Action<bool, string> check)
+    {
+        string? previousDirectory = Store.DataDirectory;
+        var sandbox = Directory.CreateTempSubdirectory("FlowVPN-GeoIP-recovery-");
+        try
+        {
+            Store.DataDirectory = sandbox.FullName;
+            Directory.CreateDirectory(Store.Rules);
+            Directory.CreateDirectory(Store.Run);
+            string payload = RuleRepository.CachePath, descriptor = RuleRepository.MetaPath;
+            string pending = payload + ".pending", backup = payload + ".previous";
+            string legacy = payload + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            string unrelated = Path.Combine(Store.Rules, "notes.bak");
+            File.WriteAllText(unrelated, "preserve");
+            var source = new VpnSource();
+            var profile = new VpnProfile { SourceId = source.Id };
+            var settings = new Settings { BaseRulesEnabled = true, BaseDomainCategory = "none", Sources = [source] };
+            string[] oldCidrs = await GeoIpRules.Prepare(oldData, default);
+            bool Clean() => Directory.GetFiles(Store.Rules).Length == 3 && File.Exists(unrelated);
+
+            // The first iteration emulates the release with UUID backups. Repeat twice
+            // with the current names to catch accumulation of abandoned generations.
+            foreach (string journal in new[] { legacy, pending, pending })
+            {
+                Store.Atomic(descriptor, oldMetadata);
+                Store.Atomic(payload, nextData);
+                Store.Atomic(journal == legacy ? journal + ".bak" : backup, oldData);
+                Store.Atomic(journal + ".json", nextMetadata);
+                var plan = await BrokerPlanBuilder.Create(settings, profile);
+                check(plan.IpCidrs.SequenceEqual(oldCidrs) && await BaseRulePreparation.ValidSavedRules(BaseDomainSelection.From(settings), default) &&
+                    File.ReadAllBytes(payload).SequenceEqual(oldData) && File.ReadAllBytes(descriptor).SequenceEqual(oldMetadata) && Clean(),
+                    "An offline broker plan recovers the committed GeoIP generation and cleans its " + (journal == legacy ? "legacy" : "fixed") + " journal");
+            }
+            Store.Atomic(payload, nextData);
+            Store.Atomic(backup, oldData);
+            Store.Atomic(pending + ".json", nextMetadata);
+            using (File.Open(descriptor, FileMode.Open, FileAccess.Read, FileShare.None))
+                check(!await BaseRulePreparation.ValidSavedRules(BaseDomainSelection.From(settings), default) && File.Exists(backup),
+                    "A locked GeoIP descriptor reports no available offline generation and preserves the recovery copy");
+            using (var cancelled = new CancellationTokenSource())
+            {
+                cancelled.Cancel();
+                bool stopped = false;
+                try { await BaseRulePreparation.ValidSavedRules(BaseDomainSelection.From(settings), cancelled.Token); }
+                catch (OperationCanceledException) { stopped = true; }
+                check(stopped && File.Exists(backup), "Cancellation during GeoIP recovery preserves its journal");
+            }
+            check((await GeoIpPublication.ReadForPlan(default)).SequenceEqual(oldData) && Clean(),
+                "Recovery retries after the metadata lock is released");
+            // The final descriptor already committed. A stale backup is cleanup, not a rollback.
+            Store.Atomic(descriptor, nextMetadata);
+            Store.Atomic(payload, nextData);
+            Store.Atomic(backup, oldData);
+            check((await GeoIpPublication.ReadForPlan(default)).SequenceEqual(nextData) && Clean(),
+                "Cleanup after a committed GeoIP refresh retains the new generation");
+
+            File.Delete(payload);
+            File.Delete(descriptor);
+            Store.Atomic(pending, nextData);
+            Store.Atomic(pending + ".json", nextMetadata);
+            check(await BaseRulePreparation.ValidSavedRules(BaseDomainSelection.From(settings), default) && File.ReadAllBytes(payload).SequenceEqual(nextData) && Clean(),
+                "An interrupted first installation can finish the verified candidate offline");
+            Store.Atomic(descriptor, oldMetadata);
+            Store.Atomic(backup, [0, 1, 2]);
+            bool rejected = false;
+            try { await BrokerPlanBuilder.Create(settings, profile); }
+            catch (InvalidDataException) { rejected = true; }
+            check(rejected && Clean(), "An unrelated backup or payload cannot enter a broker plan under the committed GeoIP hash");
+            Store.Atomic(descriptor, "{}"u8.ToArray());
+            rejected = false;
+            try { await BrokerPlanBuilder.Create(settings, profile); }
+            catch (InvalidDataException) { rejected = true; }
+            check(rejected && !await BaseRulePreparation.ValidSavedRules(BaseDomainSelection.From(settings), default),
+                "Unreadable GeoIP metadata cannot approve an offline connection");
+            var feed = new Feed(nextData) { Revision = new('f', 40) };
+            using var client = new HttpClient(feed);
+            check(await RuleRepository.Update(client) && (await GeoIpPublication.ReadForPlan(default)).SequenceEqual(nextData) && Clean(),
+                "A subsequent online refresh repairs an unavailable GeoIP generation without accumulating backups");
+        }
+        finally { Store.DataDirectory = previousDirectory; sandbox.Delete(recursive: true); }
     }
 }

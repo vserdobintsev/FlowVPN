@@ -184,6 +184,7 @@ public static class RuleRepository
     internal static async Task<bool> UpdateCore(HttpClient client, CancellationToken cancellationToken, IProgress<TransferProgress>? progress,
         int decodedLimit = GeoIpRules.MaxDecodedBytes)
     {
+        GeoIpPublication.Recover(cancellationToken);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromMinutes(15));
         var token = deadline.Token;
@@ -230,43 +231,8 @@ public static class RuleRepository
         };
         token.ThrowIfCancellationRequested();
         progress?.Report(new("IP-база", TransferStage.Applying));
-        Publish(data, next, token);
+        GeoIpPublication.Publish(data, next, token);
         return true;
-    }
-
-    static void Publish(byte[] data, JsonObject next, CancellationToken token)
-    {
-        string staged = CachePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        string backup = staged + ".bak";
-        string stagedMetadata = staged + ".json";
-        try
-        {
-            Store.Atomic(staged, data);
-            Store.WriteJson(stagedMetadata, next);
-            token.ThrowIfCancellationRequested();
-            bool replacing = File.Exists(CachePath);
-            if (replacing)
-                File.Replace(staged, CachePath, backup);
-            else
-                File.Move(staged, CachePath);
-            try
-            {
-                if (File.Exists(MetaPath))
-                    File.Replace(stagedMetadata, MetaPath, null);
-                else
-                    File.Move(stagedMetadata, MetaPath);
-            }
-            catch
-            {
-                if (replacing)
-                    File.Replace(backup, CachePath, null);
-                else
-                    File.Delete(CachePath);
-                throw;
-            }
-            File.Delete(backup);
-        }
-        finally { File.Delete(staged); File.Delete(stagedMetadata); }
     }
 }
 public sealed class VpnEngine : IDisposable

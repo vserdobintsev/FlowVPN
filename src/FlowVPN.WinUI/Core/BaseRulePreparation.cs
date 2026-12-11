@@ -6,10 +6,11 @@ internal static class BaseRulePreparation
     {
         try
         {
+            GeoIpPublication.Recover(token);
             return RuleRepository.Metadata() is { } metadata && await RuleRepository.ValidCache(metadata, token).ConfigureAwait(false)
                 && await DomainRepository.ValidSavedSelection(Store.Rules, selection.Categories, token).ConfigureAwait(false);
         }
-        catch (UnauthorizedAccessException) { return false; }
+        catch (Exception error) when (DomainRepository.CacheError(error)) { return false; }
     }
 
     public static async Task Ensure(Settings settings, CancellationToken token, IProgress<TransferProgress>? progress = null)
