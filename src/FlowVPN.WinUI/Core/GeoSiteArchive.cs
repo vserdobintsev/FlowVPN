@@ -13,7 +13,26 @@ public static class GeoSiteArchive
     {
         public void Dispose() => Stream.Dispose();
     }
-    public static string DataPath => Path.Combine(Store.Rules, "geosite.dat");
+    internal static int Slot(JsonObject? metadata) => metadata?["slot"]?.GetValue<int>() switch
+    {
+        null or 0 => 0,
+        1 => 1,
+        _ => throw new InvalidDataException("Некорректное поколение архива GeoSite.")
+    };
+    internal static string ArchivePath(string directory, int slot) => Path.Combine(directory, slot == 0 ? "geosite.dat" : "geosite-next.dat");
+    internal static string CatalogPath(string directory, int slot) => Path.Combine(directory, slot == 0 ? "domain-categories.json" : "domain-categories-next.json");
+    internal static JsonObject? Metadata(string directory)
+    {
+        try
+        {
+            using var file = new FileStream(Path.Combine(directory, "geosite-metadata.json"), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            return file.Length is > 0 and <= 16384 ? JsonNode.Parse(file, documentOptions: new JsonDocumentOptions { MaxDepth = 8 }) as JsonObject : null;
+        }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+        catch (JsonException) { return null; }
+    }
+    public static string DataPath => ArchivePath(Store.Rules, Slot(Metadata(Store.Rules)));
     public static Task Update(HttpClient client, bool force, CancellationToken cancellationToken = default, IProgress<TransferProgress>? progress = null) =>
         Update(client, force, Store.Rules, Path.Combine(Store.Data, "downloads"), cancellationToken, progress);
 
@@ -42,22 +61,22 @@ public static class GeoSiteArchive
     static async Task<VerifiedArchive?> UpdateArchive(HttpClient client, bool force, string rulesDirectory, string downloadsDirectory,
         bool needArchive, CancellationToken cancellationToken, IProgress<TransferProgress>? progress)
     {
-        string archivePath = Path.Combine(rulesDirectory, "geosite.dat");
         string metaPath = Path.Combine(rulesDirectory, "geosite-metadata.json");
-        string catalogPath = Path.Combine(rulesDirectory, "domain-categories.json");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromMinutes(15));
         var token = deadline.Token;
         progress?.Report(new("Доменная база", TransferStage.Verifying));
-        JsonObject? old = null;
-        try
+        var old = Metadata(rulesDirectory);
+        int activeSlot;
+        try { activeSlot = Slot(old); }
+        catch (Exception e) when (e is InvalidDataException or InvalidOperationException or FormatException)
         {
-            using var input = new FileStream(metaPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            if (input.Length <= 16384)
-                old = await JsonNode.ParseAsync(input, cancellationToken: token) as JsonObject;
+            // A damaged descriptor must not permanently prevent a clean online refresh.
+            old = null;
+            activeSlot = 0;
         }
-        catch (IOException) { }
-        catch (JsonException) { }
+        string archivePath = ArchivePath(rulesDirectory, activeSlot);
+        string catalogPath = CatalogPath(rulesDirectory, activeSlot);
         var cached = old == null ? null : await OpenVerified(archivePath, old["sha256"]?.ToString(), token).ConfigureAwait(false);
         string revision;
         try
@@ -80,17 +99,32 @@ public static class GeoSiteArchive
                 Store.WriteJson(metaPath, old);
                 return cached;
             }
+            var updated = await DownloadRevision(client, revision, old == null ? 0 : 1 - activeSlot,
+                rulesDirectory, downloadsDirectory, needArchive, cancellationToken, token, progress).ConfigureAwait(false);
+            cached?.Dispose();
+            return updated;
+        }
+        catch (Exception e) when (cached != null && needArchive && !force && !cancellationToken.IsCancellationRequested &&
+            e is HttpRequestException or DownloadInterruptedException or OperationCanceledException)
+        {
+            // An offline preparation may use the verified generation without marking it fresh.
+            return cached;
         }
         catch { cached?.Dispose(); throw; }
-        cached?.Dispose();
+    }
+
+    static async Task<VerifiedArchive?> DownloadRevision(HttpClient client, string revision, int nextSlot, string rulesDirectory,
+        string downloadsDirectory, bool needArchive, CancellationToken cancellationToken, CancellationToken token, IProgress<TransferProgress>? progress)
+    {
         string url = $"https://raw.githubusercontent.com/runetfreedom/russia-blocked-geosite/{revision}/geosite.dat";
         string checksum = Encoding.UTF8.GetString(await BoundedHttp.DownloadRule(client, url + ".sha256sum", 4096, token, progress, "Контрольная сумма доменной базы")).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
         if (!Regex.IsMatch(checksum, @"\A[a-fA-F0-9]{64}\z"))
             throw new InvalidDataException("Источник не вернул контрольную сумму GeoSite.");
-        GeoSiteData catalog;
+        string archivePath = ArchivePath(rulesDirectory, nextSlot), catalogPath = CatalogPath(rulesDirectory, nextSlot);
+        string metaPath = Path.Combine(rulesDirectory, "geosite-metadata.json");
         try
         {
-            catalog = await ResumableDownload.WithVerifiedFile(client, url, checksum, 128 * 1024 * 1024,
+            await ResumableDownload.WithVerifiedFile(client, url, checksum, 128 * 1024 * 1024,
                 downloadsDirectory, async (source, cancellation) =>
                 {
                     progress?.Report(new("Доменная база", TransferStage.Verifying));
@@ -106,15 +140,18 @@ public static class GeoSiteArchive
                     cancellation.ThrowIfCancellationRequested();
                     destination.PreparePlacement();
                     candidate.Commit(archivePath);
-                    return index;
+                    var metadata = new JsonObject { ["slot"] = nextSlot, ["revision"] = revision, ["url"] = url,
+                        ["sha256"] = checksum.ToUpperInvariant(), ["fetched"] = DateTimeOffset.UtcNow.ToString("O") };
+                    // Only this descriptor makes the staged archive and catalog visible. A
+                    // stopped or failed publication may leave at most one inactive slot.
+                    SaveCatalog(index, catalogPath, metaPath, metadata, null, cancellation);
+                    return true;
                 }, token, progress, "Доменная база", validateUri: BoundedHttp.PinResource(url)).ConfigureAwait(false);
         }
         catch (OperationCanceledException error) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new IOException("Истекло время загрузки доменной базы. Полученные данные сохранены; повторите попытку.", error);
+            throw new DownloadInterruptedException("Истекло время загрузки доменной базы. Полученные данные сохранены. Повторите попытку.", error);
         }
-        var metadata = new JsonObject { ["revision"] = revision, ["url"] = url, ["sha256"] = checksum.ToUpperInvariant(), ["fetched"] = DateTimeOffset.UtcNow.ToString("O") };
-        SaveCatalog(catalog, catalogPath, metaPath, metadata, null);
         if (!needArchive)
             return null;
         return await OpenVerified(archivePath, checksum, token).ConfigureAwait(false) ??
@@ -127,7 +164,7 @@ public static class GeoSiteArchive
         return index.Categories.Contains("ru-blocked") ? index : throw new InvalidDataException("В каталоге GeoSite отсутствует базовая категория.");
     }, token);
 
-    static void SaveCatalog(GeoSiteData catalog, string catalogPath, string metaPath, JsonObject metadata, string? previousHash)
+    static void SaveCatalog(GeoSiteData catalog, string catalogPath, string metaPath, JsonObject metadata, string? previousHash, CancellationToken token)
     {
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(catalog.Categories, Store.JsonOptions);
         string hash = Convert.ToHexString(SHA256.HashData(bytes));
@@ -135,6 +172,7 @@ public static class GeoSiteArchive
             Store.Atomic(catalogPath, bytes);
         metadata["categories"] = catalog.Categories.Count;
         metadata["catalogSha256"] = hash;
+        token.ThrowIfCancellationRequested();
         Store.WriteJson(metaPath, metadata);
     }
 
@@ -178,6 +216,6 @@ public static class GeoSiteArchive
         // A missing catalog or a pre-hash installation only needs the verified local archive.
         var index = await ReadCatalog(source, token);
         token.ThrowIfCancellationRequested();
-        SaveCatalog(index, catalogPath, metaPath, metadata, savedHash);
+        SaveCatalog(index, catalogPath, metaPath, metadata, savedHash, token);
     }
 }

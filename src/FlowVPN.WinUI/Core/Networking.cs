@@ -180,7 +180,7 @@ public static class RuleRepository
         int decodedLimit = GeoIpRules.MaxDecodedBytes)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(TimeSpan.FromSeconds(45));
+        deadline.CancelAfter(TimeSpan.FromMinutes(15));
         var token = deadline.Token;
         if (!client.DefaultRequestHeaders.UserAgent.Any())
             client.DefaultRequestHeaders.UserAgent.ParseAdd(BoundedHttp.UserAgent);
@@ -199,7 +199,18 @@ public static class RuleRepository
             return false;
         }
         string url = $"https://raw.githubusercontent.com/runetfreedom/russia-blocked-geoip/{revision}/srs/ru-blocked.srs";
-        var data = await BoundedHttp.DownloadRule(client, url, GeoIpRules.MaxBinaryBytes, token, progress, "IP-база");
+        // The publisher provides detached SHA-256 for its DAT exports, but not for SRS.
+        // Bind resumed bytes to the SRS blob in the immutable Git tree before admission.
+        string treeUrl = $"https://api.github.com/repos/runetfreedom/russia-blocked-geoip/git/trees/{revision}:srs";
+        var listing = JsonNode.Parse(await BoundedHttp.DownloadRule(client, treeUrl, 1024 * 1024, token, progress, "Идентификатор IP-базы"));
+        if (listing?["truncated"]?.GetValue<bool>() != false || listing["tree"] is not JsonArray tree)
+            throw new InvalidDataException("GitHub не вернул полное дерево IP-базы.");
+        var blobs = tree.OfType<JsonObject>().Where(e => e["path"]?.GetValue<string>() == "ru-blocked.srs").Take(2).ToArray();
+        if (blobs.Length != 1 || blobs[0]["type"]?.GetValue<string>() != "blob" || blobs[0]["mode"]?.GetValue<string>() != "100644" ||
+            blobs[0]["size"] is not JsonValue size || !size.TryGetValue<int>(out int length) || length is <= 0 or > GeoIpRules.MaxBinaryBytes ||
+            blobs[0]["sha"]?.GetValue<string>() is not { Length: 40 } blobId || !blobId.All(Uri.IsHexDigit))
+            throw new InvalidDataException("Не удалось проверить идентификатор IP-базы.");
+        var data = await ResumableDownload.GitBlob(client, url, blobId, length, Path.Combine(Store.Data, "downloads"), token, progress).ConfigureAwait(false);
         progress?.Report(new("IP-база", TransferStage.Verifying));
         _ = await GeoIpRules.Prepare(data, token, decodedLimit).ConfigureAwait(false);
         var next = new JsonObject

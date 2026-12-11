@@ -11,6 +11,8 @@ internal static class GeoIpAdmissionChecks
     {
         public string Revision { get; set; } = new('a', 40);
         public byte[] Binary { get; set; } = binary;
+        public bool InterruptNext { get; set; }
+        public long? LastOffset { get; private set; }
         public int Downloads
         {
             get; private set;
@@ -20,12 +22,34 @@ internal static class GeoIpAdmissionChecks
         {
             token.ThrowIfCancellationRequested();
             var response = new HttpResponseMessage(HttpStatusCode.OK);
-            if (request.RequestUri?.Host == "api.github.com")
+            if (request.RequestUri?.AbsolutePath.Contains("/git/trees/", StringComparison.Ordinal) == true)
+            {
+                using var blob = IncrementalHash.CreateHash(HashAlgorithmName.SHA1);
+                blob.AppendData(Encoding.ASCII.GetBytes(FormattableString.Invariant($"blob {Binary.Length}\0")));
+                blob.AppendData(Binary);
+                string id = Convert.ToHexString(blob.GetHashAndReset()).ToLowerInvariant();
+                response.Content = new StringContent(new JsonObject { ["truncated"] = false, ["tree"] = new JsonArray(
+                    new JsonObject { ["path"] = "ru-blocked.srs", ["type"] = "blob", ["mode"] = "100644", ["sha"] = id, ["size"] = Binary.Length }) }.ToJsonString());
+            }
+            else if (request.RequestUri?.Host == "api.github.com")
                 response.Content = new StringContent(new JsonObject { ["sha"] = Revision }.ToJsonString(), Encoding.UTF8, "application/json");
             else if (request.RequestUri?.AbsolutePath.EndsWith("/srs/ru-blocked.srs", StringComparison.Ordinal) == true)
             {
                 Downloads++;
-                response.Content = new ByteArrayContent(Binary);
+                LastOffset = request.Headers.Range?.Ranges.Single().From;
+                if (InterruptNext)
+                {
+                    InterruptNext = false;
+                    response.Content = new ByteArrayContent(Binary[..(Binary.Length / 2)]);
+                    response.Content.Headers.ContentLength = Binary.Length;
+                }
+                else if (LastOffset is long start)
+                {
+                    response.StatusCode = HttpStatusCode.PartialContent;
+                    response.Content = new ByteArrayContent(Binary[(int)start..]);
+                    response.Content.Headers.ContentRange = new(start, Binary.Length - 1, Binary.Length);
+                }
+                else response.Content = new ByteArrayContent(Binary);
             }
             else
                 throw new InvalidOperationException("Unexpected GeoIP fixture request");
@@ -80,10 +104,11 @@ internal static class GeoIpAdmissionChecks
             check(blocked && (await File.ReadAllBytesAsync(RuleRepository.CachePath)).SequenceEqual(good) &&
                 (await File.ReadAllBytesAsync(RuleRepository.MetaPath)).SequenceEqual(prior),
                 "Failure to publish GeoIP metadata restores the working rule bytes");
-            check(await RuleRepository.Update(client) && RuleRepository.Metadata()?["revision"]?.ToString() == feed.Revision &&
+            feed.InterruptNext = true;
+            check(await RuleRepository.Update(client) && feed.LastOffset == feed.Binary.Length / 2 && RuleRepository.Metadata()?["revision"]?.ToString() == feed.Revision &&
                 await RuleRepository.ValidCache(RuleRepository.Metadata()!) &&
                 (await File.ReadAllBytesAsync(RuleRepository.CachePath)).SequenceEqual(feed.Binary),
-                "A candidate within the normal limits is published and can be reused");
+                "An interrupted candidate resumes at its exact offset, passes Git blob and decoder checks, and can be reused");
         }
         finally
         {

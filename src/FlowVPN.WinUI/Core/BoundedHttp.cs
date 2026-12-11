@@ -95,7 +95,15 @@ internal static class BoundedHttp
         return buffer.ToArray();
     }
 
-    public static Task<byte[]> DownloadRule(HttpClient client, string url, int maxBytes, CancellationToken token,
-        IProgress<TransferProgress>? progress, string item) =>
-        Download(client, url, maxBytes, token, progress, item, PinResource(url));
+    public static async Task<byte[]> DownloadRule(HttpClient client, string url, int maxBytes, CancellationToken token,
+        IProgress<TransferProgress>? progress, string item)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(45));
+        try { return await Download(client, url, maxBytes, deadline.Token, progress, item, PinResource(url)).ConfigureAwait(false); }
+        catch (OperationCanceledException error) when (!token.IsCancellationRequested)
+        {
+            throw new DownloadInterruptedException("Источник базы не ответил вовремя. Повторите загрузку.", error);
+        }
+    }
 }

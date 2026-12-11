@@ -33,7 +33,6 @@ public static class DomainCategories
         _ => DomainCategoryGroup.SitesAndOther
     };
 
-    static string CatalogPath => Path.Combine(Store.Rules, "domain-categories.json");
     public static DomainCategory Describe(string id) => id switch
     {
         "ru-blocked" => new(id, "Рекомендуемый список блокировок", "Домены из объединённого списка RunetFreedom. Вариант по умолчанию."),
@@ -52,14 +51,29 @@ public static class DomainCategories
         "ru-available-only-inside" => new(id, "Доступные только из России", "Зарубежный VPN может мешать доступу к этим сайтам."),
         _ => new(id, id, "Категория, опубликованная RunetFreedom. Её домены направляются через VPN.")
     };
-    public static IReadOnlyList<DomainCategory> Read() => Read(CatalogPath);
-    internal static IReadOnlyList<DomainCategory> Read(string path)
+    public static IReadOnlyList<DomainCategory> Read() => ReadPublished(Store.Rules);
+    internal static IReadOnlyList<DomainCategory> ReadPublished(string directory)
+    {
+        try
+        {
+            var metadata = GeoSiteArchive.Metadata(directory) ?? throw new InvalidDataException();
+            return Read(GeoSiteArchive.CatalogPath(directory, GeoSiteArchive.Slot(metadata)), metadata["catalogSha256"]?.GetValue<string>());
+        }
+        catch (Exception e) when (DomainRepository.CacheError(e)) { return [Describe("ru-blocked"), Describe("ru-blocked-all")]; }
+    }
+    internal static IReadOnlyList<DomainCategory> Read(string path, string? expectedHash = null)
     {
         try
         {
             using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (file.Length is 0 or > MaximumCatalogBytes)
                 throw new InvalidDataException();
+            if (expectedHash != null)
+            {
+                if (!Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file)).Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException();
+                file.Position = 0;
+            }
             using var json = JsonDocument.Parse(file, new JsonDocumentOptions { MaxDepth = 2 });
             var items = json.RootElement;
             if (items.ValueKind != JsonValueKind.Array || items.GetArrayLength() is 0 or > 20000)

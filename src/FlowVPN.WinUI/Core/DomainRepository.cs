@@ -139,7 +139,7 @@ public static class DomainRepository
             // Freshness belongs to the checked source archive. A reusable prepared selection
             // can be much older and must not be rewritten just to advance its timestamp.
             if (!MatchesSelection(prepared, categories) || !File.Exists(PayloadPath(directory, categories, Slot(prepared))) ||
-                !File.Exists(Path.Combine(directory, "geosite.dat")) || !Regex.IsMatch(sourceHash, @"\A[a-fA-F0-9]{64}\z")
+                !File.Exists(GeoSiteArchive.ArchivePath(directory, GeoSiteArchive.Slot(archive))) || !Regex.IsMatch(sourceHash, @"\A[a-fA-F0-9]{64}\z")
                 || !sourceHash.Equals(prepared?["sourceSha256"]?.GetValue<string>(), StringComparison.OrdinalIgnoreCase)
                 || !DateTimeOffset.TryParse(archive?["fetched"]?.ToString(), out var at))
                 return true;

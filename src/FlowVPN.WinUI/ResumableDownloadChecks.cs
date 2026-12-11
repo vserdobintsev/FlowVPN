@@ -206,7 +206,7 @@ internal static class ResumableDownloadChecks
             string bounded = Path.Combine(directory.FullName, "bounded");
             Directory.CreateDirectory(bounded);
             for (int index = 0; index < 14; index++)
-                File.WriteAllBytes(Path.Combine(bounded, index + ".part"), [1]);
+                File.WriteAllBytes(Path.Combine(bounded, index.ToString("x64") + ".part"), [1]);
             using (var client = new HttpClient(new Handler(_ => Response(bytes, 100))))
                 await Download(client, "bounded");
             check(Directory.GetFiles(bounded, "*.part").Length == 7, "Cache pruning leaves seven previous partials and reserves one slot for the active download");
@@ -324,6 +324,10 @@ internal static class ResumableDownloadChecks
             using var client = Source(expected, payload);
             await GeoSiteArchive.Update(client, true, rules, parts, token, progress);
         }
+        Directory.CreateDirectory(rules);
+        File.WriteAllText(catalog, """["orphan"]""");
+        check(!DomainCategories.ReadPublished(rules).Any(c => c.Id == "orphan"),
+            "An incomplete first publication cannot expose a catalog without its committed descriptor");
         await Update(original, original);
         byte[] originalMetadata = File.ReadAllBytes(metadata), originalCatalog = File.ReadAllBytes(catalog);
         bool PreviousIntact() => File.ReadAllBytes(archive).SequenceEqual(original) && File.ReadAllBytes(metadata).SequenceEqual(originalMetadata)
@@ -358,7 +362,7 @@ internal static class ResumableDownloadChecks
                 "Cancellation before publication preserves the old cache and the complete verified partial");
         }
         int requests = bodyRequests;
-        using (var reader = File.OpenRead(archive))
+        using (var reader = File.OpenRead(metadata))
         {
             bool locked = false;
             try
@@ -366,9 +370,16 @@ internal static class ResumableDownloadChecks
                 await Update(replacement, null);
             }
             catch (IOException) { locked = true; }
-            check(locked && bodyRequests == requests && PreviousIntact(), "A locked archive fails locally without repeating HTTP or losing the verified partial");
+            check(locked && bodyRequests == requests && PreviousIntact(), "A locked descriptor preserves the previous archive and catalog and the complete verified partial");
+            using var offlineSource = new HttpClient(new Handler(_ => throw new HttpRequestException("Offline publication fixture")));
+            using var previous = await GeoSiteArchive.OpenUpdated(offlineSource, false, rules, parts, default, null);
+            check(previous.Sha256 == Convert.ToHexString(SHA256.HashData(original)), "Offline preparation after a failed publication opens the previous verified generation");
         }
-        await Update(replacement, null);
+        using (File.OpenRead(archive))
+            await Update(replacement, null);
+        var committedSlot = GeoSiteArchive.Slot(GeoSiteArchive.Metadata(rules));
+        archive = GeoSiteArchive.ArchivePath(rules, committedSlot);
+        catalog = GeoSiteArchive.CatalogPath(rules, committedSlot);
         check(bodyRequests == requests && File.ReadAllBytes(archive).SequenceEqual(replacement) && File.ReadAllText(catalog).Contains("sample")
             && File.ReadAllText(metadata).Contains(Convert.ToHexString(SHA256.HashData(replacement))),
             "Retry publishes the complete verified partial, its catalog and matching checksum without fetching the archive again");
@@ -419,5 +430,23 @@ internal static class ResumableDownloadChecks
         File.WriteAllText(catalog, "[123]");
         check(DomainCategories.Read(catalog).Select(c => c.Id).SequenceEqual(["ru-blocked", "ru-blocked-all"]),
             "A malformed picker catalog displays the two fallback entries until refresh");
+        var stale = GeoSiteArchive.Metadata(rules)!;
+        stale["fetched"] = DateTimeOffset.UtcNow.AddDays(-3).ToString("O");
+        Store.WriteJson(metadata, stale);
+        using var offlineRevision = new HttpClient(new Handler(_ => throw new HttpRequestException("Offline revision check")));
+        using (var saved = await GeoSiteArchive.OpenUpdated(offlineRevision, false, rules, parts, default, null))
+            check(saved.Sha256 == Convert.ToHexString(SHA256.HashData(replacement)) &&
+                GeoSiteArchive.Metadata(rules)!["fetched"]!.ToString() == stale["fetched"]!.ToString(),
+                "An offline preparation uses the verified stale generation without marking it fresh");
+        bool forcedFailed = false;
+        try { await GeoSiteArchive.Update(offlineRevision, true, rules, parts, default); }
+        catch (HttpRequestException) { forcedFailed = true; }
+        check(forcedFailed, "An explicit freshness check still reports the offline failure");
+        revision++;
+        await Update(original, original);
+        int revertedSlot = GeoSiteArchive.Slot(GeoSiteArchive.Metadata(rules));
+        check(revertedSlot == 1 - committedSlot && File.ReadAllBytes(GeoSiteArchive.ArchivePath(rules, revertedSlot)).SequenceEqual(original)
+            && !File.ReadAllText(GeoSiteArchive.CatalogPath(rules, revertedSlot)).Contains("sample"),
+            "A subsequent refresh reuses the inactive slot and publishes the matching catalog");
     }
 }

@@ -397,10 +397,28 @@ try {
     if (Test-Path -LiteralPath $rules -PathType Container) {
         Add-CachePair 'ru-blocked.srs' 'metadata.json' 16MB $baseEnabled
         Add-SelectedDomainCache $domainSelection $baseEnabled
-        Add-CachePair 'geosite.dat' 'geosite-metadata.json' 128MB $false
+        $archiveName = 'geosite.dat'
+        $catalogName = 'domain-categories.json'
+        $archiveMetadata = Join-Path $rules 'geosite-metadata.json'
+        $descriptorHash = $null
+        if (Test-Path -LiteralPath $archiveMetadata -PathType Leaf) {
+            $descriptorBytes = Read-Limited $archiveMetadata 64KB
+            $descriptorHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($descriptorBytes))
+            $descriptor = Parse-Json $descriptorBytes
+            if ($descriptor.AsObject().ContainsKey('slot')) {
+                Require-Kind $descriptor['slot'] 'Number'
+                if ($descriptor['slot'].ToString() -cnotin @('0', '1')) { throw 'Invalid GeoSite generation.' }
+                if ($descriptor['slot'].ToString() -ceq '1') {
+                    $archiveName = 'geosite-next.dat'
+                    $catalogName = 'domain-categories-next.json'
+                }
+            }
+        }
+        Add-CachePair $archiveName 'geosite-metadata.json' 128MB $false
+        if ($plan.ContainsKey('geosite-metadata.json') -and $descriptorHash -cne $plan['geosite-metadata.json'].Hash) { throw 'GeoSite generation changed during validation.' }
         # Only effective prepared rules are required. Other combinations can be rebuilt from the validated archive.
-        $catalogPath = Join-Path $rules 'domain-categories.json'
-        if ($plan.ContainsKey('geosite.dat') -and (Test-Path -LiteralPath $catalogPath -PathType Leaf)) {
+        $catalogPath = Join-Path $rules $catalogName
+        if ($plan.ContainsKey($archiveName) -and (Test-Path -LiteralPath $catalogPath -PathType Leaf)) {
             $catalogBytes = Read-Limited $catalogPath 8MB
             $catalog = Parse-Json $catalogBytes
             Require-Kind $catalog 'Array'
@@ -414,7 +432,9 @@ try {
             $meta = Parse-Json $metaBytes
             if ($null -eq $meta['categories'] -or $meta['categories'].ToString() -cne $ids.Count.ToString()) { throw 'Domain category catalogue does not match its metadata.' }
             if ($baseEnabled) { foreach ($id in $domainSelection.Categories) { if (!$ids.Contains($id)) { throw 'A selected domain category is missing from the catalogue.' } } }
-            Add-CacheFile 'domain-categories.json' 8MB ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($catalogBytes)))
+            $catalogHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($catalogBytes))
+            if ($null -ne $meta['catalogSha256'] -and $meta['catalogSha256'].ToString() -ine $catalogHash) { throw 'Domain category catalogue digest mismatch.' }
+            Add-CacheFile $catalogName 8MB $catalogHash
         }
     } elseif ($baseEnabled) { throw 'The active base requires a validated GeoIP cache and selected domain category.' }
 

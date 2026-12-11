@@ -7,11 +7,12 @@ namespace FlowVPN;
 
 internal sealed class DownloadInterruptedException(string message, Exception inner) : IOException(message, inner);
 
-// Only hash-pinned artifacts use this cache. Unverified bytes never become installed files.
+// Partial bytes are tied to an immutable artifact identity and verified before publication.
 internal static class ResumableDownload
 {
     const long CacheLimit = 256L * 1024 * 1024;
     const int CacheSlots = 8;
+    enum Artifact { Sha256, GitBlob, Package }
     static readonly object cacheLock = new();
     static readonly Dictionary<string, Dictionary<string, long>> reservations = new(StringComparer.OrdinalIgnoreCase);
     static TaskCompletionSource spaceAvailable = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -27,20 +28,48 @@ internal static class ResumableDownload
         }, token, progress, item, exactBytes, validateUri);
 
     // The consumer runs while the hash-checked partial and its directory chain are still pinned.
-    internal static async Task<T> WithVerifiedFile<T>(HttpClient client, string url, string sha256, int maxBytes,
+    internal static Task<T> WithVerifiedFile<T>(HttpClient client, string url, string sha256, int maxBytes,
         string cacheDirectory, Func<Stream, CancellationToken, Task<T>> consume, CancellationToken token,
-        IProgress<TransferProgress>? progress = null, string item = "Файл", long? exactBytes = null, Action<Uri>? validateUri = null)
+        IProgress<TransferProgress>? progress = null, string item = "Файл", long? exactBytes = null, Action<Uri>? validateUri = null) =>
+        Transfer(client, url, sha256, maxBytes, cacheDirectory, consume, token, progress, item, exactBytes, validateUri);
+
+    // The SRS publisher supplies a Git blob ID and size in the tree at the pinned commit.
+    internal static Task<byte[]> GitBlob(HttpClient client, string url, string blobId, int length, string cacheDirectory,
+        CancellationToken token, IProgress<TransferProgress>? progress) =>
+        Transfer(client, url, blobId, GeoIpRules.MaxBinaryBytes, cacheDirectory, async (source, cancellation) =>
+        {
+            byte[] data = GC.AllocateUninitializedArray<byte>(length);
+            await source.ReadExactlyAsync(data, cancellation).ConfigureAwait(false);
+            return data;
+        }, token, progress, "IP-база", length, BoundedHttp.PinResource(url), Artifact.GitBlob);
+
+    internal static Task<string> Package(HttpClient client, UpdateRelease release, string directory,
+        CancellationToken token, IProgress<TransferProgress>? progress) =>
+        Transfer(client, release.PackageUrl, release.Sha256, checked((int)UpdateProtocol.MaxPackageBytes), directory,
+            (source, cancellation) =>
+            {
+                UpdateProtocol.ValidateManifest(source, release);
+                cancellation.ThrowIfCancellationRequested();
+                return Task.FromResult(Path.Combine(directory, release.Sha256.ToUpperInvariant() + ".msix"));
+            }, token, progress, "Обновление FlowVPN", release.SizeBytes, null, Artifact.Package);
+
+    static async Task<T> Transfer<T>(HttpClient client, string url, string digest, int maxBytes,
+        string cacheDirectory, Func<Stream, CancellationToken, Task<T>> consume, CancellationToken token,
+        IProgress<TransferProgress>? progress, string item, long? exactBytes, Action<Uri>? validateUri,
+        Artifact artifact = Artifact.Sha256)
     {
+        bool package = artifact == Artifact.Package;
+        bool gitBlob = artifact == Artifact.GitBlob;
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
-        if (maxBytes > 128 * 1024 * 1024 || exactBytes is <= 0 || exactBytes > maxBytes ||
-            sha256.Length != 64 || !sha256.All(Uri.IsHexDigit))
+        if (maxBytes > (package ? UpdateProtocol.MaxPackageBytes : 128 * 1024 * 1024) || exactBytes is <= 0 || exactBytes > maxBytes ||
+            digest.Length != (gitBlob ? 40 : 64) || !digest.All(Uri.IsHexDigit))
             throw new InvalidDataException("Некорректные ограничения загрузки.");
         var original = BoundedHttp.Https(url);
         validateUri?.Invoke(original);
         cacheDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(cacheDirectory));
         using var directory = ModuleFiles.Open(cacheDirectory, true);
-        string name = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(url + "\n" + sha256.ToUpperInvariant()))) + ".part";
-        await Reserve(directory, cacheDirectory, name, exactBytes ?? maxBytes, token).ConfigureAwait(false);
+        string name = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(url + "\n" + digest.ToUpperInvariant()))) + ".part";
+        await Reserve(directory, cacheDirectory, name, exactBytes ?? maxBytes, package ? UpdateProtocol.MaxPackageBytes : CacheLimit, token).ConfigureAwait(false);
         try
         {
             using var handle = ModuleFiles.OpenChecked(Path.Combine(cacheDirectory, name), false, deleteAccess: true, resume: true);
@@ -52,7 +81,7 @@ internal static class ResumableDownload
             try
             {
                 // A previous attempt may have received all bytes immediately before cancellation.
-                bool complete = file.Length > 0 && await Valid(file, sha256, exactBytes, deadline.Token).ConfigureAwait(false);
+                bool complete = file.Length > 0 && await Valid(file, digest, exactBytes, gitBlob, deadline.Token).ConfigureAwait(false);
                 for (int attempt = 0; !complete; attempt++)
                 {
                     try
@@ -62,7 +91,7 @@ internal static class ResumableDownload
                         while (!await Receive(client, url, file, maxBytes, exactBytes, validateUri, progress, item, deadline.Token).ConfigureAwait(false))
                             deadline.Token.ThrowIfCancellationRequested();
                         progress?.Report(new(item, TransferStage.Verifying, file.Length, file.Length));
-                        if (!await Valid(file, sha256, exactBytes, deadline.Token).ConfigureAwait(false))
+                        if (!await Valid(file, digest, exactBytes, gitBlob, deadline.Token).ConfigureAwait(false))
                         {
                             file.SetLength(0);
                             throw new InvalidDataException("Контрольная сумма загрузки не совпала. Повторите загрузку.");
@@ -81,7 +110,15 @@ internal static class ResumableDownload
                 deadline.Token.ThrowIfCancellationRequested();
                 file.Position = 0;
                 var result = await consume(file, deadline.Token).ConfigureAwait(false);
-                ModuleFiles.MarkDeleted(file.SafeFileHandle);
+                if (package)
+                {
+                    file.Flush(true);
+                    deadline.Token.ThrowIfCancellationRequested();
+                    directory.PreparePlacement();
+                    ModuleFiles.Rename(file.SafeFileHandle, digest.ToUpperInvariant() + ".msix");
+                }
+                else
+                    ModuleFiles.MarkDeleted(file.SafeFileHandle);
                 return result;
             }
             catch (OperationCanceledException error) when (!token.IsCancellationRequested)
@@ -100,6 +137,8 @@ internal static class ResumableDownload
         Action<Uri>? validateUri, IProgress<TransferProgress>? progress, string item, CancellationToken token)
     {
         long offset = file.Length;
+        TimeSpan inactivity = client.Timeout > TimeSpan.Zero && client.Timeout < TimeSpan.FromSeconds(45)
+            ? client.Timeout : TimeSpan.FromSeconds(45);
         var uri = BoundedHttp.Https(url);
         HttpResponseMessage? response = null;
         try
@@ -113,7 +152,7 @@ internal static class ResumableDownload
                 if (offset > 0)
                     request.Headers.Range = new RangeHeaderValue(offset, null);
                 using var headerTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-                headerTimeout.CancelAfter(TimeSpan.FromSeconds(45));
+                headerTimeout.CancelAfter(inactivity);
                 response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, headerTimeout.Token).ConfigureAwait(false);
                 if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location)
                 {
@@ -162,7 +201,7 @@ internal static class ResumableDownload
             using var idle = CancellationTokenSource.CreateLinkedTokenSource(token);
             while (true)
             {
-                idle.CancelAfter(TimeSpan.FromSeconds(45));
+                idle.CancelAfter(inactivity);
                 int read = await input.ReadAsync(buffer, idle.Token).ConfigureAwait(false);
                 idle.CancelAfter(Timeout.InfiniteTimeSpan);
                 if (read == 0)
@@ -183,16 +222,24 @@ internal static class ResumableDownload
         }
         finally { response?.Dispose(); }
     }
-    static async Task<bool> Valid(FileStream file, string sha256, long? exactBytes, CancellationToken token)
+    static async Task<bool> Valid(FileStream file, string digest, long? exactBytes, bool gitBlob, CancellationToken token)
     {
         if (exactBytes != null && file.Length != exactBytes)
             return false;
         file.Position = 0;
-        return Convert.ToHexString(await SHA256.HashDataAsync(file, token).ConfigureAwait(false)).Equals(sha256, StringComparison.OrdinalIgnoreCase);
+        if (!gitBlob)
+            return Convert.ToHexString(await SHA256.HashDataAsync(file, token).ConfigureAwait(false)).Equals(digest, StringComparison.OrdinalIgnoreCase);
+        using var git = IncrementalHash.CreateHash(HashAlgorithmName.SHA1);
+        git.AppendData(Encoding.ASCII.GetBytes(FormattableString.Invariant($"blob {file.Length}\0")));
+        byte[] buffer = new byte[65536];
+        int read;
+        while ((read = await file.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
+            git.AppendData(buffer.AsSpan(0, read));
+        return Convert.ToHexString(git.GetHashAndReset()).Equals(digest, StringComparison.OrdinalIgnoreCase);
     }
     // Reserve the full possible size before writing. Only quota bookkeeping and
     // eviction are serialized; downloads and their consumers run independently.
-    static async Task Reserve(ModuleFiles directory, string path, string name, long maximum, CancellationToken token)
+    static async Task Reserve(ModuleFiles directory, string path, string name, long maximum, long limit, CancellationToken token)
     {
         while (true)
         {
@@ -203,9 +250,9 @@ internal static class ResumableDownload
                 if (!reservations.TryGetValue(path, out var active))
                     active = new(StringComparer.OrdinalIgnoreCase);
                 long reserved = active.Values.Sum() + maximum;
-                if (!active.ContainsKey(name) && active.Count < CacheSlots && reserved <= CacheLimit)
+                if (!active.ContainsKey(name) && active.Count < CacheSlots && reserved <= limit)
                 {
-                    Prune(directory, path, name, active, CacheLimit - reserved, CacheSlots - active.Count - 1);
+                    Prune(directory, path, name, active, limit - reserved, CacheSlots - active.Count - 1);
                     active.Add(name, maximum);
                     reservations[path] = active;
                     return;
@@ -234,7 +281,8 @@ internal static class ResumableDownload
         var oldest = DateTime.UtcNow.AddDays(-7);
         foreach (var entry in new DirectoryInfo(path).EnumerateFiles("*.part").OrderByDescending(f => f.LastWriteTimeUtc))
         {
-            if (active.ContainsKey(entry.Name))
+            if (entry.Name.Length != 69 || !entry.Name[..64].All(Uri.IsHexDigit) || active.ContainsKey(entry.Name) ||
+                entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
                 continue;
             if (entry.Name.Equals(keep, StringComparison.OrdinalIgnoreCase))
             {
