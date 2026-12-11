@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory)][string]$PackagePath,
     [ValidateSet('Release','Preview')][string]$ExpectedMode = 'Release',
     [version]$ExpectedVersion,
-    [switch]$AllowUnsigned
+    [switch]$AllowUnsigned,
+    [string]$CoreLock = (Join-Path $PSScriptRoot '..\engine.lock.json')
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -101,14 +102,7 @@ try {
     if (!$zip.GetEntry('licenses/models.dev.txt')) { throw 'The models.dev catalog license is missing' }
     $runtimeConfig = [Text.Encoding]::UTF8.GetString((Read-ZipBytes $zip.GetEntry('FlowVPN.runtimeconfig.json'))) | ConvertFrom-Json
     if ($runtimeConfig.runtimeOptions.configProperties.'System.StartupHookProvider.IsSupported' -ne $false) { throw 'Managed startup hooks must be disabled before the application entry point' }
-    $lock = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\engine.lock.json') -Raw | ConvertFrom-Json
-    foreach ($file in $lock.Files.PSObject.Properties) {
-        $entry = $zip.GetEntry('core/' + $file.Name)
-        if (!$entry) { throw "Bundled engine file is missing: $($file.Name)" }
-        $stream = $entry.Open()
-        try { if ([Convert]::ToHexString($sha.ComputeHash($stream)) -ne $file.Value) { throw "Bundled engine lock mismatch: $($file.Name)" } }
-        finally { $stream.Dispose() }
-    }
+    $lock = & (Join-Path $PSScriptRoot 'Test-PackagedCore.ps1') -Archive $zip -CoreLock $CoreLock
     $report = [ordered]@{
         Package = [IO.Path]::GetFileName($PackagePath)
         SizeBytes = (Get-Item -LiteralPath $PackagePath).Length
