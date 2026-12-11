@@ -13,9 +13,9 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 Set-StrictMode -Version Latest
 
-function Invoke-BinaryAudit([string]$BinaryPath) {
-    & $scanner -db $dbUri -mode binary $BinaryPath | Out-Host
-    if ($LASTEXITCODE -ne 0) { return "$(Split-Path $BinaryPath -Leaf) (govulncheck $LASTEXITCODE)" }
+function Invoke-BinaryAudit([string]$BinaryPath, [Collections.Generic.List[string]]$Failures) {
+    & $scanner -db $dbUri -mode binary $BinaryPath
+    if ($LASTEXITCODE -ne 0) { $Failures.Add("$(Split-Path $BinaryPath -Leaf) (govulncheck $LASTEXITCODE)") }
 }
 
 function Assert-PackagedLock($Reader, $Section, [string]$Name, [string]$Path) {
@@ -75,7 +75,8 @@ try {
         } finally { $stream.Dispose() }
     } finally { $zip.Dispose() }
     if ((Get-FileHash -LiteralPath $engine).Hash -ine $core.Files.'sing-box.exe') { throw 'MSIX engine digest differs from the release pin.' }
-    $failures = @(Invoke-BinaryAudit $engine)
+    $failures = [Collections.Generic.List[string]]::new()
+    Invoke-BinaryAudit $engine $failures
 
     if ($LocalOutlineBinary) {
         $adapter = (Get-Item -LiteralPath $LocalOutlineBinary).FullName
@@ -85,8 +86,8 @@ try {
     }
     if ((Get-Item -LiteralPath $adapter).Length -ne $outline.SizeBytes -or
         (Get-FileHash -LiteralPath $adapter).Hash -ine $outline.Sha256) { throw 'Outline module differs from the release pin.' }
-    $failures += @(Invoke-BinaryAudit $adapter)
-    if ($failures) { throw ("Go binary audit failed: " + ($failures -join ', ')) }
+    Invoke-BinaryAudit $adapter $failures
+    if ($failures.Count) { throw ("Go binary audit failed: " + ($failures -join ', ')) }
 } finally {
     $temp.Delete($true)
 }
