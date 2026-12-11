@@ -59,6 +59,7 @@ internal sealed partial class FluentWindow
         motion.TestEnabled = false;
         File.Delete(Path.Combine(Store.Data, "visual-error.txt"));
         CheckTrafficRowReuse();
+        await CheckSettingsWriteRecovery();
         await FeatureChecks.Run(detectedPresets);
         await UpdateChecks.Run();
         var reports = new List<object>();
@@ -299,6 +300,40 @@ internal sealed partial class FluentWindow
         }
         if (visualDialogError != null)
             throw visualDialogError;
+    }
+
+    async Task CheckSettingsWriteRecovery()
+    {
+        int previousPage = page;
+        bool original = settings.AutoUpdateRules;
+        var toggle = C<ToggleSwitch>("AutoUpdateSwitch");
+        try
+        {
+            SelectPage(1);
+            Store.Save(settings);
+            byte[] before = File.ReadAllBytes(Store.SettingsPath);
+            visualDialogName = "settings-write-recovery";
+            using (var reader = new FileStream(Store.SettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                toggle.IsOn = !original;
+                for (int i = 0; i < 100 && !dialogOpen; i++) await Task.Delay(25);
+                if (!dialogOpen || toggle.IsOn != original || settings.AutoUpdateRules != original ||
+                    !File.ReadAllBytes(Store.SettingsPath).AsSpan().SequenceEqual(before))
+                    throw new InvalidOperationException("An unsuccessful settings write must restore the toggle and preserve the saved file.");
+                for (int i = 0; i < 160 && dialogOpen; i++) await Task.Delay(25);
+                if (dialogOpen || windowClosed) throw new InvalidOperationException("The window must remain available after dismissing the write error.");
+            }
+            visualDialogName = null;
+            toggle.IsOn = !original;
+            if (settings.AutoUpdateRules == original || Store.Load().AutoUpdateRules == original)
+                throw new InvalidOperationException("Retrying the toggle after the file lock is released must persist the change.");
+        }
+        finally
+        {
+            visualDialogName = null;
+            toggle.IsOn = original;
+            SelectPage(previousPage);
+        }
     }
 
     static void CheckTrafficRowReuse()
