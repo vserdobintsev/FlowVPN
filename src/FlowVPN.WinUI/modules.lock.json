@@ -3,13 +3,13 @@
   "Modules": [
     {
       "Id": "outline-transport",
-      "Version": "1.0.2",
+      "Version": "1.0.3",
       "Name": "Совместимость Outline",
       "Description": "Поддержка ключей Outline с маскировкой начала соединения. Требуется только для подключений с префиксом.",
       "ExecutableName": "flowvpn-outline-transport.exe",
-      "DownloadUrl": "https://github.com/vserdobintsev/FlowVPN/releases/download/outline-transport-v1.0.2/flowvpn-outline-transport.exe",
-      "SizeBytes": 3952640,
-      "Sha256": "fe8b51d9117a844ef7abbdf1179b9e7c23a971944996a731ffba4e3548c26369",
+      "DownloadUrl": "https://github.com/vserdobintsev/FlowVPN/releases/download/outline-transport-v1.0.3/flowvpn-outline-transport.exe",
+      "SizeBytes": 3947008,
+      "Sha256": "af1ba5821f6a176da2204d91c9ee34498b5d70b58a8d76c971ad0685efed511f",
       "Capabilities": ["outline.ss-prefix.tcp.v1"],
       "ProtocolVersion": 1,
       "Architecture": "x64"

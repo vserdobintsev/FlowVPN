@@ -2,10 +2,14 @@
 package main
 
 import (
+	"bytes"
 	"io"
 	"net"
 	"testing"
 	"time"
+
+	"golang.getoutline.org/sdk/transport"
+	"golang.getoutline.org/sdk/transport/shadowsocks"
 )
 
 func tcpPair(t testing.TB) (*net.TCPConn, *net.TCPConn) {
@@ -59,5 +63,83 @@ func TestHalfCloseDeadlineSurvivesResponseChunks(t *testing.T) {
 	case <-done:
 	case <-time.After(700 * time.Millisecond):
 		t.Fatal("response data replaced the absolute half-close deadline with the idle timeout")
+	}
+}
+
+func TestSplitShadowsocksFrameSurvivesActiveUpload(t *testing.T) {
+	key, err := shadowsocks.NewEncryptionKey("chacha20-ietf-poly1305", "local-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, relayClient := tcpPair(t)
+	wire, peer := tcpPair(t)
+	upstream := transport.WrapConn(wire, shadowsocks.NewReader(wire, key), shadowsocks.NewWriter(wire, key))
+	const idle = 250 * time.Millisecond
+	go relayStreamWithTimeouts(relayClient, upstream, idle, time.Second)
+	client.SetDeadline(time.Now().Add(3 * time.Second))
+	peer.SetDeadline(time.Now().Add(3 * time.Second))
+
+	payload := []byte("fragmented response")
+	var encrypted bytes.Buffer
+	if _, err := shadowsocks.NewWriter(&encrypted, key).Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	frame := encrypted.Bytes()
+	if _, err := peer.Write(frame[:len(frame)-1]); err != nil {
+		t.Fatal(err)
+	}
+	// Keep the other direction busy while the SDK waits inside a single AEAD frame.
+	reader := shadowsocks.NewReader(peer, key)
+	var ack [1]byte
+	for end := time.Now().Add(2 * idle); time.Now().Before(end); {
+		if _, err := client.Write([]byte{42}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.ReadFull(reader, ack[:]); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(idle / 8)
+	}
+	if _, err := peer.Write(frame[len(frame)-1:]); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, len(payload))
+	if _, err := io.ReadFull(client, got); err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("split response did not arrive intact: %q, %v", got, err)
+	}
+}
+
+func TestOneWayTransferAndIdleShutdown(t *testing.T) {
+	for _, direction := range []string{"upstream", "downstream"} {
+		t.Run(direction, func(t *testing.T) {
+			client, relayClient := tcpPair(t)
+			relayUpstream, upstream := tcpPair(t)
+			const idle = 240 * time.Millisecond
+			done := make(chan struct{})
+			go func() {
+				relayStreamWithTimeouts(relayClient, relayUpstream, idle, time.Second)
+				close(done)
+			}()
+			sender, receiver := client, upstream
+			if direction == "downstream" {
+				sender, receiver = upstream, client
+			}
+			receiver.SetReadDeadline(time.Now().Add(3 * time.Second))
+			var buf [1]byte
+			for end := time.Now().Add(2 * idle); time.Now().Before(end); {
+				if _, err := sender.Write([]byte{42}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := io.ReadFull(receiver, buf[:]); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(idle / 8)
+			}
+			select {
+			case <-done:
+			case <-time.After(3 * idle):
+				t.Fatal("inactive relay did not close")
+			}
+		})
 	}
 }
