@@ -152,6 +152,27 @@ internal sealed partial class FluentWindow
         ReleaseCaches();
     }
 
+    Task RunStartupUiCheck()
+    {
+#if !FLOWVPN_PACKAGE
+        if (Entry.AppCardCount > 0)
+            return MeasureAppCardPerformance(Entry.AppCardCount);
+        if (Entry.TrayPerformanceTest)
+            return MeasureTrayPerformance();
+#endif
+        if (!Entry.ReleaseUiTest)
+            return VisualChecks();
+#if FLOWVPN_AGENT_DEV
+        if (Entry.AgentLabRestore)
+            return VerifyAgentChatRestore();
+        if (Entry.AgentLabOverviewSweep)
+            return VerifyAgentOverviewSweep();
+        if (Entry.AgentLabVerify)
+            return VerifyAgentDevelopmentBuild();
+#endif
+        return ReleaseUiChecks();
+    }
+
     async void OnRootLoaded(object sender, RoutedEventArgs args)
     {
         root.Loaded -= OnRootLoaded;
@@ -162,28 +183,7 @@ internal sealed partial class FluentWindow
             try
             {
                 await startupPresets;
-#if !FLOWVPN_PACKAGE
-                if (Entry.AppCardCount > 0)
-                    await MeasureAppCardPerformance(Entry.AppCardCount);
-                else if (Entry.TrayPerformanceTest)
-                    await MeasureTrayPerformance();
-                else
-#endif
-                if (Entry.ReleaseUiTest)
-#if FLOWVPN_AGENT_DEV
-                        if (Entry.AgentLabRestore)
-                            await VerifyAgentChatRestore();
-                        else if (Entry.AgentLabOverviewSweep)
-                            await VerifyAgentOverviewSweep();
-                        else if (Entry.AgentLabVerify)
-                            await VerifyAgentDevelopmentBuild();
-                        else
-                            await ReleaseUiChecks();
-#else
-                    await ReleaseUiChecks();
-#endif
-                else
-                    await VisualChecks();
+                await RunStartupUiCheck();
             }
             catch (Exception e)
             {

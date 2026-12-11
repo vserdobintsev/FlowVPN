@@ -139,12 +139,13 @@ internal static class Entry
                 if (!first)
                 {
                     if (!Startup)
+                    {
 #if FLOWVPN_AGENT_DEV
                         if (AgentLabVerify)
                             return 1;
-                        else
 #endif
                         System.Windows.Forms.MessageBox.Show("FlowVPN уже запущен. Откройте его значок в трее.", "FlowVPN");
+                    }
                     return 0;
                 }
             }
