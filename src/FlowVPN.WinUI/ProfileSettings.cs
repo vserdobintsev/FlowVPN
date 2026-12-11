@@ -95,7 +95,7 @@ internal sealed partial class FluentWindow
         if (previous != profile.Id && !TrySaveSetting(() => settings.SelectedProfileId = profile.Id, () => settings.SelectedProfileId = previous))
             return;
         SelectPage(destination);
-        UpdateTray();
+        SetTrayState();
     }
 
     void ChangeProfileMode(ComboBox sender)

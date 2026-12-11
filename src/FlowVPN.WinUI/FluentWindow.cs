@@ -96,7 +96,7 @@ internal sealed partial class FluentWindow : Window
         Hook("DeleteSourceButton", DeleteSource);
         Hook("UpdateRulesButton", () => UpdateRules(true));
         Hook("RepositoryLink", () => { Process.Start(new ProcessStartInfo(RuleRepository.Repository) { UseShellExecute = true }); return Task.CompletedTask; });
-        Hook("RefreshLogButton", () => { UpdateLog(); return Task.CompletedTask; });
+        Hook("RefreshLogButton", () => { UpdateLog(force: true); return Task.CompletedTask; });
         Hook("OpenLogsButton", async () =>
         {
             if (!await Windows.System.Launcher.LaunchFolderPathAsync(ProfileLogFolder()))
@@ -317,7 +317,7 @@ internal sealed partial class FluentWindow : Window
 
     void UpdateState()
     {
-        if (inTray)
+        if (engine.WindowHidden)
         {
             refreshStateOnRestore = true;
             SetTrayState();

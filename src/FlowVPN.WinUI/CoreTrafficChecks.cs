@@ -134,6 +134,8 @@ internal static class CoreTrafficChecks
         clock.Advance(TimeSpan.FromSeconds(1));
         state.Record(new(1, 2));
         Check(state.Snapshot().SampledAt == beforeClockChange.AddSeconds(1), "Wall-clock changes cannot reorder traffic timestamps within a core session");
+        ReplayChecks(Check);
+        LogTailChecks(Check);
 
         var metadata = CoreControl.ParseSnapshot("{\"uploadTotal\":1,\"downloadTotal\":2,\"connections\":[{\"id\":\"" + Guid.NewGuid() + "\",\"metadata\":{\"destinationIP\":\"127.0.0.1\"}}]}", "test");
         Check(metadata.Connections.Single().DestinationIp == "127.0.0.1", "Connection snapshots preserve the destination address independently of hostname");
@@ -160,6 +162,19 @@ internal static class CoreTrafficChecks
             Check(rejected, "Authoritative connection totals reject missing, negative or overflowing values " + passed.Count);
         }
         BrokerHost.ValidateRequest(new BrokerRequest { Command = "traffic" }, alreadyStarted: true);
+        BrokerHost.ValidateRequest(new BrokerRequest { Command = "traffic", TrafficSession = session, AfterSequence = 1 }, alreadyStarted: true);
+        foreach (var invalidCursor in new[]
+        {
+            new BrokerRequest { Command = "traffic", AfterSequence = -1 },
+            new BrokerRequest { Command = "traffic", TrafficSession = "unknown", AfterSequence = 1 },
+            new BrokerRequest { Command = "heartbeat", AfterSequence = 1 }
+        })
+        {
+            bool rejected = false;
+            try { BrokerHost.ValidateRequest(invalidCursor, alreadyStarted: true); }
+            catch (InvalidDataException) { rejected = true; }
+            Check(rejected, "Broker rejects an invalid or misplaced traffic cursor " + passed.Count);
+        }
         bool beforeStartRejected = false;
         try
         {
@@ -175,6 +190,98 @@ internal static class CoreTrafficChecks
             UsesTun = false,
             ExternalTraffic = false
         }, Store.JsonOptions));
+    }
+
+    static void ReplayChecks(Action<bool, string> check)
+    {
+        var clock = new ManualClock();
+        var state = new CoreTrafficState(clock);
+        var timeline = new TrafficTimeline(clock);
+        state.BeginStream();
+        string? session = null;
+        long sequence = 0;
+        void Record(long upload)
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+            state.Record(new(upload, 1));
+        }
+        void Poll()
+        {
+            var snapshot = state.Snapshot(session, sequence);
+            timeline.Publish(snapshot, "profile", CancellationToken.None);
+            session = snapshot.SessionId;
+            sequence = snapshot.Sequence;
+        }
+
+        for (int i = 1; i <= 900; i++)
+        {
+            Record(i == 25 ? 100_000 : 100);
+            if (i % 25 != 0)
+                Poll();
+        }
+        Poll();
+        var points = timeline.Copy();
+        check(points.Length == 900 && points.All(p => p.Available) && points[24].Uploaded == 100_000,
+            "Delayed polls replay all 900 samples, including a peak between polls");
+        check(state.Snapshot(session, sequence).Frames is { Length: 0 }, "A repeated cursor returns no duplicate frames");
+        Record(321);
+        timeline.Publish(null, "profile", CancellationToken.None);
+        Record(654);
+        Poll();
+        points = timeline.Copy();
+        check(points[^2].Uploaded == 321 && points[^1].Uploaded == 654 && points.All(p => p.Available),
+            "A transient poll error is repaired by the contiguous broker replay");
+
+        state.Disconnected();
+        state.BeginStream();
+        Record(123);
+        Poll();
+        check(!timeline.Copy()[^2].Available, "A real stream discontinuity survives replay");
+        for (int i = 0; i < CoreTrafficState.ReplayCapacity + 3; i++)
+            Record(i);
+        var overflow = state.Snapshot(session, sequence);
+        check(overflow.Frames?.Length == CoreTrafficState.ReplayCapacity && overflow.Frames[0].Sequence == sequence + 4,
+            "Lag beyond replay capacity returns only a bounded, ordered suffix");
+        Poll();
+        check(!timeline.Copy()[^(CoreTrafficState.ReplayCapacity + 1)].Available, "Missing sequence numbers leave an explicit chart gap");
+        var replacement = new CoreTrafficState(clock);
+        replacement.BeginStream();
+        clock.Advance(TimeSpan.FromSeconds(1));
+        replacement.Record(new(77, 88));
+        var next = replacement.Snapshot(session, sequence);
+        timeline.Publish(next, "other", CancellationToken.None);
+        check(next.SessionId != session && next.Frames is [{ Sequence: 1 }] && timeline.Copy() is [{ Uploaded: 77 }],
+            "A cursor from a previous core does not suppress or mix the replacement session");
+    }
+
+    static void LogTailChecks(Action<bool, string> check)
+    {
+        string path = Path.Combine(Store.Data, $"tail-{Guid.NewGuid():N}.log");
+        var cache = new LogTail(3);
+        try
+        {
+            File.WriteAllText(path, new string('ю', 60_000) + "\nпервая\nвторая\n", new UTF8Encoding(false));
+            check(cache.Refresh(path, false) && cache.Text == "первая\nвторая\n", "A byte-limited UTF-8 tail begins at a whole line");
+            var original = cache.Text;
+            check(!cache.Refresh(path, false) && ReferenceEquals(cache.Text, original), "Unchanged logs reuse their display text");
+            File.WriteAllText(path, "old\n" + new string('a', 99_995) + "\nend\n", new UTF8Encoding(false));
+            check(cache.Refresh(path, false) && cache.Text.Length == 100_000 && cache.Text[0] == 'a',
+                "A whole line beginning exactly at the byte budget is preserved");
+            File.WriteAllText(path, "short");
+            check(cache.Refresh(path, false) && cache.Text == "short", "Truncated logs replace the previous text");
+            File.WriteAllText(path + ".new", "other");
+            File.SetLastWriteTimeUtc(path + ".new", File.GetLastWriteTimeUtc(path));
+            File.Move(path + ".new", path, true);
+            check(cache.Refresh(path, false) && cache.Text == "other", "Equal-length rotated files with the same write time are distinguished");
+            File.WriteAllBytes(path, [(byte)'A', 0xD1]);
+            check(cache.Refresh(path, false) && cache.Text == "A", "An unfinished UTF-8 character is deferred");
+            using (var stream = new FileStream(path, FileMode.Append, FileAccess.Write))
+                stream.WriteByte(0x8F);
+            check(cache.Refresh(path, false) && cache.Text == "Aя", "Completing a character refreshes the tail");
+            File.Delete(path);
+            check(cache.Refresh(path, false) && !cache.Exists && cache.Text.Length == 0, "Deleting a log clears its cached text");
+        }
+        finally { File.Delete(path); File.Delete(path + ".new"); }
     }
 
     sealed class ManualClock : TimeProvider

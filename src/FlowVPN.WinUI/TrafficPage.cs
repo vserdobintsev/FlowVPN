@@ -159,12 +159,12 @@ internal sealed partial class FluentWindow
 
     void TrafficChanged()
     {
-        if (Interlocked.Exchange(ref trafficQueued, 1) != 0)
+        if (engine.WindowHidden || Interlocked.Exchange(ref trafficQueued, 1) != 0)
             return;
         if (!DispatcherQueue.TryEnqueue(() =>
         {
             Interlocked.Exchange(ref trafficQueued, 0);
-            if (windowClosed || !trafficHooked)
+            if (windowClosed || !trafficHooked || engine.WindowHidden)
                 return;
             CaptureTraffic();
             if (Timeline.Count <= 1 || engine.Traffic == null)

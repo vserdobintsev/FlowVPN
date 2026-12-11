@@ -36,20 +36,25 @@ internal sealed partial class FluentWindow
 
     void WindowActivityChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
-        if (windowClosed || !args.DidVisibilityChange)
+        if (windowClosed)
             return;
         bool hidden = !sender.IsVisible;
-        if (inTray == hidden)
+        bool inactive = hidden || sender.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+        if (inTray == hidden && engine.WindowHidden == inactive)
             return;
         inTray = hidden;
-        engine.WindowHidden = inTray;
-        if (inTray)
+        engine.WindowHidden = inactive;
+        if (inactive)
         {
+            trafficTimer.Stop();
+            timer.Interval = TimeSpan.FromMinutes(1);
+            if (!inTray)
+            {
+                trayIdleTimer.Stop();
+                return;
+            }
             activeAgentDialog?.Hide();
             DismissAgentPermission();
-            trafficTimer.Stop();
-            // Keep scheduled updates alive without waking the UI every four seconds.
-            timer.Interval = TimeSpan.FromMinutes(1);
             if (HighMemoryUsage())
                 ReleaseTrayResources(underPressure: true);
             else
@@ -148,7 +153,7 @@ internal sealed partial class FluentWindow
         ReleaseAppCards(underPressure);
         ReleaseSetCards();
         ReleaseTrafficVisuals();
-        C<TextBox>("LogText").Text = "";
+        ClearDisplayedLog();
         ReleaseCaches();
     }
 
@@ -252,13 +257,13 @@ internal sealed partial class FluentWindow
                     RelieveMemoryPressure();
                 lowMemoryObserved = low;
             }
-            if (!inTray)
+            if (!engine.WindowHidden)
                 UpdateState();
             ScheduleAgentCatalog();
             await BackgroundAppUpdate();
             if (windowClosed)
                 return;
-            if (!inTray && page == 3)
+            if (!engine.WindowHidden && page == 3)
                 UpdateLog();
             if (!Entry.Preview && BaseRefreshSchedule.AfterConnection(settings) && engine.Running && !engine.Busy && !preparingConnection && baseRefresh.Active == null
                 && DateTime.Now > nextUpdate && BaseCheckDue())

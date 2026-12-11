@@ -51,6 +51,8 @@ internal sealed class BrokerDomainRules
 internal sealed class BrokerRequest
 {
     public string Command { get; set; } = "";
+    public string? TrafficSession { get; set; }
+    public long? AfterSequence { get; set; }
     public BrokerPlan? Plan
     {
         get; set;

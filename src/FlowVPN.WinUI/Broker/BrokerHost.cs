@@ -89,7 +89,11 @@ internal static class BrokerHost
             "close" => alreadyStarted && request.Plan == null && Guid.TryParse(request.ConnectionId, out _),
             _ => false
         };
-        if (!valid)
+        bool validCursor = request.Command == "traffic"
+            ? request.AfterSequence is not < 0 && (request.TrafficSession == null ||
+                (request.AfterSequence.HasValue && Guid.TryParseExact(request.TrafficSession, "N", out _)))
+            : request.AfterSequence == null && request.TrafficSession == null;
+        if (!valid || !validCursor)
             throw new InvalidDataException("Недопустимая команда управления VPN.");
     }
 
@@ -134,7 +138,7 @@ internal static class BrokerHost
                 }
                 reply = request.Command switch
                 {
-                    "traffic" => new() { Success = true, Traffic = session.Traffic() },
+                    "traffic" => new() { Success = true, Traffic = session.Traffic(request.TrafficSession, request.AfterSequence) },
                     "heartbeat" => new() { Success = true, State = session.LocalState() },
                     _ => new() { Success = true, State = await session.State(operation.Token, request.Command == "start") }
                 };
@@ -185,7 +189,7 @@ internal static class BrokerHost
         BrokerState LocalState(bool includeCredentials = false);
         Task<BrokerState> State(CancellationToken token, bool includeCredentials = false);
         Task CloseConnection(string id, CancellationToken token);
-        CoreTrafficSnapshot? Traffic();
+        CoreTrafficSnapshot? Traffic(string? previousSession, long? afterSequence);
     }
 
     sealed class Session : IBrokerSession
@@ -247,25 +251,23 @@ internal static class BrokerHost
             if (configuration.Length > BrokerWire.MaxFrameBytes)
                 throw new InvalidDataException("Конфигурация VPN превышает допустимый размер.");
 
-            using (var checkedCore = CoreIntegrity.Start(StartInfo("check", hiddenConsole: false)))
-            using (var checkedJob = new CoreJob(checkedCore.Process))
+            var verified = CoreIntegrity.Start(StartInfo("check", hiddenConsole: false));
+            try
             {
-                Task output = logs.Capture(checkedCore.Process.StandardOutput), error = logs.Capture(checkedCore.Process.StandardError);
-                try
+                using (var checkedJob = new CoreJob(verified.Process))
                 {
-                    await WriteConfiguration(checkedCore.Process, configuration, token);
-                    await checkedCore.Process.WaitForExitAsync(token);
+                    Task output = logs.Capture(verified.Process.StandardOutput), error = logs.Capture(verified.Process.StandardError);
+                    await WriteConfiguration(verified.Process, configuration, token);
+                    await verified.Process.WaitForExitAsync(token);
                     await Task.WhenAll(output, error).WaitAsync(token);
-                    if (checkedCore.Process.ExitCode != 0)
+                    if (verified.Process.ExitCode != 0)
                         throw new InvalidDataException("Движок отклонил конфигурацию VPN. Подробности находятся в журнале.");
                 }
-                finally
-                {
-                    if (!checkedCore.Process.HasExited)
-                        checkedCore.Process.Kill();
-                }
+                token.ThrowIfCancellationRequested();
+                verified.StartNext(StartInfo("run", hiddenConsole: true));
+                core = verified;
             }
-            core = CoreIntegrity.Start(StartInfo("run", hiddenConsole: true));
+            catch { verified.Dispose(); throw; }
             job = new CoreJob(core.Process);
             var peer = CoreTcpPeer.FromProcess(core.Process);
             readers = [logs.Capture(core.Process.StandardOutput), logs.Capture(core.Process.StandardError)];
@@ -367,7 +369,7 @@ internal static class BrokerHost
         public Task CloseConnection(string id, CancellationToken token) =>
             (control ?? throw new InvalidOperationException("Движок не запущен.")).CloseConnection(id, token);
 
-        public CoreTrafficSnapshot? Traffic() => traffic?.State.Snapshot();
+        public CoreTrafficSnapshot? Traffic(string? previousSession, long? afterSequence) => traffic?.State.Snapshot(previousSession, afterSequence);
 
         public async Task Stop()
         {

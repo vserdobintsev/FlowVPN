@@ -26,12 +26,14 @@ internal sealed class TrafficHistory
         sequence = -1;
         return true;
     }
-    public bool Add(long sampleSequence, DateTimeOffset at, double uploaded, double downloaded)
+    public bool Add(long sampleSequence, DateTimeOffset at, double uploaded, double downloaded, bool breakBefore = false)
     {
         if (SessionId.Length == 0 || sampleSequence <= sequence || !double.IsFinite(uploaded) || !double.IsFinite(downloaded) || uploaded < 0 || downloaded < 0)
             return false;
         if (count > 0 && at <= Latest.At)
             return false;
+        if (count > 0 && at - Latest.At > TimeSpan.FromTicks(1) && (breakBefore || sequence >= 0 && sampleSequence - sequence > 1))
+            Gap(Latest.At.AddTicks(1));
         sequence = sampleSequence;
         Append(new(at, uploaded, downloaded));
         return true;
@@ -44,6 +46,16 @@ internal sealed class TrafficHistory
         return true;
     }
     TrafficPoint Latest => points[(start + count - 1) % Capacity];
+    public void ResumeReplay(long nextSequence)
+    {
+        // A missed poll adds a provisional gap at receipt time. Replayed samples
+        // carry the broker's timestamps and discontinuities, including older ones.
+        if (count > 0 && !Latest.Available && nextSequence > sequence)
+        {
+            points[(start + count - 1) % Capacity] = default;
+            count--;
+        }
+    }
     void Append(TrafficPoint point)
     {
         if (count == Capacity)
@@ -186,8 +198,15 @@ internal sealed class TrafficTimeline(TimeProvider? timeProvider = null)
             };
             if (history.Begin(sample.SessionId, profileId))
                 anchored = false;
-            latest = sample;
+            var frames = sample.Frames;
+            latest = frames is null ? sample : sample with { Frames = null };
             receivedAt = tick;
+            if (frames is { Length: > 0 })
+            {
+                history.ResumeReplay(frames[0].Sequence);
+                foreach (var frame in frames)
+                    history.Add(frame.Sequence, frame.At, frame.Uploaded, frame.Downloaded, frame.BreakBefore);
+            }
             if (sample.HasSample && sample.SampleAgeMilliseconds is >= 0 and <= 3000 &&
                 double.IsFinite(sample.UploadedPerSecond) && double.IsFinite(sample.DownloadedPerSecond) &&
                 sample.UploadedPerSecond >= 0 && sample.DownloadedPerSecond >= 0)
@@ -198,7 +217,8 @@ internal sealed class TrafficTimeline(TimeProvider? timeProvider = null)
                     anchorTick = tick;
                     anchored = true;
                 }
-                history.Add(sample.Sequence, sample.SampledAt, sample.UploadedPerSecond, sample.DownloadedPerSecond);
+                if (frames is null)
+                    history.Add(sample.Sequence, sample.SampledAt, sample.UploadedPerSecond, sample.DownloadedPerSecond);
             }
             else
                 history.Gap(NowAt(tick));

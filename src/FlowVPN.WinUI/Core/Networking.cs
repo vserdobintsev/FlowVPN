@@ -28,9 +28,14 @@ public static class ConfigBuilder
     }
     public static Uplink Detect()
     {
-        var all = NetworkInterface.GetAllNetworkInterfaces().Where(n => n.OperationalStatus == OperationalStatus.Up && (n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 || n.NetworkInterfaceType == NetworkInterfaceType.Ethernet)).Where(n => !System.Text.RegularExpressions.Regex.IsMatch(n.Name + " " + n.Description, "TAP|TUN|DCO|VPN|Virtual|Hyper-V|VMware|WireGuard|Outline", System.Text.RegularExpressions.RegexOptions.IgnoreCase)).ToList();
-        foreach (var n in all.OrderBy(n => n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ? 0 : 1))
+        // Windows orders GetAdaptersAddresses by route metric. Preserve that order
+        // among eligible physical uplinks, including when Ethernet and Wi-Fi are both up.
+        foreach (var n in NetworkInterface.GetAllNetworkInterfaces())
         {
+            if (n.OperationalStatus != OperationalStatus.Up ||
+                n.NetworkInterfaceType is not (NetworkInterfaceType.Wireless80211 or NetworkInterfaceType.Ethernet) ||
+                System.Text.RegularExpressions.Regex.IsMatch(n.Name + " " + n.Description, "TAP|TUN|DCO|VPN|Virtual|Hyper-V|VMware|WireGuard|Outline", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                continue;
             var ip = n.GetIPProperties();
             if (!ip.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any)))
                 continue;
@@ -305,7 +310,19 @@ public sealed class VpnEngine : IDisposable
     }
     public event Action? Changed;
     public event Action? TrafficChanged;
-    internal volatile bool WindowHidden;
+    readonly SemaphoreSlim refreshState = new(0, 1);
+    volatile bool windowHidden;
+    internal bool WindowHidden
+    {
+        get => windowHidden;
+        set
+        {
+            bool restored = windowHidden && !value;
+            windowHidden = value;
+            if (restored && Running && refreshState.CurrentCount == 0)
+                refreshState.Release();
+        }
+    }
     BrokerClient? broker;
     ModuleProcess? transportModule;
     CancellationTokenSource? session;
@@ -618,7 +635,7 @@ public sealed class VpnEngine : IDisposable
         {
             while (!token.IsCancellationRequested && ReferenceEquals(broker, current))
             {
-                await Task.Delay(TimeSpan.FromSeconds(4), token);
+                await refreshState.WaitAsync(TimeSpan.FromSeconds(4), token);
                 bool includeConnections = !WindowHidden;
                 var state = await current.State(token, includeConnections);
                 if (token.IsCancellationRequested || !ReferenceEquals(broker, current))
@@ -647,14 +664,18 @@ public sealed class VpnEngine : IDisposable
 
     async Task WatchTraffic(BrokerClient current, string profileId, CancellationToken token)
     {
+        string? sessionId = null;
+        long sequence = 0;
         try
         {
             while (!token.IsCancellationRequested && ReferenceEquals(broker, current))
             {
                 try
                 {
-                    var sample = await current.Traffic(token).ConfigureAwait(false);
+                    var sample = await current.Traffic(token, sessionId, sequence).ConfigureAwait(false);
                     PublishTraffic(sample, profileId, token);
+                    sessionId = sample.SessionId;
+                    sequence = sample.Sequence;
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
                 catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or System.Text.Json.JsonException or OperationCanceledException)

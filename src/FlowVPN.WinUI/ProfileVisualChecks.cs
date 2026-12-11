@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -23,6 +24,37 @@ internal sealed partial class FluentWindow
         }
         try
         {
+            var menu = tray.ContextMenuStrip;
+            SelectProfile(settings.Profiles.FirstOrDefault(candidate => candidate.Id != profile.Id) ?? profile);
+            SelectProfile(profile, originalPage);
+            if (!ReferenceEquals(menu, tray.ContextMenuStrip) ||
+                trayProfiles.Any(row => row.Item.Checked != (row.Profile.Id == profile.Id)))
+                throw new InvalidOperationException("Profile selection rebuilt the tray menu or left an incorrect checked item");
+            if (trayProfiles.Count > 1 && trayProfiles.Skip(1).Any(row =>
+                !ReferenceEquals(row.Item.DropDownItems[0].Image, trayProfiles[0].Item.DropDownItems[0].Image)))
+                throw new InvalidOperationException("Repeated tray commands did not share the same menu image");
+            if (AppWindow.Presenter is OverlappedPresenter presenter)
+            {
+                var previousState = presenter.State;
+                presenter.Minimize();
+                try
+                {
+                    for (int attempt = 0; attempt < 100 && !engine.WindowHidden; attempt++)
+                        await Task.Delay(30);
+                    if (inTray || !engine.WindowHidden || trafficTimer.IsEnabled)
+                        throw new InvalidOperationException("Minimizing did not suspend detailed polling and drawing");
+                }
+                finally
+                {
+                    presenter.Restore();
+                    if (previousState == OverlappedPresenterState.Maximized)
+                        presenter.Maximize();
+                }
+                for (int attempt = 0; attempt < 100 && engine.WindowHidden; attempt++)
+                    await Task.Delay(30);
+                if (engine.WindowHidden)
+                    throw new InvalidOperationException("Restoring a minimized window did not resume detailed polling");
+            }
             profile.Apps = [AppRule.File(Path.Combine(Store.Root, "tray-fixture.exe"), "Tray fixture")];
             SelectPage(0);
             var card = await WaitForApplicationCard(list);

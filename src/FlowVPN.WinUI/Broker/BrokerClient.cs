@@ -185,10 +185,12 @@ internal sealed class BrokerClient : IDisposable
         {
             Command = includeConnections ? "status" : "heartbeat"
         }, token);
-    public async Task<CoreTrafficSnapshot> Traffic(CancellationToken token) =>
+    public async Task<CoreTrafficSnapshot> Traffic(CancellationToken token, string? previousSession = null, long afterSequence = 0) =>
         (await ExchangeReply(new()
         {
-            Command = "traffic"
+            Command = "traffic",
+            TrafficSession = previousSession,
+            AfterSequence = afterSequence
         }, token).ConfigureAwait(false)).Traffic!;
     public Task<BrokerState> CloseConnection(string id, CancellationToken token)
     {

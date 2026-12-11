@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.IO.Compression;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace FlowVPN;
@@ -10,6 +12,10 @@ internal static class GeoIpRules
     // Reserve the other half of a broker frame for domains, the profile and envelope.
     internal const int MaxDecodedBytes = BrokerWire.MaxFrameBytes / 2;
     const int DecoderCommitLimit = 512 * 1024 * 1024;
+    const int MaxCacheBytes = 512 * 1024;
+    // Process-local: replacing the pinned decoder always starts a new cache.
+    sealed record DecodedRules(byte[] Digest, byte[] Compressed, int Length);
+    static DecodedRules? cached;
 
     internal static async Task<string[]> Prepare(ReadOnlyMemory<byte> binary, CancellationToken token, int decodedLimit = MaxDecodedBytes)
     {
@@ -18,12 +24,27 @@ internal static class GeoIpRules
             throw new ArgumentOutOfRangeException(nameof(decodedLimit));
         if (binary.Length is 0 or > MaxBinaryBytes)
             throw new InvalidDataException("IP-база пуста или превышает допустимый размер.");
+        byte[] digest = SHA256.HashData(binary.Span);
+        var previous = Volatile.Read(ref cached);
+        if (previous != null && digest.AsSpan().SequenceEqual(previous.Digest))
+        {
+            if (previous.Length > decodedLimit)
+                throw new InvalidDataException("Распакованная IP-база превышает допустимый размер.");
+            byte[] decoded = GC.AllocateUninitializedArray<byte>(previous.Length);
+            if (BrotliDecoder.TryDecompress(previous.Compressed, decoded, out int length) && length == decoded.Length)
+                return Parse(decoded, token);
+        }
         string output = Path.Combine(Store.Run, "geoip-" + Guid.NewGuid().ToString("N") + ".json");
         try
         {
             await Decompile(binary, output, token).ConfigureAwait(false);
             byte[] decoded = await BrokerPlanBuilder.ReadBounded(output, decodedLimit, token).ConfigureAwait(false);
-            return Parse(decoded, token);
+            var cidrs = Parse(decoded, token);
+            // Retain one compact validated result, never the string array used by a plan.
+            byte[] buffer = GC.AllocateUninitializedArray<byte>(Math.Min(MaxCacheBytes, BrotliEncoder.GetMaxCompressedLength(decoded.Length)));
+            if (BrotliEncoder.TryCompress(decoded, buffer, out int length, quality: 1, window: 20))
+                Volatile.Write(ref cached, new DecodedRules(digest, buffer[..length], decoded.Length));
+            return cidrs;
         }
         finally { File.Delete(output); }
     }

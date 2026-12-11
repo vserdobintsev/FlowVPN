@@ -80,8 +80,15 @@ internal static class ReleaseChecks
             {
                 Store.WriteJson(ruleJson, new JsonObject { ["version"] = 3, ["rules"] = new JsonArray(new JsonObject { ["ip_cidr"] = new JsonArray(networks.Select(value => JsonValue.Create(value)).ToArray()) }) });
                 await CoreCli.Run("rule-set", "compile", "--output", ruleSrs, ruleJson);
-                string[] decoded = await GeoIpRules.Prepare(await File.ReadAllBytesAsync(ruleSrs), default);
+                byte[] binary = await File.ReadAllBytesAsync(ruleSrs);
+                string[] decoded = await GeoIpRules.Prepare(binary, default);
                 Check(decoded.SequenceEqual(networks), "Pinned engine CIDR decompilation preserves " + string.Join(", ", networks));
+                decoded[0] = "";
+                Check((await GeoIpRules.Prepare(binary, default)).SequenceEqual(networks), "Editing one broker plan cannot alter cached GeoIP rules");
+                bool bounded = false;
+                try { await GeoIpRules.Prepare(binary, default, decodedLimit: 1); }
+                catch (InvalidDataException) { bounded = true; }
+                Check(bounded, "A cached GeoIP result respects a smaller caller limit");
             }
             foreach (string invalidRule in new[] { "{\"ip_cidr\":\"192.0.2.0/24\",\"domain\":\"example.com\"}", "{\"ip_cidr\":[]}", "{\"ip_cidr\":42}", "{\"ip_cidr\":[\"not-a-network\"]}" })
             {

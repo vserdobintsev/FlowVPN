@@ -1,5 +1,3 @@
-using System.Diagnostics;
-using System.Text.RegularExpressions;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 namespace FlowVPN;
@@ -12,7 +10,8 @@ internal sealed partial class FluentWindow
     bool checkingUpdate, stagingUpdate;
     CancellationTokenSource? updateCancellation;
     DateTimeOffset nextAppUpdateCheck = DateTimeOffset.MinValue;
-    string updateStatus = "Канал обновлений ещё не настроен.", installedCore = "Проверяем версию…";
+    readonly string bundledCoreVersion = UpdateProtocol.ExpectedCoreVersion();
+    string updateStatus = "Канал обновлений ещё не настроен.";
     UpdateChannel? Channel => C<ComboBox>("UpdateChannelCombo").SelectedItem as UpdateChannel;
     void HookUpdates()
     {
@@ -50,35 +49,7 @@ internal sealed partial class FluentWindow
         Hook("CancelAppUpdateButton", () => { updateCancellation?.Cancel(); return Task.CompletedTask; });
         Hook("FinishUpdateButton", FinishUpdate);
         RefreshUpdates();
-        _ = ReadInstalledCore();
-    }
-    async Task ReadInstalledCore()
-    {
-        try
-        {
-            var start = new ProcessStartInfo { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-            start.ArgumentList.Add("version");
-            using var verifiedCore = await Task.Run(() => CoreIntegrity.Start(start), windowLifetime.Token);
-            var process = verifiedCore.Process;
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(windowLifetime.Token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(5));
-            var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
-            try
-            {
-                string output = await process.StandardOutput.ReadToEndAsync(timeout.Token);
-                await process.WaitForExitAsync(timeout.Token);
-                await stderr;
-                installedCore = Regex.Match(output, @"sing-box version ([^\s]+)").Groups[1].Value;
-                if (installedCore.Length == 0)
-                    installedCore = "Не удалось определить";
-            }
-            catch { if (!process.HasExited) process.Kill(); throw; }
-        }
-        catch { installedCore = "Движок недоступен"; }
-        if (windowClosed)
-            return;
-        RefreshUpdates();
-        C<TextBlock>("EngineVersionLabel").Text = "sing-box " + installedCore + " · WinUI 3";
+        C<TextBlock>("EngineVersionLabel").Text = "sing-box " + bundledCoreVersion + " · WinUI 3";
     }
     void RefreshUpdates()
     {
@@ -86,10 +57,8 @@ internal sealed partial class FluentWindow
             return;
         bool busy = checkingUpdate || stagingUpdate, configured = Channel?.FeedUrl.Length > 0;
         C<TextBlock>("InstalledAppVersion").Text = updateIdentity.Version + (UpdateProtocol.IsPackaged ? " · MSIX" : " · переносимая сборка");
-        string expectedCore = UpdateProtocol.ExpectedCoreVersion();
-        C<TextBlock>("InstalledCoreVersion").Text = installedCore == expectedCore
-            ? installedCore + " · совместимость проверена"
-            : installedCore + " · для этой сборки проверена " + expectedCore;
+        C<TextBlock>("InstalledCoreVersion").Text = engine.Snapshot?.Version is { Length: > 0 } runningVersion && engine.Running
+            ? runningVersion + " · запущен" : bundledCoreVersion + " · в комплекте";
         C<TextBlock>("UpdateStatus").Text = updateStatus;
         var lastCheck = C<TextBlock>("LastUpdateCheck");
         lastCheck.Text = !configured ? "" : settings.Updates.LastCheckedUtc is DateTimeOffset at

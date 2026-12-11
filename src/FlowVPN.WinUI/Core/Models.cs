@@ -243,11 +243,10 @@ public static class Store
         try
         {
             using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            if (f.Length > 100000)
-                f.Seek(-100000, SeekOrigin.End);
-            using var r = new StreamReader(f);
-            return [.. r.ReadToEnd().Split('\n').TakeLast(count)];
+            string text = LogTail.Read(f, count);
+            return text.Length == 0 ? [] : (text.EndsWith('\n') ? text[..^1] : text).Split('\n');
         }
-        catch { return []; }
+        catch (IOException) { return []; }
+        catch (UnauthorizedAccessException) { return []; }
     }
 }

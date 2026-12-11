@@ -319,7 +319,7 @@ internal static class BrokerRestartChecks
         };
         public Task<BrokerState> State(CancellationToken token, bool includeCredentials = false) => Task.FromResult(LocalState(includeCredentials));
         public Task CloseConnection(string id, CancellationToken token) => throw new NotSupportedException();
-        public CoreTrafficSnapshot? Traffic() => throw new NotSupportedException();
+        public CoreTrafficSnapshot? Traffic(string? previousSession, long? afterSequence) => throw new NotSupportedException();
         public ValueTask DisposeAsync()
         {
             Running = false;

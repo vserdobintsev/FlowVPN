@@ -103,6 +103,14 @@ internal static class CoreLaunchChecks
             bool exited = core.Process.WaitForExit(5000);
             check(exited && core.Process.ExitCode == 0 && start.FileName == originalBinary && start.WorkingDirectory == originalCoreDirectory,
                 "A fake engine in the data root cannot replace the bundled executable or its working directory");
+            if (exited)
+            {
+                var next = new ProcessStartInfo { UseShellExecute = false, CreateNoWindow = true };
+                next.ArgumentList.Add("version");
+                core.StartNext(next);
+                check(core.Process.WaitForExit(5000) && core.Process.ExitCode == 0 && next.FileName == originalBinary,
+                    "A second command runs from the same continuously protected engine directory");
+            }
         }
         finally
         {
