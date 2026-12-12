@@ -15,11 +15,13 @@ internal static class BrokerConfig
     public static JsonObject Build(BrokerPlan plan, Uplink uplink, int proxyPort, CoreControl control, ProxyAccess access) =>
         Build(plan, uplink, proxyPort, control, access, A);
 
-    // Only the encoder owns this tree. Write the large validated lists as JSON arrays
-    // without allocating a separate JsonValue for each rule.
+    // Serialization only. A single node per validated list keeps both startup and
+    // offline diagnostics from allocating a separate JsonValue for each rule.
+    internal static JsonObject BuildForSerialization(BrokerPlan plan, Uplink uplink, int proxyPort, CoreControl control, ProxyAccess access) =>
+        Build(plan, uplink, proxyPort, control, access, static values => JsonValue.Create(values as string[] ?? [.. values])!);
+
     public static byte[] EncodeForCore(BrokerPlan plan, Uplink uplink, int proxyPort, CoreControl control, ProxyAccess access) =>
-        JsonSerializer.SerializeToUtf8Bytes(Build(plan, uplink, proxyPort, control, access,
-            static values => JsonValue.Create(values as string[] ?? [.. values])!));
+        JsonSerializer.SerializeToUtf8Bytes(BuildForSerialization(plan, uplink, proxyPort, control, access));
 
     static JsonObject Build(BrokerPlan plan, Uplink uplink, int proxyPort, CoreControl control, ProxyAccess access,
         Func<IEnumerable<string>, JsonNode> createRuleArray)

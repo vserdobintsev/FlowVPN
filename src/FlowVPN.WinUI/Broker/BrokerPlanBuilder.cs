@@ -1,12 +1,8 @@
-using System.Text.Json;
-
 namespace FlowVPN;
 
 // Runs only in the unelevated UI. The broker receives rule values, never cache paths.
 internal static class BrokerPlanBuilder
 {
-    const int MaxTerms = BrokerConfig.MaxRules;
-
     public static async Task<BrokerPlan> Create(Settings settings, VpnProfile profile, CancellationToken token = default, BrokerLocalTransport? transport = null)
     {
         token.ThrowIfCancellationRequested();
@@ -51,61 +47,15 @@ internal static class BrokerPlanBuilder
 
     internal static (BrokerDomainRules, DomainCoverage) ReadDomainRules(ReadOnlyMemory<byte> data, CancellationToken token)
     {
-        token.ThrowIfCancellationRequested();
-        using var document = JsonDocument.Parse(data, new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
-        var root = document.RootElement;
-        if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Any(p => p.Name is not ("version" or "rules")) ||
-            !root.TryGetProperty("rules", out var rules) || rules.ValueKind != JsonValueKind.Array)
-            throw new InvalidDataException("Некорректная локальная доменная база. Обновите её.");
-        var exact = new HashSet<string>(StringComparer.Ordinal);
-        var suffix = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var keywords = new HashSet<string>(StringComparer.Ordinal);
-        var expressions = new HashSet<string>(StringComparer.Ordinal);
-        Span<int> seen = stackalloc int[4];
-        seen.Clear();
-        int reservationBudget = MaxTerms;
-        foreach (var rule in rules.EnumerateArray())
+        var rules = PreparedDomainRules.Read(data, token);
+        var result = new BrokerDomainRules
         {
-            token.ThrowIfCancellationRequested();
-            if (rule.ValueKind != JsonValueKind.Object)
-                throw new InvalidDataException("Некорректный формат доменного правила.");
-            foreach (var field in rule.EnumerateObject())
-            {
-                var (target, kind) = field.Name switch
-                {
-                    "domain" => (exact, DomainTermKind.Exact),
-                    "domain_suffix" => (suffix, DomainTermKind.Suffix),
-                    "domain_keyword" => (keywords, DomainTermKind.Keyword),
-                    "domain_regex" => (expressions, DomainTermKind.Regex),
-                    _ => throw new InvalidDataException("Неподдерживаемые правила в локальной доменной базе.")
-                };
-                if (field.Value.ValueKind != JsonValueKind.Array)
-                    throw new InvalidDataException("Некорректный формат доменного правила.");
-                int length = field.Value.GetArrayLength();
-                if (length > MaxTerms - seen[(int)kind])
-                    throw new InvalidDataException("База превышает допустимое число правил.");
-                // Preserve the per-kind input limits even for split arrays and duplicate values.
-                // Bound eager allocation across all four sets by the broker's combined output limit.
-                if (length > 0 && length <= reservationBudget && seen[(int)kind] == 0)
-                {
-                    token.ThrowIfCancellationRequested();
-                    target.EnsureCapacity(length);
-                    reservationBudget -= length;
-                }
-                seen[(int)kind] += length;
-                foreach (var item in field.Value.EnumerateArray())
-                {
-                    token.ThrowIfCancellationRequested();
-                    if (item.ValueKind != JsonValueKind.String || item.GetString() is not { Length: > 0 and <= 4096 } value)
-                        throw new InvalidDataException("Некорректное значение в локальной базе.");
-                    target.Add(kind is DomainTermKind.Exact or DomainTermKind.Suffix ? DomainCoverage.Normalize(value) : value);
-                }
-            }
-        }
-        if (exact.Count + suffix.Count + keywords.Count + expressions.Count == 0)
-            throw new InvalidDataException("Пустая доменная база.");
-        var result = new BrokerDomainRules { Domain = [.. exact], Suffix = [.. suffix], Keyword = [.. keywords], Regex = [.. expressions] };
-        return (result, new DomainCoverage(suffix, result.Keyword, exact.Count + expressions.Count));
+            Domain = [.. rules.Exact],
+            Suffix = [.. rules.Suffix],
+            Keyword = [.. rules.Keywords],
+            Regex = [.. rules.Expressions]
+        };
+        return (result, new DomainCoverage(rules.Suffix, result.Keyword, rules.Exact.Count + rules.Expressions.Count));
     }
     internal static async Task<byte[]> ReadBounded(string path, int limit, CancellationToken token)
     {

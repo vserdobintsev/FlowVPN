@@ -79,6 +79,9 @@ internal static class DomainRepositoryChecks
             File.SetLastWriteTimeUtc(a, at);
             File.SetLastWriteTimeUtc(metaA, at);
             var coverageA = DomainRepository.CurrentAt(rules, ["ru-blocked"]);
+            if (DomainRepository.CacheCoverage)
+                check(coverageA != null && ReferenceEquals(coverageA, DomainRepository.CurrentAt(rules, ["ru-blocked"])),
+                    "Reopening the same verified publication reuses its editor index");
             async Task RejectReaders(string scenario)
             {
                 await Reject(() => Task.FromResult(DomainRepository.ReadForPlan(rules, ["ru-blocked"], default)), "Connection refuses " + scenario);

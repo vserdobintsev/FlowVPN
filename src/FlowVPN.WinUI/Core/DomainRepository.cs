@@ -13,6 +13,8 @@ public static class DomainRepository
     internal const int MaximumPreparedBytes = 48 * 1024 * 1024;
     internal const int MaximumPreparedSelections = 8;
     const long MaximumCacheBytes = 256L * 1024 * 1024;
+    // Keep two ordinary editor selections, but never retain a second index beside a large one.
+    internal const long CoveragePairBudget = 16L * 1024 * 1024;
     const int SchemaVersion = 3;
     static readonly SemaphoreSlim updateGate = new(1, 1);
     static readonly object cacheGate = new();
@@ -112,7 +114,7 @@ public static class DomainRepository
                 using var file = new FileStream(current.Path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
                 if (file.Length is <= 0 or > MaximumPreparedBytes || current.Length != null && file.Length != current.Length)
                     throw new InvalidDataException("Размер сохранённого списка изменился. Обновите базу.");
-                var cached = allowCachedCoverage ? CachedCoverage(current) : null;
+                var cached = allowCachedCoverage && CacheCoverage ? CachedCoverage(current) : null;
                 byte[]? bytes = null;
                 byte[] digest;
                 if (cached == null)
@@ -464,7 +466,8 @@ public static class DomainRepository
         if (!CacheCoverage)
             return;
         coverageCache.AddFirst(new CoverageEntry(path, digest, coverage));
-        while (coverageCache.Count > 2)
+        while (coverageCache.Count > 1 && (coverageCache.Count > 2 ||
+            coverage.EstimatedCacheBytes + coverageCache.Last!.Value.Coverage.EstimatedCacheBytes > CoveragePairBudget))
             coverageCache.RemoveLast();
         RememberAccess(path);
     }

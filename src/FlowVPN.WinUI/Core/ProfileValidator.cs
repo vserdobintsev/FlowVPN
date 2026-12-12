@@ -38,6 +38,6 @@ internal static class ProfileValidator
         var plan = await BrokerPlanBuilder.Create(snapshot.Settings, snapshot.Profile, token, transport).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         using var control = new CoreControl(15876);
-        return BrokerConfig.Build(plan, uplink, 15876, control, new ProxyAccess());
+        return BrokerConfig.BuildForSerialization(plan, uplink, 15876, control, new ProxyAccess());
     }
 }

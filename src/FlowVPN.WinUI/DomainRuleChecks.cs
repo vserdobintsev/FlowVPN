@@ -53,6 +53,7 @@ internal static class DomainRuleChecks
     public static void Run(Action<bool, string> check)
     {
         BaseDomainSelectionChecks.Run(check);
+        CheckPreparedRules(check);
         var (rules, index) = BrokerPlanBuilder.ReadDomainRules("""{"version":3,"rules":[{"domain":["ONLY.example"],"domain_suffix":["A.Example."],"domain_keyword":["xKey"],"domain_regex":["^r$"]},{"domain_suffix":["a.example"]}]}"""u8.ToArray(), default);
         check(rules.Suffix.SequenceEqual(["a.example"]) && rules.Domain.SequenceEqual(["only.example"]) &&
             rules.Keyword.SequenceEqual(["xKey"]) && rules.Regex.SequenceEqual(["^r$"]) && index.Count == 4 &&
@@ -115,5 +116,55 @@ internal static class DomainRuleChecks
         check(dnsRules[0]?["domain_suffix"] != null && dnsRules[0]?["server"]?.ToString() == "dns-vpn" && dnsRules[1]?["server"]?.ToString() == "dns-direct", "Explicit VPN domains have DNS priority over app exclusions, matching traffic routing priority");
         check(StartupIntegration.Command(@"E:\Тест User\FlowVPN.exe", @"E:\Data\", true).Contains("--startup") && !StartupIntegration.Command("app.exe", "data", false).Contains("--connect-selected"), "Startup registration never requests automatic VPN connection");
         check(StartupIntegration.Quote("a\"b\\") == "\"a\\\"b\\\\\"", "Windows startup argument quoting preserves quotes and trailing backslashes");
+    }
+
+    static void CheckPreparedRules(Action<bool, string> check)
+    {
+        byte[] payload = """
+            {"r\u0075les":[
+              {"domain_suffix":[],"domain":["ONLY.example"],"domain_keyword":["TaG","tag"],"domain_regex":["^rx$"]},
+              {"domain_suf\u0066ix":["пример.рф","example.org"],"domain":["only.example"],"domain_keyword":["ag"]},
+              {"domain_suffix":["XN--E1AFMKFD.XN--P1AI."],"domain_regex":["^rx$"]}
+            ],"version":3}
+            """u8.ToArray();
+        var (plan, index) = BrokerPlanBuilder.ReadDomainRules(payload, default);
+        var cached = DomainCoverage.FromUtf8(payload);
+        check(cached.Count == 7 && index.Count == cached.Count && plan.Keyword.SequenceEqual(["TaG", "tag", "ag"]) &&
+            plan.Suffix.SequenceEqual(["xn--e1afmkfd.xn--p1ai", "example.org"]) &&
+            cached.Match("sub.пример.рф") == "xn--e1afmkfd.xn--p1ai" && cached.Match("ag.tag.example") == "keyword:TaG" &&
+            cached.Match("only.example") == null && cached.Match("rx") == null,
+            "Editor and broker share escaped keys, split rule deduplication, IDN and first-keyword precedence");
+        var transient = DomainCoverage.FromUtf8("""{"rules":[{"domain":["a.example"],"domain_regex":["^test$"]}]}"""u8.ToArray());
+        check(cached.EstimatedCacheBytes > transient.EstimatedCacheBytes && transient.EstimatedCacheBytes == 0,
+            "The cache charges retained suffixes and keywords but not transient exact hosts or regular expressions");
+        foreach (string text in new[]
+        {
+            """{"rules":[{"domain":["a.org"],"dom\u0061in":["b.org"]}]}""",
+            """{"rules":[],"r\u0075les":[{"domain":["a.org"]}]}""",
+            """{"version":3,"rules":[{"domain":["a.org"]}],"version":3}""",
+            """{"rules":[{"domain":["a.org"],"unknown":[] }]}""",
+            """{"rules":[{"domain":["a.org"],"domain_regex":null}]}""",
+            """{"rules":[{"domain":["a.org"],"domain_keyword":[""]}]}""",
+            """{"rules":[{"domain_keyword":["ab\u0000cd"]}]}""",
+            """{"rules":[{"domain_suffix":["a.org"]}]} []""",
+            """{"rules":[{"domain_suffix":["a.org"]}""",
+            """{"rules":[{"domain_suffix":[[[[[[[["a.org"]]]]]]]]}]}"""
+        })
+        {
+            bool rejected = false;
+            try
+            {
+                DomainCoverage.FromUtf8(System.Text.Encoding.UTF8.GetBytes(text));
+            }
+            catch (Exception error) when (error is InvalidDataException or System.Text.Json.JsonException) { rejected = true; }
+            check(rejected, "The editor rejects ambiguous, malformed and unsupported prepared rules");
+        }
+        bool cancelled = false;
+        try
+        {
+            DomainCoverage.FromUtf8(payload, new CancellationToken(true));
+        }
+        catch (OperationCanceledException) { cancelled = true; }
+        check(cancelled, "A cancelled rule read never returns a partial index");
     }
 }

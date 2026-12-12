@@ -265,28 +265,17 @@ public sealed class DomainCoverage
 
     internal static DomainCoverage FromUtf8(ReadOnlyMemory<byte> json, CancellationToken token = default)
     {
-        token.ThrowIfCancellationRequested();
-        using var document = JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false });
-        if (document.RootElement.ValueKind != JsonValueKind.Object ||
-            !document.RootElement.TryGetProperty("rules", out var rules) || rules.ValueKind != JsonValueKind.Array)
-            throw new InvalidDataException("Некорректная доменная база.");
-        return ReadTerms(Terms(), token);
-
-        IEnumerable<(DomainTermKind, string)> Terms()
+        var rules = PreparedDomainRules.Read(json, token);
+        // Approximate x64 size of retained strings, HashSet buckets and entries, and the keyword array.
+        // Count capacity as well as membership since duplicate-heavy arrays can reserve excess slots.
+        return new DomainCoverage(rules.Suffix, [.. rules.Keywords], rules.Exact.Count + rules.Expressions.Count)
         {
-            foreach (var rule in rules.EnumerateArray())
-            {
-                token.ThrowIfCancellationRequested();
-                if (rule.ValueKind != JsonValueKind.Object)
-                    continue;
-                foreach (var (key, kind) in RuleFields)
-                {
-                    if (!rule.TryGetProperty(key, out var values) || values.ValueKind != JsonValueKind.Array)
-                        continue;
-                    foreach (var value in values.EnumerateArray())
-                        yield return (kind, value.GetString() ?? throw new InvalidDataException("Пустое доменное правило."));
-                }
-            }
-        }
+            EstimatedCacheBytes = rules.RetainedTextBytes + 20L * rules.Suffix.Capacity + (long)IntPtr.Size * rules.Keywords.Count
+        };
+    }
+
+    internal long EstimatedCacheBytes
+    {
+        get; private init;
     }
 }
