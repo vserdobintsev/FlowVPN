@@ -372,6 +372,41 @@ func TestUDPAuthenticationOwnerAndLifecycle(t *testing.T) {
 	}
 }
 
+func TestConcurrentUDPReplies(t *testing.T) {
+	fixture := mockShadowsocks(t, "chacha20-ietf-poly1305")
+	s := startFixtureAdapter(t, fixture.config)
+	for id := range 4 {
+		t.Run(strconv.Itoa(id), func(t *testing.T) {
+			t.Parallel()
+			_, bound := socksClient(t, s.Port(), fixture.config, 3, "remote.invalid:53")
+			client, err := net.Dial("udp4", bound)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			if err := client.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			reply := make([]byte, maxUDPHeader+maxDatagram)
+			for _, address := range []string{"echo.invalid:443", "192.0.2.1:53", "[2001:db8::1]:443", "x:1"} {
+				header, err := encodeAddress(address)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, size := range []int{maxDatagram, 1, 128} {
+					packet := append(append([]byte{0, 0, 0}, header...), bytes.Repeat([]byte{byte(id + 1)}, size)...)
+					if _, err := client.Write(packet); err != nil {
+						t.Fatal(err)
+					}
+					if n, err := client.Read(reply); err != nil || !bytes.Equal(packet, reply[:n]) {
+						t.Fatalf("UDP echo for %s with %d bytes: got %d bytes, %v", address, size, n, err)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestActiveOneWayUDPAssociation(t *testing.T) {
 	fixture := mockShadowsocks(t, "chacha20-ietf-poly1305")
 	out, err := makeOutbound(fixture.config)

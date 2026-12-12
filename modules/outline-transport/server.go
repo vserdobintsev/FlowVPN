@@ -25,7 +25,8 @@ const (
 	handshakeTimeout  = 10 * time.Second
 	idleTimeout       = 2 * time.Minute
 	streamIdleTimeout = 10 * time.Minute
-	maxDatagram       = 16*1024 - 512 // Room for the SDK's salt, tag and SOCKS address.
+	maxDatagram       = 16*1024 - 512       // Room for the SDK's salt, tag and SOCKS address.
+	maxUDPHeader      = 3 + 1 + 1 + 255 + 2 // RSV/FRAG, ATYP, longest domain and port.
 )
 
 var errSocks = errors.New("invalid SOCKS request")
@@ -393,7 +394,8 @@ func (s *server) serveUDP(control *net.TCPConn, owner uint32, idle time.Duration
 	go func() {
 		defer workers.Done()
 		defer finish()
-		buffer := make([]byte, maxDatagram+263)
+		// One extra byte lets us reject oversized packets even with a full header.
+		buffer := make([]byte, maxUDPHeader+maxDatagram+1)
 		for {
 			n, from, err := local.ReadFromUDPAddrPort(buffer)
 			if err != nil {
@@ -442,10 +444,9 @@ func (s *server) serveUDP(control *net.TCPConn, owner uint32, idle time.Duration
 	go func() {
 		defer workers.Done()
 		defer finish()
-		buffer := make([]byte, maxDatagram)
-		packetBuffer := make([]byte, 3+259+maxDatagram)
+		var buffer udpReplyBuffer
 		for {
-			n, from, err := upstream.ReadFrom(buffer)
+			n, from, err := upstream.ReadFrom(buffer[maxUDPHeader:])
 			if err != nil {
 				return
 			}
@@ -455,13 +456,10 @@ func (s *server) serveUDP(control *net.TCPConn, owner uint32, idle time.Duration
 			if !destination.IsValid() || !udpOwnedBy(destination, owner) {
 				continue
 			}
-			header, err := encodeAddress(from.String())
+			packet, err := buffer.packet(from.String(), n)
 			if err != nil {
 				continue
 			}
-			packet := packetBuffer[:3+len(header)+n]
-			copy(packet[3:], header)
-			copy(packet[3+len(header):], buffer[:n])
 			if watchdog.beginWrite(local) != nil {
 				return
 			}
@@ -476,7 +474,14 @@ func (s *server) serveUDP(control *net.TCPConn, owner uint32, idle time.Duration
 	workers.Wait()
 }
 
-func encodeAddress(address string) ([]byte, error) {
+// The payload always starts at maxUDPHeader. Prepend the variable-length header
+// immediately before it so even a large datagram needs no second payload copy.
+type udpReplyBuffer [maxUDPHeader + maxDatagram]byte
+
+func (b *udpReplyBuffer) packet(address string, n int) ([]byte, error) {
+	if n < 0 || n > maxDatagram {
+		return nil, errSocks
+	}
 	host, portText, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, errSocks
@@ -485,18 +490,25 @@ func encodeAddress(address string) ([]byte, error) {
 	if err != nil || port < 1 || port > 65535 {
 		return nil, errSocks
 	}
-	var result []byte
+	var packet []byte
 	if ip, err := netip.ParseAddr(host); err == nil {
-		if ip.Is4() {
-			result = append([]byte{1}, ip.AsSlice()...)
-		} else {
-			result = append([]byte{4}, ip.AsSlice()...)
+		raw := ip.AsSlice()
+		packet = b[maxUDPHeader-(3+1+len(raw)+2) : maxUDPHeader+n]
+		packet[3] = 1
+		if ip.Is6() {
+			packet[3] = 4
 		}
+		copy(packet[4:], raw)
 	} else {
 		if len(host) == 0 || len(host) > 255 {
 			return nil, errSocks
 		}
-		result = append([]byte{3, byte(len(host))}, host...)
+		packet = b[maxUDPHeader-(3+2+len(host)+2) : maxUDPHeader+n]
+		packet[3], packet[4] = 3, byte(len(host))
+		copy(packet[5:], host)
 	}
-	return append(result, byte(port>>8), byte(port)), nil
+	// A previous, longer address may overlap the reserved bytes and FRAG.
+	clear(packet[:3])
+	binary.BigEndian.PutUint16(b[maxUDPHeader-2:maxUDPHeader], uint16(port))
+	return packet, nil
 }

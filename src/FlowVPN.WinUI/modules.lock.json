@@ -9,7 +9,7 @@
       "ExecutableName": "flowvpn-outline-transport.exe",
       "DownloadUrl": "https://github.com/vserdobintsev/FlowVPN/releases/download/outline-transport-v1.0.3/flowvpn-outline-transport.exe",
       "SizeBytes": 3947008,
-      "Sha256": "af1ba5821f6a176da2204d91c9ee34498b5d70b58a8d76c971ad0685efed511f",
+      "Sha256": "36b514c43bd9dde7a5835f4447d8ea505e9d23edca60931c5efed67a15216377",
       "Capabilities": ["outline.ss-prefix.tcp.v1"],
       "ProtocolVersion": 1,
       "Architecture": "x64"
