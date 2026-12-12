@@ -32,6 +32,7 @@ internal sealed partial class FluentWindow : Window
     DateTime nextUpdate = DateTime.MinValue;
     T C<T>(string name) where T : class => (root.FindName(name) as T) ?? throw new Exception("UI element: " + name);
     VpnProfile? Profile => (C<ListView>("ProfileList").SelectedItem as ListViewItem)?.Tag as VpnProfile ?? settings.Profiles.FirstOrDefault(p => p.Id == settings.SelectedProfileId);
+    string? ActiveProfileName => settings.Profiles.FirstOrDefault(p => p.Id == engine.ActiveProfileId)?.Name ?? engine.ActiveProfile;
     VpnSource? Source => (C<ListView>("SourceList").SelectedItem as ListViewItem)?.Tag as VpnSource;
     static SolidColorBrush Color(byte r, byte g, byte b) => new(Windows.UI.Color.FromArgb(255, r, g, b));
     public FluentWindow()
@@ -261,6 +262,7 @@ internal sealed partial class FluentWindow : Window
             _ => "Выбранные приложения и адреса из общей базы — через VPN. Остальное — напрямую."
         };
         C<ListView>("AppList").IsEnabled = Profile?.Mode != "all";
+        UpdateApplicationSelection();
     }
     void HookSavedToggle(string name, Func<bool> read, Action<bool> write, Action? changed = null)
     {
@@ -337,7 +339,7 @@ internal sealed partial class FluentWindow : Window
         C<Button>("ProfileReconnectButton").IsEnabled = canReconnect;
         C<Button>("ProfileReconnectButton").Visibility = engine.Running ? Visibility.Visible : Visibility.Collapsed;
         C<TextBlock>("StatusText").Text = Entry.Preview ? "Предпросмотр" : busy ? "Подключение…" : engine.Running ? (engine.Healthy ? "Подключено" : "Нет связи") : "Отключено";
-        C<TextBlock>("StatusDetail").Text = Entry.Preview ? "Проверка интерфейса · VPN не запускается" : preparingConnection && !engine.Busy ? "Подготовка общей базы…" : busy ? engine.Status : engine.Running ? "Профиль: " + engine.ActiveProfile + "  ·  " + engine.Status.Replace("Подключено  •  ", "") : engine.Status == "Отключено" ? "Подключение запускается вручную" : engine.Status;
+        C<TextBlock>("StatusDetail").Text = Entry.Preview ? "Проверка интерфейса · VPN не запускается" : preparingConnection && !engine.Busy ? "Подготовка общей базы…" : busy ? engine.Status : engine.Running ? "Профиль: " + ActiveProfileName + "  ·  " + engine.Status.Replace("Подключено  •  ", "") : engine.Status == "Отключено" ? "Подключение запускается вручную" : engine.Status;
         C<Microsoft.UI.Xaml.Shapes.Ellipse>("StatusDot").Fill = engine.Healthy ? Color(0, 145, 125) : engine.Running ? Color(210, 135, 35) : Color(130, 145, 163);
         C<ProgressRing>("BusyRing").IsActive = busy;
         C<ProgressRing>("BusyRing").Visibility = busy ? Visibility.Visible : Visibility.Collapsed;

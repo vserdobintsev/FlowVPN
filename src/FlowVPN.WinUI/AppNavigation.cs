@@ -19,6 +19,8 @@ internal sealed partial class FluentWindow
         try
         {
             int previousPage = page;
+            if (previousPage == 0 && index != 0)
+                RememberApplicationScroll();
             if (previousPage == 3 && index != 3)
                 ClearDisplayedLog();
             if (previousPage != index)

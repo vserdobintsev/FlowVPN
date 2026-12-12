@@ -65,16 +65,17 @@ internal sealed partial class FluentWindow
         taskbar.Update(command);
         string state = Entry.Preview ? "preview" : busy ? "busy" : engine.Running ? (engine.Healthy ? "connected" : "warning") : "disconnected";
         tray.Icon = TrayArt.Status(state);
-        string text = Entry.Preview ? "FlowVPN · предпросмотр" : busy ? "FlowVPN · подключение" : engine.Running ? "FlowVPN · " + (engine.Healthy ? engine.ActiveProfile : "Нет связи · " + engine.ActiveProfile) : "FlowVPN · отключено";
+        var activeName = engine.Running ? ActiveProfileName : null;
+        string text = Entry.Preview ? "FlowVPN · предпросмотр" : busy ? "FlowVPN · подключение" : engine.Running ? "FlowVPN · " + (engine.Healthy ? activeName : "Нет связи · " + activeName) : "FlowVPN · отключено";
         tray.Text = text.Length > 63 ? text[..63] : text;
         if (trayToggle != null)
         {
             trayToggle.Enabled = command.Enabled;
             trayToggle.Text = command.Tooltip;
             trayToggle.Image = engine.Running ? trayDisconnectImage : trayConnectImage;
-            trayToggle.ToolTipText = engine.Running ? "Активный профиль: " + engine.ActiveProfile : "Выбран: " + (Profile?.Name ?? "нет профиля");
+            trayToggle.ToolTipText = engine.Running ? "Активный профиль: " + activeName : "Выбран: " + (Profile?.Name ?? "нет профиля");
         }
-        trayStatus?.Text = Entry.Preview ? "Предпросмотр · VPN не запускается" : engine.Running ? (engine.Healthy ? "Подключено: " : "Нет связи: ") + engine.ActiveProfile : "Выбран: " + (Profile?.Name ?? "нет профиля");
+        trayStatus?.Text = Entry.Preview ? "Предпросмотр · VPN не запускается" : engine.Running ? (engine.Healthy ? "Подключено: " : "Нет связи: ") + activeName : "Выбран: " + (Profile?.Name ?? "нет профиля");
         foreach (var (profileItem, item) in trayProfiles)
         {
             item.Checked = profileItem.Id == settings.SelectedProfileId;

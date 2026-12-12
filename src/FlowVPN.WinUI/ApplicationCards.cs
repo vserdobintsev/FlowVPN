@@ -117,8 +117,40 @@ internal sealed partial class FluentWindow
         }
     }
 
+    void RememberApplicationScroll()
+    {
+        applicationScrollVersion++;
+        var list = C<ListView>("AppList");
+        if (list.Items.Count > 0)
+            savedApplicationScroll ??= CaptureApplicationScroll(list);
+    }
+
+    bool SameApplicationGroups(List<ApplicationGroup> groups)
+    {
+        if (applicationGroups.Count != groups.Count)
+            return false;
+        for (int index = 0; index < groups.Count; index++)
+        {
+            var old = applicationGroups[index];
+            var next = groups[index];
+            if (old.Id != next.Id || old.Name != next.Name || old.IconPath != next.IconPath ||
+                !old.Rules.SequenceEqual(next.Rules))
+                return false;
+        }
+        return true;
+    }
+
     void BindApplications(VpnProfile? profile)
     {
+        bool profileChanged = boundAppsProfileId != profile?.Id;
+        if (profileChanged)
+        {
+            boundAppsProfileId = null;
+            applicationScrollVersion++;
+            selectedApplications.Clear();
+            expandedApplications.Clear();
+            savedApplicationScroll = null;
+        }
         if (inTray || page != 0)
         {
             appsNeedBinding = true;
@@ -128,13 +160,14 @@ internal sealed partial class FluentWindow
         var groups = ApplicationGroups.Create(profile?.Apps ?? [], detectedPresets);
         bool virtualize = groups.Count > MaxEagerApplicationGroups;
         bool wasVirtualized = list.ItemsSource != null;
-        if (boundAppsProfileId != profile?.Id)
+        if (!profileChanged && !appDetailsReleased && list.Items.Count > 0 && SameApplicationGroups(groups))
         {
-            selectedApplications.Clear();
-            expandedApplications.Clear();
-            savedApplicationScroll = null;
+            appsNeedBinding = false;
+            UpdateApplicationSelection();
+            RestoreApplicationScroll();
+            return;
         }
-        else if (list.Items.Count > 0 && wasVirtualized != virtualize)
+        if (!profileChanged && list.Items.Count > 0)
             savedApplicationScroll ??= CaptureApplicationScroll(list);
 
         appsNeedBinding = appDetailsReleased = false;
@@ -268,8 +301,12 @@ internal sealed partial class FluentWindow
         return view;
     }
 
-    void UpdateApplicationSelection() => C<Button>("RemoveApps").IsEnabled =
-        selectedApplications.Count > 0 && Profile?.Mode != "all";
+    void UpdateApplicationSelection()
+    {
+        int count = selectedApplications.Count;
+        C<TextBlock>("RemoveAppsText").Text = count > 0 ? $"Убрать · {count}" : "Убрать";
+        C<Button>("RemoveApps").IsEnabled = count > 0 && Profile?.Mode != "all";
+    }
 
     void ClearApplicationCards()
     {

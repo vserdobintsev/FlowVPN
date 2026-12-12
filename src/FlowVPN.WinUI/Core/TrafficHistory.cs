@@ -199,7 +199,10 @@ internal sealed class TrafficTimeline(TimeProvider? timeProvider = null)
             if (history.Begin(sample.SessionId, profileId))
                 anchored = false;
             var frames = sample.Frames;
-            latest = frames is null ? sample : sample with { Frames = null };
+            latest = frames is null ? sample : sample with
+            {
+                Frames = null
+            };
             receivedAt = tick;
             if (frames is { Length: > 0 })
             {
@@ -293,8 +296,17 @@ internal static class TrafficConnectionGroups
     }
     public static IReadOnlyList<TrafficConnectionGroup> Build(IReadOnlyList<CoreConnection> connections, TrafficGrouping grouping, TrafficSort sort, string search)
     {
-        var result = connections.Where(c => search.Length == 0 || (c.Host + " " + c.DestinationIp + " " + c.ProcessPath + " " + c.Route)
-            .Contains(search, StringComparison.OrdinalIgnoreCase)).GroupBy(c => grouping == TrafficGrouping.Application ? c.ProcessPath : Address(c), StringComparer.OrdinalIgnoreCase)
+        // A single term cannot cross a field boundary. Keep the original joined
+        // search for phrases, including queries spanning multiple fields.
+        bool phrase = search.Contains(' ');
+        bool Matches(CoreConnection c) => phrase
+            ? $"{c.Host} {c.DestinationIp} {c.ProcessPath} {c.Route}".Contains(search, StringComparison.OrdinalIgnoreCase)
+            : c.Host.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+              c.DestinationIp.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+              c.ProcessPath.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+              c.Route.Contains(search, StringComparison.OrdinalIgnoreCase);
+        var filtered = search.Length == 0 ? connections : connections.Where(Matches);
+        var result = filtered.GroupBy(c => grouping == TrafficGrouping.Application ? c.ProcessPath : Address(c), StringComparer.OrdinalIgnoreCase)
             .Select(group =>
             {
                 var rows = group.OrderByDescending(c => Sum(c.Uploaded, c.Downloaded)).ThenBy(c => c.Id, StringComparer.Ordinal).ToArray();

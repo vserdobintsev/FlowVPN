@@ -16,11 +16,18 @@ internal sealed partial class FluentWindow
 {
     TrafficTimeline Timeline => engine.Timeline;
     readonly DispatcherTimer trafficTimer = new() { Interval = TimeSpan.FromSeconds(1) };
-    readonly Dictionary<string, TrafficGroupRow> trafficRows = new(StringComparer.OrdinalIgnoreCase);
+    readonly DispatcherTimer trafficSearchTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
+    readonly HashSet<string> expandedTrafficGroups = new(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<int, TrafficGroupRow> realizedTrafficRows = [];
+    IReadOnlyList<TrafficConnectionGroup> trafficGroups = [];
+    TrafficGrouping trafficGrouping;
+    readonly record struct TrafficAnchor(string Key, double Top);
+    TrafficAnchor? savedTrafficAnchor;
     TrafficPoint[] trafficPlotPoints = [], pausedTrafficPoints = [];
     CoreTrafficSnapshot? pausedTraffic;
     string displayedTrafficSession = "";
     CoreSnapshot? pausedConnections, renderedConnections, observedConnections;
+    bool trafficSearchDirty;
     long observedConnectionsAt, observedConnectionsAge, pausedConnectionsAge;
     string pausedControlError = "";
     DateTimeOffset trafficPlotStart, trafficPlotEnd, pausedTrafficEnd;
@@ -33,13 +40,14 @@ internal sealed partial class FluentWindow
     bool TrafficVisible => trafficHooked && !windowClosed && page == 10 && AppWindow.IsVisible &&
         AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized };
 
-    sealed class TrafficGroupRow
+    sealed class TrafficGroupRow(Expander? control = null)
     {
+        public int Index;
         public required TrafficConnectionGroup Group
         {
             get; set;
         }
-        public readonly Expander Control = new() { HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        public readonly Expander Control = control ?? new();
         public readonly TextBlock Name = new() { FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
         public readonly TextBlock Summary = new() { FontSize = 12, Opacity = .75, TextWrapping = TextWrapping.Wrap };
         public readonly StackPanel Connections = new() { Spacing = 10 };
@@ -122,7 +130,24 @@ internal sealed partial class FluentWindow
         C<Expander>("TrafficDetails").Expanding += (_, _) => UpdateTrafficConnections(force: true);
         C<ComboBox>("TrafficGrouping").SelectionChanged += (_, _) => UpdateTrafficConnections(force: true);
         C<ComboBox>("TrafficSort").SelectionChanged += (_, _) => UpdateTrafficConnections(force: true);
-        C<TextBox>("TrafficSearch").TextChanged += (_, _) => UpdateTrafficConnections(force: true);
+        var groups = C<ItemsRepeater>("TrafficGroups");
+        groups.ElementPrepared += PrepareTrafficRow;
+        groups.ElementClearing += ClearTrafficRow;
+        trafficSearchTimer.Tick += (_, _) =>
+        {
+            trafficSearchTimer.Stop();
+            if (C<Expander>("TrafficDetails").IsExpanded)
+                UpdateTrafficConnections(force: true, searchEdited: true);
+        };
+        C<TextBox>("TrafficSearch").TextChanged += (_, _) =>
+        {
+            trafficSearchTimer.Stop();
+            // A hidden tab stops the debounce timer. A null snapshot on return must
+            // still replace stale results from the previous filter.
+            trafficSearchDirty = true;
+            if (TrafficVisible && C<Expander>("TrafficDetails").IsExpanded)
+                trafficSearchTimer.Start();
+        };
         C<Grid>("TrafficPlot").SizeChanged += (_, _) => RenderTrafficChart();
         C<Grid>("TrafficDetailsControls").SizeChanged += (_, _) => LayoutTrafficControls();
         var chart = C<ContentControl>("TrafficChart");
@@ -138,7 +163,10 @@ internal sealed partial class FluentWindow
         engine.TrafficChanged -= TrafficChanged;
         trafficTimer.Stop();
         trafficHooked = false;
-        trafficRows.Clear();
+        ClearTrafficGroups();
+        var groups = C<ItemsRepeater>("TrafficGroups");
+        groups.ElementPrepared -= PrepareTrafficRow;
+        groups.ElementClearing -= ClearTrafficRow;
         trafficPlotPoints = pausedTrafficPoints = [];
         pausedTraffic = null;
         pausedConnections = renderedConnections = observedConnections = null;
@@ -147,8 +175,7 @@ internal sealed partial class FluentWindow
 
     void ReleaseTrafficVisuals()
     {
-        trafficRows.Clear();
-        C<StackPanel>("TrafficGroups").Children.Clear();
+        ClearTrafficGroups(keepExpansion: true);
         renderedConnections = observedConnections = null;
         renderedTrafficChart = null;
         trafficPlotPoints = [];
@@ -181,8 +208,7 @@ internal sealed partial class FluentWindow
         displayedTrafficSession = session;
         ResumeTraffic();
         observedConnections = renderedConnections = null;
-        trafficRows.Clear();
-        C<StackPanel>("TrafficGroups").Children.Clear();
+        ClearTrafficGroups();
         trafficPlotPoints = [];
     }
 
@@ -207,6 +233,7 @@ internal sealed partial class FluentWindow
         if (!TrafficVisible)
         {
             trafficTimer.Stop();
+            trafficSearchTimer.Stop();
             return;
         }
         if (engine.Running && !trafficTimer.IsEnabled)
@@ -221,13 +248,12 @@ internal sealed partial class FluentWindow
         if (!sameProfile)
         {
             C<TextBlock>("TrafficEmptyTitle").Text = engine.Running ? "Сейчас подключён другой профиль" : "Трафик появится после подключения";
-            C<TextBlock>("TrafficEmptyHint").Text = engine.Running ? $"Откройте профиль «{engine.ActiveProfile}», чтобы увидеть его сеанс." :
+            C<TextBlock>("TrafficEmptyHint").Text = engine.Running ? $"Откройте профиль «{ActiveProfileName}», чтобы увидеть его сеанс." :
                 "Подключите этот профиль. График хранит последние 15 минут только в памяти и очищается при новом сеансе.";
             if (!engine.Running)
             {
                 ResumeTraffic();
-                trafficRows.Clear();
-                C<StackPanel>("TrafficGroups").Children.Clear();
+                ClearTrafficGroups();
                 renderedConnections = null;
             }
             return;
@@ -445,7 +471,7 @@ internal sealed partial class FluentWindow
         Grid.SetRow(C<TextBox>("TrafficSearch"), narrow ? 2 : 1);
     }
 
-    void UpdateTrafficConnections(bool force = false)
+    void UpdateTrafficConnections(bool force = false, bool searchEdited = false)
     {
         if (!TrafficVisible || !engine.Running || engine.ActiveProfileId != Profile?.Id || (!force && !C<Expander>("TrafficDetails").IsExpanded))
             return;
@@ -459,60 +485,199 @@ internal sealed partial class FluentWindow
         coverage.Message = string.Join(" ", new[] {
             truncated ? $"Показаны {snapshot!.Connections.Count} из {total} активных соединений. Суммы групп относятся только к показанным." : "",
             stale || controlError ? "Список ожидает обновления. Время последнего снимка указано ниже." : "" }.Where(s => s.Length > 0));
-        if (!force && ReferenceEquals(snapshot, renderedConnections))
+        if (!force && (trafficSearchTimer.IsEnabled || !trafficSearchDirty && ReferenceEquals(snapshot, renderedConnections)))
             return;
+        trafficSearchTimer.Stop();
         renderedConnections = snapshot;
         var grouping = (TrafficGrouping)Math.Max(0, C<ComboBox>("TrafficGrouping").SelectedIndex);
         var sort = (TrafficSort)Math.Max(0, C<ComboBox>("TrafficSort").SelectedIndex);
-        var groups = TrafficConnectionGroups.Build(snapshot?.Connections ?? [], grouping, sort, C<TextBox>("TrafficSearch").Text.Trim());
+        var search = C<TextBox>("TrafficSearch").Text.Trim();
+        var groups = TrafficConnectionGroups.Build(snapshot?.Connections ?? [], grouping, sort, search);
         C<TextBlock>("TrafficDetailsHint").Text = trafficPaused ? $"Соединения на {pausedTrafficEnd.ToLocalTime():HH:mm:ss}. Просмотр приостановлен; это не история закрытых соединений." :
             "Только открытые соединения, обновление примерно раз в 4 секунды. Их объём не равен полному объёму сеанса.";
         C<TextBlock>("TrafficConnectionsSummary").Text = snapshot == null ? "Ожидаем список соединений…" :
             $"Показано соединений: {groups.Sum(g => g.Connections.Count)} из {snapshot.Connections.Count} · Снимок {snapshot.CapturedAt.ToLocalTime():HH:mm:ss}";
         C<TextBlock>("TrafficConnectionsEmpty").Visibility = groups.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        C<TextBlock>("TrafficConnectionsEmpty").Text = C<TextBox>("TrafficSearch").Text.Length > 0 ? "Совпадений не найдено." : "Сейчас нет активных соединений.";
-        var panel = C<StackPanel>("TrafficGroups");
-        var keys = groups.Select(g => grouping + ":" + g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (string key in trafficRows.Keys.Where(k => !keys.Contains(k)).ToArray())
+        C<TextBlock>("TrafficConnectionsEmpty").Text = search.Length > 0 ? "Совпадений не найдено." : "Сейчас нет активных соединений.";
+        BindTrafficGroups(groups, grouping, search.Length != 0, searchEdited);
+        trafficSearchDirty = false;
+    }
+
+    void ClearTrafficGroups(bool keepExpansion = false)
+    {
+        trafficSearchTimer.Stop();
+        if (keepExpansion)
+            savedTrafficAnchor ??= CaptureTrafficAnchor();
+        else
         {
-            panel.Children.Remove(trafficRows[key].Control);
-            trafficRows.Remove(key);
+            expandedTrafficGroups.Clear();
+            savedTrafficAnchor = null;
         }
-        for (int index = 0; index < groups.Count; index++)
+        if (trafficGroups.Count == 0)
+            return;
+        C<ItemsRepeater>("TrafficGroups").ItemsSource = null;
+        realizedTrafficRows.Clear();
+        trafficGroups = [];
+    }
+
+    void PrepareTrafficRow(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
+    {
+        var control = (Expander)args.Element;
+        if (control.Tag is not TrafficGroupRow row)
         {
-            var group = groups[index];
-            string key = grouping + ":" + group.Key;
-            if (!trafficRows.TryGetValue(key, out var row))
+            row = new(control)
             {
-                row = new()
+                Group = trafficGroups[args.Index]
+            };
+            var header = new StackPanel { Spacing = 4 };
+            header.Children.Add(row.Name);
+            header.Children.Add(row.Summary);
+            control.Header = header;
+            control.Tag = row;
+            control.RegisterPropertyChangedCallback(Expander.IsExpandedProperty, (_, _) =>
+            {
+                if (control.Content == null)
+                    return; // Programmatic change while rebinding a recycled control.
+                if (control.IsExpanded)
                 {
-                    Group = group
-                };
-                var header = new StackPanel { Spacing = 4 };
-                header.Children.Add(row.Name);
-                header.Children.Add(row.Summary);
-                row.Control.Header = header;
-                row.Control.Content = row.Connections;
-                var captured = row;
-                row.Control.Expanding += (_, _) => FillTrafficGroup(captured, grouping);
-                row.Control.Collapsed += (_, _) =>
+                    expandedTrafficGroups.Add(row.Group.Key);
+                    FillTrafficGroup(row, trafficGrouping);
+                }
+                else
                 {
-                    captured.Items.Clear();
-                    captured.Connections.Children.Clear();
-                };
-                trafficRows.Add(key, row);
-            }
-            row.Group = group;
+                    expandedTrafficGroups.Remove(row.Group.Key);
+                    row.Items.Clear();
+                    row.Connections.Children.Clear();
+                }
+            });
+        }
+        row.Index = args.Index;
+        realizedTrafficRows.Add(row.Index, row);
+        BindTrafficRow(row, trafficGroups[args.Index]);
+    }
+
+    void ClearTrafficRow(ItemsRepeater sender, ItemsRepeaterElementClearingEventArgs args)
+    {
+        if (args.Element is not Expander { Tag: TrafficGroupRow row })
+            return;
+        realizedTrafficRows.Remove(row.Index);
+        row.Control.Content = null;
+        row.Items.Clear();
+        row.Connections.Children.Clear();
+        row.Group = new("", "", "", 0, 0, []);
+    }
+
+    void BindTrafficRow(TrafficGroupRow row, TrafficConnectionGroup group)
+    {
+        var old = row.Group;
+        bool changed = row.Control.Content == null || !StringComparer.OrdinalIgnoreCase.Equals(old.Key, group.Key);
+        if (changed)
+        {
+            row.Items.Clear();
+            row.Connections.Children.Clear();
+            row.Control.Content = null;
+            row.Control.IsExpanded = expandedTrafficGroups.Contains(group.Key);
+            row.Control.Content = row.Connections;
+        }
+        row.Group = group;
+        if (changed || old.Name != group.Name || old.Detail != group.Detail)
+        {
             row.Name.Text = group.Name;
-            row.Summary.Text = $"Соединений: {group.Connections.Count} · ↓ {TrafficBytes(group.Downloaded)} · ↑ {TrafficBytes(group.Uploaded)}";
             ToolTipService.SetToolTip(row.Control, group.Detail.Length > 0 ? group.Detail : group.Name);
-            if (row.Control.IsExpanded)
-                FillTrafficGroup(row, grouping);
-            if (index >= panel.Children.Count || !ReferenceEquals(panel.Children[index], row.Control))
+        }
+        if (changed || old.Downloaded != group.Downloaded || old.Uploaded != group.Uploaded || old.Connections.Count != group.Connections.Count)
+            row.Summary.Text = $"Соединений: {group.Connections.Count} · ↓ {TrafficBytes(group.Downloaded)} · ↑ {TrafficBytes(group.Uploaded)}";
+        if (row.Control.IsExpanded && (changed || !old.Connections.SequenceEqual(group.Connections)))
+            FillTrafficGroup(row, trafficGrouping);
+    }
+
+    TrafficAnchor? CaptureTrafficAnchor()
+    {
+        if (realizedTrafficRows.Count == 0)
+            return null;
+        var scroll = C<ScrollViewer>("MainScroll");
+        if (scroll.VerticalOffset == 0)
+            return null;
+        foreach (var row in realizedTrafficRows.Values)
+        {
+            double top = row.Control.TransformToVisual(scroll).TransformPoint(new Point()).Y;
+            if (top <= 0 && top + row.Control.ActualHeight > 0)
+                return new(row.Group.Key, top);
+        }
+        return null;
+    }
+
+    void RestoreTrafficAnchor(ItemsRepeater repeater, TrafficAnchor anchor)
+    {
+        var scroll = C<ScrollViewer>("MainScroll");
+        for (int index = 0; index < trafficGroups.Count; index++)
+        {
+            if (!StringComparer.OrdinalIgnoreCase.Equals(trafficGroups[index].Key, anchor.Key))
+                continue;
+            var control = (FrameworkElement)repeater.GetOrCreateElement(index);
+            scroll.UpdateLayout();
+            double top = control.TransformToVisual(scroll).TransformPoint(new Point()).Y;
+            double offset = Math.Clamp(scroll.VerticalOffset + top - anchor.Top, 0, scroll.ScrollableHeight);
+            if (Math.Abs(offset - scroll.VerticalOffset) > .5)
+                scroll.ChangeView(null, offset, null, true);
+            return;
+        }
+    }
+
+    void BindTrafficGroups(IReadOnlyList<TrafficConnectionGroup> groups, TrafficGrouping grouping, bool filtered, bool searchEdited)
+    {
+        var repeater = C<ItemsRepeater>("TrafficGroups");
+        bool regroup = trafficGrouping != grouping;
+        if (regroup)
+        {
+            expandedTrafficGroups.Clear();
+            savedTrafficAnchor = null;
+        }
+        else if (!filtered && expandedTrafficGroups.Count > 0)
+            expandedTrafficGroups.IntersectWith(groups.Select(group => group.Key));
+
+        bool resize = groups.Count != trafficGroups.Count;
+        bool reorder = !resize && !regroup && realizedTrafficRows.Any(pair =>
+            !StringComparer.OrdinalIgnoreCase.Equals(pair.Value.Group.Key, groups[pair.Key].Key));
+        var anchor = !regroup && (resize || reorder) ? CaptureTrafficAnchor() : null;
+        if (filtered)
+            savedTrafficAnchor ??= anchor;
+        else if (savedTrafficAnchor is { } saved)
+        {
+            anchor = saved;
+            savedTrafficAnchor = null;
+        }
+
+        // If the search field is above the viewport, bring it back before shrinking
+        // the extent. Otherwise WinUI may reset the page above the filtered results.
+        if (searchEdited && filtered && groups.Count < trafficGroups.Count && anchor != null)
+        {
+            var scroll = C<ScrollViewer>("MainScroll");
+            var search = C<TextBox>("TrafficSearch");
+            double top = search.TransformToVisual(scroll).TransformPoint(new Point()).Y;
+            scroll.ChangeView(null, Math.Max(0, scroll.VerticalOffset + top - scroll.ViewportHeight / 2), null, true);
+            anchor = null;
+        }
+
+        // MainScroll supplies the viewport. Keep its slots stable during re-sorts
+        // and counter updates. Only a different item count needs a new source.
+        trafficGrouping = grouping;
+        trafficGroups = groups;
+        if (resize || regroup)
+            repeater.ItemsSource = groups.Count == 0 ? null : Enumerable.Range(0, groups.Count).ToArray();
+        else
+            foreach (var (index, row) in realizedTrafficRows)
+                BindTrafficRow(row, groups[index]);
+
+        if (anchor is { } position && groups.Count != 0)
+        {
+            // A shorter list changes the scroll extent on the next layout pass.
+            // Let MainScroll finish clamping its previous offset before restoring.
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
-                panel.Children.Remove(row.Control);
-                panel.Children.Insert(index, row.Control);
-            }
+                if (TrafficVisible && ReferenceEquals(trafficGroups, groups) && C<Expander>("TrafficDetails").IsExpanded)
+                    RestoreTrafficAnchor(repeater, position);
+            });
         }
     }
 

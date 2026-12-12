@@ -52,6 +52,10 @@ internal static class TrafficHistoryChecks
         var addresses = TrafficConnectionGroups.Build(connections, TrafficGrouping.Address, TrafficSort.Total, "");
         check(addresses.Count == 2 && addresses[0].Connections.Count == 2 && addresses[1].Name == "192.0.2.3", "Address grouping merges domain case and retains IP-only connections");
         check(TrafficConnectionGroups.Build(connections, TrafficGrouping.Application, TrafficSort.Total, "192.0.2.2").Single().Connections.Single().Id == "2", "Connection search includes destination IPs");
+        check(TrafficConnectionGroups.Build(connections, TrafficGrouping.Application, TrafficSort.Total, "BROWSER").Single().Connections.Count == 2,
+            "Single-term search includes application paths without regard to case");
+        check(TrafficConnectionGroups.Build(connections, TrafficGrouping.Address, TrafficSort.Total, "example.org 192.0.2.2").Single().Connections.Single().Id == "2",
+            "Phrases can span the host and destination IP fields");
         check(TrafficConnectionGroups.Sum(long.MaxValue - 1, 8) == long.MaxValue, "Large active traffic totals saturate instead of overflowing");
         check(TrafficConnectionGroups.Build([], TrafficGrouping.Address, TrafficSort.Uploaded, "").Count == 0, "Empty connection snapshots remain empty rather than preserving closed sockets");
     }
