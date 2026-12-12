@@ -179,15 +179,19 @@ internal sealed partial class FluentWindow
             modelOwner = selected.Id;
             try
             {
-                availableModels = catalog.GetCachedModels(selected.Id);
+                var snapshot = catalog.ReadSnapshot(selected.Id);
+                availableModels = snapshot.Models;
                 UpdateSuggestions();
                 if (selected.Id is "custom" or "chatgpt" || Entry.ReleaseUiTest || Entry.VisualTest)
                     return;
-                var found = await catalog.GetModelsAsync(selected.Id, request.Token);
+                var found = await catalog.GetModelsAsync(selected.Id, request.Token, snapshot);
                 if (request.IsCancellationRequested || closed || Current()?.Id != selected.Id)
                     return;
-                availableModels = found;
-                UpdateSuggestions();
+                if (!ReferenceEquals(found, snapshot.Models))
+                {
+                    availableModels = found;
+                    UpdateSuggestions();
+                }
                 if (previous == null && endpoint.Text.Trim().Length == 0 && !busy)
                 {
                     var urls = found.Select(m => m.BaseUrl).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.Ordinal).Take(2).ToArray();

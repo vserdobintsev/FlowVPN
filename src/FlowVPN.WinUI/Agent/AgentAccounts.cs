@@ -50,7 +50,10 @@ internal static class AgentAccounts
             get; set;
         }
         public Dictionary<string, ModelChoice> ModelChoices { get; set; } = new(StringComparer.Ordinal);
-        public string? EnvironmentFingerprint { get; set; }
+        public string? EnvironmentFingerprint
+        {
+            get; set;
+        }
         public string EnvironmentRevision { get; set; } = "";
     }
 
@@ -91,7 +94,7 @@ internal static class AgentAccounts
         {
             var file = Load();
             var enabled = VisibleAccounts(file).Where(a => a.Enabled).ToArray();
-            selected = enabled.FirstOrDefault(a => a.Id == file.LastAccountId && RememberedModel(file, a) != null);
+            selected = enabled.FirstOrDefault(a => a.Id == file.LastAccountId);
             selected ??= enabled.Length == 1 ? enabled[0] : null;
             if (selected == null)
                 return (null, null);
@@ -221,8 +224,11 @@ internal static class AgentAccounts
                     throw new InvalidOperationException("Адрес и ключ этого подключения задаются в переменных окружения.");
                 account = Clean(requested with
                 {
-                    FromEnvironment = true, CredentialRevision = env.CredentialRevision
+                    FromEnvironment = true,
+                    CredentialRevision = env.CredentialRevision
                 });
+                if (env.ModelId != account.ModelId)
+                    file.ModelChoices.Remove(account.Id);
                 file.EnvironmentSettings = account;
             }
             else
@@ -238,6 +244,8 @@ internal static class AgentAccounts
                 });
                 if (previous != null && (previous.Account.BaseUrl != account.BaseUrl || previous.Account.ProviderId != account.ProviderId))
                     ForgetModel(file, account.Id);
+                else if (previous != null && previous.Account.ModelId != account.ModelId)
+                    file.ModelChoices.Remove(account.Id);
                 bool isOAuth = account.ProviderId == "chatgpt";
                 if (oauth && !isOAuth || !oauth && isOAuth && secret != null)
                     throw new InvalidOperationException("Способ авторизации не соответствует провайдеру.");
@@ -248,7 +256,10 @@ internal static class AgentAccounts
                 bool sameCredential = previous != null && (replacement == null ||
                     (previous.Account.ProviderId == account.ProviderId && previous.Account.BaseUrl == account.BaseUrl &&
                      SameCredential(Reveal(previous.Secret), replacement, oauth)));
-                account = account with { CredentialRevision = sameCredential ? previous!.Account.CredentialRevision : NewRevision() };
+                account = account with
+                {
+                    CredentialRevision = sameCredential ? previous!.Account.CredentialRevision : NewRevision()
+                };
                 byte[] encrypted = replacement == null ? previous!.Secret : Protect(replacement);
                 file.Items.RemoveAll(item => item.Account.Id == account.Id);
                 file.Items.Add(new Saved(account, encrypted));
@@ -407,7 +418,10 @@ internal static class AgentAccounts
         }
         catch (ArgumentException) { return null; }
         if (file.EnvironmentSettings is { } saved && saved.BaseUrl == baseUrl)
-            return saved with { CredentialRevision = file.EnvironmentRevision };
+            return saved with
+            {
+                CredentialRevision = file.EnvironmentRevision
+            };
         return new(EnvironmentId, baseUrl == OpenAiUrl ? "openai" : "custom", "OpenAI · окружение",
             baseUrl, baseUrl == OpenAiUrl && file.EnvironmentSettings?.Enabled != false, null, true,
             CredentialRevision: file.EnvironmentRevision);
@@ -461,7 +475,10 @@ internal static class AgentAccounts
             return true;
         if (!oauth)
             return false;
-        try { return ChatGptSession.Parse(oldSecret).Subject == ChatGptSession.Parse(replacement).Subject; }
+        try
+        {
+            return ChatGptSession.Parse(oldSecret).Subject == ChatGptSession.Parse(replacement).Subject;
+        }
         catch (AgentProviderException) { return false; }
     }
 
@@ -475,7 +492,13 @@ internal static class AgentAccounts
             var item = file.Items[i];
             if (!string.IsNullOrEmpty(item.Account.CredentialRevision))
                 continue;
-            file.Items[i] = item with { Account = item.Account with { CredentialRevision = NewRevision() } };
+            file.Items[i] = item with
+            {
+                Account = item.Account with
+                {
+                    CredentialRevision = NewRevision()
+                }
+            };
             changed = true;
         }
         if (ReadEnvironment("OPENAI_API_KEY")?.Trim() is { Length: > 0 } key)
@@ -483,7 +506,10 @@ internal static class AgentAccounts
             // This identifier stays in the DPAPI-protected accounts file. Chats receive only a random revision.
             byte[] data = JsonSerializer.SerializeToUtf8Bytes(new[] { key, ReadEnvironment("OPENAI_ORG_ID"), ReadEnvironment("OPENAI_PROJECT_ID") });
             string fingerprint;
-            try { fingerprint = Convert.ToHexString(SHA256.HashData(data)); }
+            try
+            {
+                fingerprint = Convert.ToHexString(SHA256.HashData(data));
+            }
             finally { CryptographicOperations.ZeroMemory(data); }
             if (file.EnvironmentFingerprint != fingerprint)
             {

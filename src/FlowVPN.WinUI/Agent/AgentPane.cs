@@ -144,6 +144,15 @@ internal sealed partial class FluentWindow
             var current = AgentAccounts.List(true).FirstOrDefault(a => a.Id == id);
             if (agentAccount?.Id == id && agentAccount.SameDestination(current))
             {
+                // A tabless editor adopts its model on the first keystroke. Refresh only an inherited choice.
+                if (currentConversation == null && agentSelectionFromDefault && agentAccount.ModelId != current!.ModelId &&
+                    !agentContextNeedsReview && EmptyAgentEditor())
+                {
+                    ApplyDefaultAgentSelection();
+                    RenderAgentControls();
+                    RefreshAgentConversationNavigation();
+                    return;
+                }
                 agentAccount = current;
                 if (current!.SameDestination(contextAccount))
                     contextAccount = current;

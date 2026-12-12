@@ -89,7 +89,25 @@ internal static class AgentCatalogChecks
         env.Add("OPENAI_ORG_ID", "org-fixture");
         env.Add("OPENAI_PROJECT_ID", "proj_fixture");
         using var http = new HttpClient(new MockHttp());
+        var selection = new AgentCatalog(folder, http, new TestClock());
+        void CheckDefault(AgentAccount account)
+        {
+            var configured = AgentAccounts.Save(account with { ModelId = "one" });
+            AgentAccounts.RememberSelection(configured, new("two", "Two", account.BaseUrl, false, false, "chat-completions"));
+            var renamed = AgentAccounts.Save(configured with { Name = account.Name + " renamed" });
+            Require(AgentAccounts.DefaultSelection(selection).Model?.Id == "two", "renaming preserves the picker's choice");
+            var updated = AgentAccounts.Save(renamed with { ModelId = "three" });
+            Require(AgentAccounts.DefaultSelection(selection).Model?.Id == "three", "changing the default overrides a prior picker choice");
+            AgentAccounts.RememberSelection(updated, new("four", "Four", account.BaseUrl, false, false, "chat-completions"));
+            AgentAccounts.Save(updated with { ModelId = "" });
+            var cleared = AgentAccounts.DefaultSelection(selection);
+            Require(cleared.Account?.Id == account.Id && cleared.Model == null, "clearing the default keeps the provider among several accounts");
+        }
+        CheckDefault(duplicate);
+        duplicate = AgentAccounts.GetAccount(duplicate.Id);
         Require(Rejects(() => AgentAccounts.GetKey(ambient)), "changing the environment organization or project invalidates old bindings");
+        ambient = AgentAccounts.GetAccount(ambient.Id);
+        CheckDefault(ambient);
         ambient = AgentAccounts.GetAccount(ambient.Id);
         AgentAccounts.ApplyEnvironmentHeaders(ambient, http);
         Require(http.DefaultRequestHeaders.GetValues("OpenAI-Organization").Single() == "org-fixture" &&
@@ -162,6 +180,9 @@ internal static class AgentCatalogChecks
         int calls = mock.Calls;
         var restarted = new AgentCatalog(folder, client, clock);
         Require((await restarted.GetModelsAsync("groq", default)).Count == 2 && mock.Calls == calls, "restart reuses checked index and matching shard");
+        var snapshot = restarted.ReadSnapshot("groq");
+        Require(ReferenceEquals(snapshot.Models, await restarted.GetModelsAsync("groq", default, snapshot)) && mock.Calls == calls,
+            "the picker reuses a parsed matching shard without retaining an application-wide model cache");
         clock.Now = clock.Now.AddDays(1);
         mock.Queue.Enqueue(request =>
         {
@@ -173,7 +194,9 @@ internal static class AgentCatalogChecks
         mock.Queue.Enqueue(request => Reply(Index([1, 2, 3]), "\"next\""));
         await restarted.RefreshAsync(default);
         mock.Queue.Enqueue(request => Reply([3, 2, 1]));
-        Require((await restarted.GetModelsAsync("groq", default)).Any(m => m.Id == "good"), "broken shard keeps last known models");
+        int previousCalls = mock.Calls;
+        Require((await restarted.GetModelsAsync("groq", default, snapshot)).Any(m => m.Id == "good") && mock.Calls == previousCalls + 1,
+            "a changed index invalidates the picker snapshot and a broken replacement keeps the last known models");
         clock.Now = clock.Now.AddDays(1);
         mock.Queue.Enqueue(request => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
         await restarted.RefreshAsync(default);

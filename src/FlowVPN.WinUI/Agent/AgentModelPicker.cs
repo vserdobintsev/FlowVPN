@@ -131,12 +131,13 @@ internal sealed partial class FluentWindow
             available = entries;
             Filter();
         }
-        async Task CatalogModels(AgentAccount selected, int rev)
+        async Task CatalogModels(AgentAccount selected, int rev, AgentCatalog.ModelSnapshot snapshot)
         {
             try
             {
-                var items = await AgentModels.GetModelsAsync(selected.ProviderId, token);
-                Adopt(items, selected, rev);
+                var items = await AgentModels.GetModelsAsync(selected.ProviderId, token, snapshot);
+                if (!ReferenceEquals(items, snapshot.Models))
+                    Adopt(items, selected, rev);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception error) { if (!token.IsCancellationRequested) ReportBackgroundError("agent-model-catalog", error); }
@@ -155,7 +156,8 @@ internal sealed partial class FluentWindow
                 Filter();
                 return;
             }
-            available = AgentModels.GetCachedModels(selected.ProviderId);
+            var snapshot = AgentModels.ReadSnapshot(selected.ProviderId);
+            available = snapshot.Models;
             unspecified.Clear();
             preferred = (selected == agentAccount ? agentModel : null) ?? AgentAccounts.RememberedModel(selected);
             editedModel = null;
@@ -168,7 +170,7 @@ internal sealed partial class FluentWindow
             search.Text = preferred?.Id ?? selected.ModelId;
             Filter();
             if (!Entry.Preview && !Entry.ReleaseUiTest && selected.ProviderId is not ("custom" or "chatgpt"))
-                _ = CatalogModels(selected, rev);
+                _ = CatalogModels(selected, rev, snapshot);
         }
         if (accounts.Count > 1)
             accountBox.SelectionChanged += (_, _) => LoadSelectedAccount();

@@ -118,28 +118,36 @@ internal sealed class AgentCatalog
         finally { Writer.Release(); }
     }
 
-    internal IReadOnlyList<AgentModel> GetCachedModels(string providerId)
+    // Retain only the parsed models for this picker. A refreshed index must still match the verified shard.
+    internal sealed record ModelSnapshot(string ProviderId, string? Digest, int Bytes,
+        IReadOnlyList<AgentModel> Models, IReadOnlyList<AgentModel> Offline);
+
+    internal IReadOnlyList<AgentModel> GetCachedModels(string providerId) => ReadSnapshot(providerId).Models;
+
+    internal ModelSnapshot ReadSnapshot(string providerId)
     {
         if (!KeyProvider(providerId))
-            return [];
+            return new(providerId, null, 0, [], []);
         var offline = ReadBundledModels(providerId);
         var cached = TryReadCache(providerId + ".shard", MaxShardBytes);
         if (cached != null)
         {
             try
             {
-                return ParseModels(cached.Raw, providerId, offline);
+                return new(providerId, cached.Digest, cached.Raw.Length, ParseModels(cached.Raw, providerId, offline), offline);
             }
             catch (Exception error) when (Recoverable(error)) { }
         }
-        return offline;
+        return new(providerId, null, 0, offline, offline);
     }
 
-    internal async Task<IReadOnlyList<AgentModel>> GetModelsAsync(string providerId, CancellationToken token)
+    internal async Task<IReadOnlyList<AgentModel>> GetModelsAsync(string providerId, CancellationToken token, ModelSnapshot? snapshot = null)
     {
+        if (snapshot?.ProviderId != providerId)
+            snapshot = null;
 #if FLOWVPN_AGENT_DEV
         if (Entry.AgentLab && ReferenceEquals(http, PublicClient))
-            return GetCachedModels(providerId);
+            return snapshot?.Models ?? GetCachedModels(providerId);
 #endif
         if (!KeyProvider(providerId))
             return [];
@@ -148,8 +156,11 @@ internal sealed class AgentCatalog
         try
         {
             if (index is not { } current || !current.Items.TryGetValue(providerId, out var entry))
-                return GetCachedModels(providerId);
-            var offline = ReadBundledModels(providerId);
+                return snapshot?.Models ?? GetCachedModels(providerId);
+            if (snapshot is { Digest: { } digestBefore } && snapshot.Bytes == entry.Bytes && digestBefore.StartsWith(entry.Hash, StringComparison.Ordinal))
+                return snapshot.Models;
+            var offline = snapshot?.Offline ?? ReadBundledModels(providerId);
+            // Another picker could have updated the shard while this one awaited the index.
             var cached = TryReadCache(providerId + ".shard", MaxShardBytes);
             if (cached != null && cached.Raw.Length == entry.Bytes && cached.Digest.StartsWith(entry.Hash, StringComparison.Ordinal))
                 return ParseModels(cached.Raw, providerId, offline);
@@ -168,7 +179,7 @@ internal sealed class AgentCatalog
         }
         catch (Exception error) when (!token.IsCancellationRequested && Recoverable(error))
         {
-            return GetCachedModels(providerId);
+            return snapshot?.Models ?? GetCachedModels(providerId);
         }
         finally { Writer.Release(); }
     }
