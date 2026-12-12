@@ -77,6 +77,48 @@ internal sealed partial class FluentWindow
         }
     }
 
+    async Task CheckReopenedConversationPane(string target, Action<bool, string> check)
+    {
+        var source = currentConversation;
+        var permissions = CurrentAgentPermissions;
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        agentTestReadBarrier = id =>
+        {
+            if (id != target)
+                return Task.CompletedTask;
+            reading.TrySetResult();
+            return resume.Task;
+        };
+        try
+        {
+            var opening = OpenAgentConversation(target);
+            await reading.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            settings.AgentEnabled = false;
+            AgentSettingsChanged();
+            settings.AgentPaneOpen = false;
+            settings.AgentEnabled = true;
+            AgentSettingsChanged();
+            // Exercise the same lazy overview on narrow test desktops.
+            if (agentPane == null)
+                LoadAgentPane();
+            resume.TrySetResult();
+            await opening.WaitAsync(TimeSpan.FromSeconds(5));
+            check(!conversationViewLoaded && navigationGate.CurrentCount == 1 && currentConversation == source,
+                "A stale navigation leaves the new overview lazy and releases the navigation gate");
+        }
+        finally
+        {
+            agentTestReadBarrier = null;
+            resume.TrySetResult();
+        }
+        await SetAgentPane(true);
+        await LoadAgentConversations();
+        check(CanDispatchChat && CurrentAgentPermissions == permissions && currentConversation == source &&
+            AgentView<TextBox>("Input").Text == "Черновик с вложениями" && agentAttachments.Count == 2,
+            "Reopening the module during a chat switch preserves the draft, attachments and permission mode");
+    }
+
     async Task CheckUnsentAgentDraft(Action<bool, string> check)
     {
         var tabs = conversationTabs.ToArray();
@@ -112,6 +154,8 @@ internal sealed partial class FluentWindow
         await OpenAgentConversation(unsent);
         check(input.Text == "Черновик с вложениями" && agentAttachments.Count == 2 && conversationLines.Count == 0,
             "The first unsent draft survives opening another tab without an HTTP request");
+        await CheckReopenedConversationPane(blank, check);
+        input = AgentView<TextBox>("Input");
         var images = Enumerable.Range(0, 4).Select(i =>
         {
             var bytes = new byte[2560 * 1024];
@@ -120,7 +164,8 @@ internal sealed partial class FluentWindow
         }).ToArray();
         conversationStore!.Save(ConversationIndex(), blank, new()
         {
-            Turns = [new("user", "Изображения", images)], Input = "Черновик большого чата"
+            Turns = [new("user", "Изображения", images)],
+            Input = "Черновик большого чата"
         });
         await Task.Run(conversationStore.Flush);
         var started = System.Diagnostics.Stopwatch.StartNew();
@@ -138,7 +183,8 @@ internal sealed partial class FluentWindow
             "A superseded archive read can be reopened with all image references and the original draft");
         Store.Atomic(Path.Combine(Store.Data, "agent-archive-timing.json"), JsonSerializer.SerializeToUtf8Bytes(new
         {
-            imageBytes = 10 * 1024 * 1024, firstDispatcherTurnMs = firstDispatch.TotalMilliseconds,
+            imageBytes = 10 * 1024 * 1024,
+            firstDispatcherTurnMs = firstDispatch.TotalMilliseconds,
             fullOpenMs = started.Elapsed.TotalMilliseconds
         }));
         await CloseAgentConversation(unsent);
@@ -354,7 +400,10 @@ internal sealed partial class FluentWindow
             agentModel = new("dev", "История", fixture.BaseUrl, false, false, "chat-completions");
             AgentView<TextBox>("Input").Text = "unique-archived-data";
             await SubmitAgentMessage().WaitAsync(timeout.Token);
-            var renamed = AgentAccounts.Save(fixture with { Name = "Новое имя" });
+            var renamed = AgentAccounts.Save(fixture with
+            {
+                Name = "Новое имя"
+            });
             check(renamed.SameDestination(fixture) && !agentContextNeedsReview && agentAccount == renamed && agentTurns.Count == 2,
                 "Renaming a provider preserves its selection, conversation and permission");
             await CloseAgentConversation(archived);
@@ -389,7 +438,8 @@ internal sealed partial class FluentWindow
             await Task.Run(conversationStore!.Flush);
             var legacy = new AgentConversationDocument
             {
-                Version = 1, Account = fixture with { CredentialRevision = "" },
+                Version = 1,
+                Account = fixture with { CredentialRevision = "" },
                 Model = new("dev", "Legacy", fixture.BaseUrl, false, false, "chat-completions"),
                 Queue = [new("legacy-queue-private", [], false, new())]
             };
@@ -494,13 +544,22 @@ internal sealed partial class FluentWindow
         {
             var account = AgentAccounts.Save(new("", "custom", "Tabless", "https://tabless.invalid/v1", true, null, ModelId: "one"), "fixture");
             ApplyDefaultAgentSelection();
-            account = AgentAccounts.Save(account with { ModelId = "three" });
+            account = AgentAccounts.Save(account with
+            {
+                ModelId = "three"
+            });
             check(agentModel?.Id == "three" && currentConversation == null, "The empty tabless editor adopts a new configured default");
-            account = AgentAccounts.Save(account with { ModelId = "" });
+            account = AgentAccounts.Save(account with
+            {
+                ModelId = ""
+            });
             check(agentModel == null && agentAccount?.Id == account.Id, "Clearing the default in settings clears the tabless editor's model");
             agentModel = new("explicit", "Explicit", account.BaseUrl, false, false, "chat-completions");
             agentSelectionFromDefault = false;
-            AgentAccounts.Save(account with { ModelId = "four" });
+            AgentAccounts.Save(account with
+            {
+                ModelId = "four"
+            });
             check(agentModel?.Id == "explicit", "A deliberate picker choice survives a settings edit");
         }
         finally
@@ -526,28 +585,50 @@ internal sealed partial class FluentWindow
         memory.UseMemoryOnly();
         memory.Save(both, first, new());
         bool uncommitted = false;
-        try { memory.FlushReceiptAsync(first).GetAwaiter().GetResult(); }
+        try
+        {
+            memory.FlushReceiptAsync(first).GetAwaiter().GetResult();
+        }
         catch (IOException) { uncommitted = true; }
         check(uncommitted, "An in-memory draft cannot acknowledge a durable receipt");
         var store = Fresh();
         void ExpectFailure()
         {
-            try { store.Flush(); }
+            try
+            {
+                store.Flush();
+            }
             catch (IOException) { return; }
             throw new InvalidOperationException("An exclusive file lock should leave a pending operation");
         }
 
-        store.Save(new([a], [first], first), first, new() { Input = "old" });
+        store.Save(new([a], [first], first), first, new()
+        {
+            Input = "old"
+        });
         store.Flush();
         using (File.OpenRead(manifest))
         {
-            store.Save(both, second, new() { Input = "new", Lines = [new("Вы", "Test"), new("Test", "Reply")] });
+            store.Save(both, second, new()
+            {
+                Input = "new",
+                Lines = [new("Вы", "Test"), new("Test", "Reply")]
+            });
             ExpectFailure();
             string third = Guid.NewGuid().ToString("N");
-            var three = both with { Chats = [a, b, a with { Id = third }] };
+            var three = both with
+            {
+                Chats = [a, b, a with { Id = third }]
+            };
             using var journalLock = File.OpenRead(Path.Combine(directory, "changes.dat"));
-            store.Save(three, third, new() { Input = "not committed" });
-            store.Save(three, first, new() { Input = "independent" });
+            store.Save(three, third, new()
+            {
+                Input = "not committed"
+            });
+            store.Save(three, first, new()
+            {
+                Input = "independent"
+            });
             ExpectFailure();
             check(Fresh().ReadChat(first).Input == "independent" && !File.Exists(Path.Combine(directory, third + ".dat")),
                 "A blocked membership journal cannot stop an existing document update or publish an untracked insertion");
@@ -557,15 +638,30 @@ internal sealed partial class FluentWindow
         store.Flush();
         var inserted = store.ReadChat(second);
         check(replayed.Chats.Single(c => c.Id == second) == b && replayed.Chats.Length == 2 && inserted.Input == "new" &&
-            AgentConversationStore.Reconcile(a with { Id = second }, inserted) == b,
+            AgentConversationStore.Reconcile(a with
+            {
+                Id = second
+            }, inserted) == b,
             "Recovery preserves a committed insertion's title, icon, rename eligibility and message count");
-        var renamed = b with { Renamed = true, Title = "Оставить", MessageCount = 0 };
-        check(AgentConversationStore.Reconcile(renamed, inserted) == (renamed with { MessageCount = 2 }),
+        var renamed = b with
+        {
+            Renamed = true,
+            Title = "Оставить",
+            MessageCount = 0
+        };
+        check(AgentConversationStore.Reconcile(renamed, inserted) == (renamed with
+        {
+            MessageCount = 2
+        }),
             "Reading the transcript repairs stale counts without overwriting a newer title");
         Guid turnId = Guid.NewGuid();
         using (File.OpenRead(firstPath))
         {
-            store.Save(both, first, new() { Input = "updated", Attachments = [new("sample.txt", "fixture", null)] });
+            store.Save(both, first, new()
+            {
+                Input = "updated",
+                Attachments = [new("sample.txt", "fixture", null)]
+            });
             ExpectFailure();
             store.Save(both, second, new()
             {
@@ -643,7 +739,9 @@ internal sealed partial class FluentWindow
             "Restoring access to an old primary manifest cannot supersede newer recovered navigation");
         string documentPath = Path.Combine(directory, second + ".dat");
         byte[] image = System.Security.Cryptography.RandomNumberGenerator.GetBytes(256 * 1024);
-        var legacy = new AgentConversationDocument { Version = 1,
+        var legacy = new AgentConversationDocument
+        {
+            Version = 1,
             Turns = [new("user", "image", [new("image/png", image)])],
             Attachments = [new("image.png", null, new("image/png", [.. image])), new("notes.txt", "старый текст", null)]
         };
@@ -660,14 +758,72 @@ internal sealed partial class FluentWindow
         var opened = store.ReadChat(second);
         check(opened.Attachments[1].Text == "старый текст" && opened.Turns[0].Images![0].Bytes.SequenceEqual(image),
             "Migrated text and image attachments restore through the public chat reader");
-        store.Save(index, second, new() { Turns = opened.Turns, Attachments = opened.Attachments, Input = "ab" });
+        var lazy = store.ReadChat(second, deferHistoryImages: true);
+        check(AgentConversationBlobs.NeedsImages(lazy.Turns[0]) && lazy.Turns[0].Images![0].Length == image.Length &&
+            lazy.Attachments[0].Image!.Bytes.SequenceEqual(image), "Only completed turns defer image decoding, keeping accurate draft budgets");
+        var request = lazy.Turns.ToArray();
+        store.ResolveHistory(second, request, CancellationToken.None);
+        check(request[0].Images![0].Bytes.SequenceEqual(image) && AgentConversationBlobs.NeedsImages(lazy.Turns[0]),
+            "A provider request resolves the exact image bytes without mutating its archived source");
+        string imageFile = files.MaxBy(path => new FileInfo(path).Length)!;
+        var original = File.ReadAllBytes(imageFile);
+        try
+        {
+            File.WriteAllBytes(imageFile, Native.Protect(new byte[image.Length]));
+            try
+            {
+                store.ResolveHistory(second, lazy.Turns.ToArray(), CancellationToken.None);
+                throw new InvalidOperationException("A protected replacement image passed the history integrity check.");
+            }
+            catch (InvalidDataException) { }
+        }
+        finally { File.WriteAllBytes(imageFile, original); }
+        store.Save(index, second, new()
+        {
+            Turns = lazy.Turns,
+            Input = "deferred"
+        });
+        store.Flush();
+        check(File.Exists(imageFile) && store.ReadChat(second).Turns[0].Images![0].Bytes.SequenceEqual(image),
+            "Saving a deferred turn retains an image referenced only by history");
+        foreach (string path in new[] { imageFile, Path.Combine(parts, "key.dat") })
+        {
+            File.Move(path, path + ".missing");
+            try
+            {
+                bool refused = false;
+                try
+                {
+                    store.ReadChat(second, deferHistoryImages: true);
+                }
+                catch (FileNotFoundException) { refused = true; }
+                check(refused, "Missing image or key prevents edits before deferred history can block a save");
+            }
+            finally { File.Move(path + ".missing", path); }
+        }
+        store.Save(index, second, migrated);
+        store.Flush();
+        before = files.ToDictionary(f => f, File.GetLastWriteTimeUtc);
+        store.Save(index, second, new()
+        {
+            Turns = opened.Turns,
+            Attachments = opened.Attachments,
+            Input = "ab"
+        });
         store.Flush();
         check(before.All(pair => File.GetLastWriteTimeUtc(pair.Key) == pair.Value), "Editing the draft publishes a small manifest without rewriting blobs");
         bool blocked = false;
         using (File.Open(documentPath, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
-            store.Save(index, second, new() { Input = "replacement", Attachments = [new("changed.txt", "new blob", null)] });
-            try { store.Flush(); }
+            store.Save(index, second, new()
+            {
+                Input = "replacement",
+                Attachments = [new("changed.txt", "new blob", null)]
+            });
+            try
+            {
+                store.Flush();
+            }
             catch (IOException) { blocked = true; }
         }
         var durable = new AgentConversationStore(directory, errors.Add).ReadChat(second);

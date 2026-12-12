@@ -227,18 +227,18 @@ internal sealed class AgentConversationStore(string directory, Action<Exception>
 
     internal void UseMemoryOnly() => volatileOnly = true;
 
-    internal AgentConversationDocument ReadChat(string id)
+    internal AgentConversationDocument ReadChat(string id, bool deferHistoryImages = false)
     {
         AgentConversationDocument data;
         lock (documentIO)
         {
-            using var blobs = attachments.Open(id);
+            using var blobs = attachments.Open(id, deferHistoryImages);
             data = Read<AgentConversationDocument>(FileName(id), 72 * 1024 * 1024, blobs.Options) ?? throw new InvalidDataException("Файл переписки отсутствует.");
         }
         if (data.Version is not (1 or 2) || data.Lines == null || data.Turns == null || data.Queue == null ||
             data.Attachments == null || data.Input == null)
             throw new InvalidDataException("Формат сохранённого чата не поддерживается.");
-        static bool ValidImage(AgentImage? image) => image is { Bytes.Length: > 0 and <= 4 * 1024 * 1024 } &&
+        static bool ValidImage(AgentImage? image) => image is { Length: > 0 and <= 4 * 1024 * 1024 } &&
             image.MediaType is "image/png" or "image/jpeg";
         static bool ValidFile(AgentAttachment? file) => file?.Name is { Length: > 0 } &&
             (file.Text != null && file.Image == null || file.Text == null && ValidImage(file.Image));
@@ -250,6 +250,21 @@ internal sealed class AgentConversationStore(string directory, Action<Exception>
                 q.Files.Any(file => !ValidFile(file)) || q.Receipts == null))
             throw new InvalidDataException("Не удалось прочитать сообщения сохранённого чата.");
         return data;
+    }
+
+    internal void ResolveHistory(string id, AgentInputMessage[] request, CancellationToken token)
+    {
+        lock (documentIO)
+        {
+            using var blobs = attachments.Open(id);
+            blobs.ResolveImages(request, token);
+        }
+    }
+
+    internal bool IsDurable(string id)
+    {
+        lock (gate)
+            return !volatileOnly && failure == null && !pending.ContainsKey(FileName(id));
     }
 
     T? Read<T>(string fileName, int maximum, JsonSerializerOptions? options = null) where T : class

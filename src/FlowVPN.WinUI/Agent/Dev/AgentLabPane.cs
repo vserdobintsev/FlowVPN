@@ -15,7 +15,7 @@ internal sealed partial class FluentWindow
     {
         if (!Entry.AgentLab || agentPane == null)
             return;
-        var layout = AgentView<Grid>("ChatWorkspace");
+        var layout = chatBody!;
         var transport = agentLabTransport.Value;
         var picker = new ComboBox
         {
@@ -75,7 +75,12 @@ internal sealed partial class FluentWindow
         layout.RowDefinitions.Insert(1, new RowDefinition { Height = GridLength.Auto });
         Grid.SetRow(bar, 1);
         layout.Children.Add(bar);
+        SelectAgentLabAccount();
+        RenderAgentControls();
+    }
 
+    void SelectAgentLabAccount()
+    {
         if (agentAccount == null)
         {
             var accounts = AgentAccounts.List(true);
@@ -84,7 +89,6 @@ internal sealed partial class FluentWindow
             if (agentAccount != null)
                 agentModel = new AgentModel(AgentLabFixtures.Model, "Модель лаборатории", agentAccount.BaseUrl, true, true, "chat-completions");
         }
-        RenderAgentControls();
     }
 
     private async Task CheckInteractiveAgentLab(Action<bool, string> check)
@@ -124,7 +128,7 @@ internal sealed partial class FluentWindow
         check(agentAccount?.BaseUrl == AgentLabFixtures.Primary && agentModel is { Id: AgentLabFixtures.Model, Tools: true, Images: true } &&
               AgentAccounts.List(true).Any(a => a.BaseUrl == AgentLabFixtures.Secondary), "First launch selects the main fixture and offers a reserve account");
         var pane = agentPane!;
-        var layout = AgentView<Grid>("ChatWorkspace");
+        var layout = chatBody!;
         T Control<T>(string id) where T : FrameworkElement =>
             VisualDescendants<T>(pane).Single(element => AutomationProperties.GetAutomationId(element) == id);
         var bar = Control<Grid>("AgentLabControls");

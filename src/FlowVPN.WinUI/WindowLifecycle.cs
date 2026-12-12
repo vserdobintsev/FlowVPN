@@ -45,6 +45,7 @@ internal sealed partial class FluentWindow
             return;
         inTray = hidden;
         engine.WindowHidden = inactive;
+        updateAgentStreamVisibility?.Invoke();
         if (inactive)
         {
             trafficTimer.Stop();
@@ -64,6 +65,7 @@ internal sealed partial class FluentWindow
         }
         trayIdleTimer.Stop();
         DomainRepository.CacheCoverage = true;
+        RestoreAgentTranscriptAfterTray();
         timer.Interval = TimeSpan.FromSeconds(4);
         if (refreshBaseOnRestore)
             UpdateBase();
@@ -154,6 +156,10 @@ internal sealed partial class FluentWindow
         ReleaseAppCards(underPressure);
         ReleaseSetCards();
         ReleaseTrafficVisuals();
+        // Ordinary restores should keep the measured transcript. Removing already viewed
+        // rows saves little resident memory and forces a new layout on the first frame.
+        if (underPressure)
+            ReleaseAgentTranscriptForTray();
         ClearDisplayedLog();
         ReleaseCaches();
     }
@@ -212,7 +218,12 @@ internal sealed partial class FluentWindow
             await startupPresets;
     }
 
-    void EngineChanged() => DispatcherQueue.TryEnqueue(() => { if (!windowClosed) UpdateState(); });
+    void EngineChanged() => DispatcherQueue.TryEnqueue(() =>
+    {
+        agentConnections.Clear(stoppedRouteOnly: true);
+        if (!windowClosed)
+            UpdateState();
+    });
 
     void CloseResources(object sender, WindowEventArgs args)
     {

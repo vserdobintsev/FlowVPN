@@ -111,7 +111,10 @@ internal sealed partial class FluentWindow
                     agentLayoutExpanded = false;
                     Responsive();
                 }
-                root.UpdateLayout();
+                // On opening use the geometry the user actually clicked. Only closing has
+                // just switched the layout to the destination that needs measuring.
+                if (!open)
+                    root.UpdateLayout();
                 closedPageEdge = MeasureAgentPageEdge();
                 if (hasOverview && agentPane is { Visibility: Visibility.Visible } mini)
                     card = VisualBounds(mini, root);

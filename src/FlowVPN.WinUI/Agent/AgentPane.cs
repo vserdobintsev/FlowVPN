@@ -42,7 +42,10 @@ internal sealed partial class FluentWindow
     CancellationTokenSource? agentRun;
     string agentStatus = "";
 
-    T AgentView<T>(string name) where T : FrameworkElement => (T)agentPane!.FindName(name);
+    Grid? chatBody;
+    T AgentView<T>(string name) where T : FrameworkElement =>
+        (T)(agentPane!.FindName(name) ?? chatBody?.FindName(name) ??
+            throw new InvalidOperationException($"Элемент чата {name} не загружен."));
 
     void HookAgent()
     {
@@ -94,6 +97,7 @@ internal sealed partial class FluentWindow
     {
         if (!agentInitialized || windowClosed)
             return;
+        UpdateConnectionDemand();
         if (agentEnabledChecked != settings.AgentEnabled)
         {
             agentEnabledChecked = settings.AgentEnabled;
@@ -108,6 +112,7 @@ internal sealed partial class FluentWindow
             else
             {
                 FinishAgentPaneTransition();
+                agentConnections.Clear();
                 activeAgentDialog?.Hide();
                 FinishAgentPaneInteraction();
                 agentPaneResizeThumb = null;
@@ -121,6 +126,7 @@ internal sealed partial class FluentWindow
                 {
                     root.Children.Remove(agentPane);
                     agentPane = null;
+                    chatBody = null;
                 }
                 if (agentScrim != null)
                 {
@@ -137,6 +143,7 @@ internal sealed partial class FluentWindow
 
     void AgentAccountChanged(string id)
     {
+        agentConnections.Clear();
         void Update()
         {
             if (!settings.AgentEnabled || windowClosed)
@@ -338,6 +345,8 @@ internal sealed partial class FluentWindow
             SetAgentPaneCommand(agentToggle, expanded ? "\uE76B" : "\uE8BD", expanded ? "Скрыть панель чата" : "Открыть чат с агентом");
         if (open && agentPane == null)
             LoadAgentPane();
+        if (expanded && agentPane != null)
+            EnsureAgentChatBody();
         var bounds = AgentPaneBounds(root.ActualWidth);
         bool dock = open && bounds.Dock;
         double width = overview ? overviewWidth : expanded ? EffectiveAgentPaneWidth() : 0;
@@ -380,6 +389,8 @@ internal sealed partial class FluentWindow
             if (focusToggle && !measuringAgentOverview && !inTray && !dialogOpen)
                 agentToggle.Focus(FocusState.Programmatic);
         }
+        if (!measuringAgentOverview)
+            updateAgentStreamVisibility?.Invoke();
         UpdateAgentOverviewMotion(expanded, overview);
         return reserved;
     }
@@ -451,6 +462,30 @@ internal sealed partial class FluentWindow
         Grid.SetRowSpan(agentPane, 2);
         root.Children.Add(agentPane);
         HookAgentPaneResize();
+        HookAgentWorkspace();
+        // Prepare only the controls on intent. Opening the archive still requires a click.
+        agentPane.PointerEntered += (_, _) => PrepareAgentEditor();
+        agentPane.GotFocus += (_, _) => PrepareAgentEditor();
+#if FLOWVPN_AGENT_DEV
+        if (Entry.AgentLab)
+            SelectAgentLabAccount();
+#endif
+        StartConversationIndex();
+    }
+
+    void PrepareAgentEditor()
+    {
+        if (agentCompact && chatBody == null && !windowClosed && !engine.WindowHidden)
+            EnsureAgentChatBody();
+    }
+
+    void EnsureAgentChatBody()
+    {
+        if (chatBody != null || agentPane == null)
+            return;
+        var container = AgentView<Grid>("ChatWorkspace");
+        chatBody = (Grid)((DataTemplate)container.Resources["ChatBodyTemplate"]).LoadContent();
+        container.Children.Add(chatBody);
         BindAgentButton("Model", ChooseAgentModel);
         BindAgentButton("Attach", PickAgentAttachment);
         void Starter(string name, string prompt) => BindAgentButton(name, () =>
@@ -475,13 +510,8 @@ internal sealed partial class FluentWindow
             agentRun.Cancel();
             return Task.CompletedTask;
         });
-        HookAgentWorkspace();
+        HookAgentTabs();
         HookAgentPermissions();
-        EnsureConversationIndex();
-        if (currentConversation == null)
-            ApplyDefaultAgentSelection();
-        if (!agentCompact && !agentLibraryOpen && !conversationViewLoaded && conversationLoader == null)
-            _ = AgentUi(LoadAgentConversations);
         RefreshAgentConversationNavigation();
         AgentView<HyperlinkButton>("Plan").NavigateUri = new Uri("https://chatgpt.com/settings/usage");
         var composer = AgentView<TextBox>("Input");
@@ -563,23 +593,32 @@ internal sealed partial class FluentWindow
         return engine.SessionToken;
     }
 
-    // Each handler belongs to one operation and one authenticated loopback proxy generation.
-    HttpClient CreateAgentHttpClient(string? vpnProfileId)
+    readonly AgentConnectionPool agentConnections = new();
+
+    HttpClient CreateAgentHttpClient(string? vpnProfileId, AgentAccount? owner = null)
     {
-        AgentRouteToken(vpnProfileId).ThrowIfCancellationRequested();
+        var route = AgentRouteToken(vpnProfileId);
+        route.ThrowIfCancellationRequested();
 #if FLOWVPN_AGENT_DEV
         if (Entry.ReleaseUiTest && agentTestTransport != null)
             return new HttpClient(agentTestTransport, disposeHandler: false);
         if (Entry.AgentLab)
             return new HttpClient(agentLabTransport.Value, disposeHandler: false);
 #endif
+        if (owner != null && owner.VpnProfileId == vpnProfileId && owner.Enabled && owner.CredentialRevision.Length > 0)
+            return agentConnections.Rent(owner, route, () => CreateAgentHandler(vpnProfileId));
+        return new HttpClient(CreateAgentHandler(vpnProfileId)) { Timeout = TimeSpan.FromMinutes(5) };
+    }
+
+    SocketsHttpHandler CreateAgentHandler(string? vpnProfileId)
+    {
         var handler = string.IsNullOrEmpty(vpnProfileId)
             ? new SocketsHttpHandler { AllowAutoRedirect = false }
             : engine.Proxy?.CreateAgentHandler() ?? throw new AgentRouteUnavailableException("VPN отключён.");
         handler.UseCookies = false;
         handler.ConnectTimeout = TimeSpan.FromSeconds(15);
         handler.MaxResponseHeadersLength = 32;
-        return new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(5) };
+        return handler;
     }
 
     async Task<string> AgentBearer(AgentAccount account, HttpClient http, CancellationToken token)
@@ -613,6 +652,7 @@ internal sealed partial class FluentWindow
 
     void DisposeAgent()
     {
+        agentConnections.Clear();
         FinishAgentPaneTransition();
         ResetAgentOverviewMotion();
         activeAgentDialog?.Hide();

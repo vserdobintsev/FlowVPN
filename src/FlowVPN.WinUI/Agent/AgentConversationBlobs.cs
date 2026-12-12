@@ -16,43 +16,116 @@ internal sealed class AgentConversationBlobs : IDisposable
     string folder = "";
     readonly HashSet<string> referenced = new(StringComparer.Ordinal);
     readonly Dictionary<string, byte[]> loaded = new(StringComparer.Ordinal);
+    readonly Dictionary<string, int> lengths = new(StringComparer.Ordinal);
     byte[]? namingKey;
     long loadedBytes;
+    bool deferHistoryImages;
 
-    internal JsonSerializerOptions Options { get; }
+    internal JsonSerializerOptions Options
+    {
+        get;
+    }
     internal AgentConversationBlobs(string directory)
     {
         this.directory = directory;
-        Options = new() { Converters = { new Images(this), new Files(this) } };
+        Options = new()
+        {
+            Converters = { new Images(this), new Files(this) }
+        };
     }
 
     // AgentConversationStore holds its I/O lock for this entire scope, including reference cleanup.
-    internal AgentConversationBlobs Open(string id)
+    internal AgentConversationBlobs Open(string id, bool deferHistoryImages = false)
     {
         if (!AgentConversationStore.IsId(id))
             throw new InvalidDataException("Некорректный идентификатор чата.");
         folder = Path.Combine(directory, id + ".files");
+        this.deferHistoryImages = deferHistoryImages;
         return this;
     }
 
-    sealed class Images(AgentConversationBlobs store) : JsonConverter<byte[]>
+    // Archive references never cross the provider boundary. Draft and queued attachments stay eager.
+    sealed record StoredImage(string Owner, string Name, string Media, int Size) : AgentImage(Media, Size);
+    sealed record ImageEntry(string MediaType, JsonElement Bytes);
+    sealed class Images(AgentConversationBlobs store) : JsonConverter<AgentImage>
     {
-        public override byte[] Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+        public override AgentImage Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
         {
-            // Old documents stored the image inline as a base64 string.
-            if (reader.TokenType == JsonTokenType.String)
-                return reader.GetBytesFromBase64();
-            using var value = JsonDocument.ParseValue(ref reader);
-            if (value.RootElement.ValueKind == JsonValueKind.Object && value.RootElement.TryGetProperty("Blob", out var blob))
-                return store.ReadBlob(blob, MaxImage);
-            throw new JsonException();
+            var entry = JsonSerializer.Deserialize<ImageEntry>(ref reader, options) ?? throw new JsonException();
+            var value = entry.Bytes;
+            if (value.ValueKind == JsonValueKind.String)
+                return new(entry.MediaType, value.GetBytesFromBase64());
+            if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty("Blob", out var blob) ||
+                blob.ValueKind != JsonValueKind.String)
+                throw new JsonException();
+            string name = blob.GetString()!;
+            // Older manifests did not store the size. Read those now, upgrading on the next save.
+            if (value.TryGetProperty("Length", out var length))
+            {
+                if (length.ValueKind != JsonValueKind.Number || !length.TryGetInt32(out int size) || size is <= 0 or > MaxImage)
+                    throw new JsonException();
+                store.CountBlob(name, size);
+                if (store.deferHistoryImages)
+                {
+                    // Do not open an unsavable draft when its history is already missing on disk.
+                    var stored = new StoredImage(store.folder, name, entry.MediaType, size);
+                    store.Keep(stored);
+                    return stored;
+                }
+            }
+            return new(entry.MediaType, store.ReadBlob(name, MaxImage));
         }
 
-        public override void Write(Utf8JsonWriter writer, byte[] value, JsonSerializerOptions options)
+        public override void Write(Utf8JsonWriter writer, AgentImage value, JsonSerializerOptions options)
         {
+            var name = value is StoredImage stored ? store.Keep(stored) : store.WriteBlob(value.Bytes);
             writer.WriteStartObject();
-            writer.WriteString("Blob", store.WriteBlob(value));
+            writer.WriteString("MediaType", value.MediaType);
+            writer.WriteStartObject("Bytes");
+            writer.WriteString("Blob", name);
+            writer.WriteNumber("Length", value.Length);
             writer.WriteEndObject();
+            writer.WriteEndObject();
+        }
+    }
+
+    string Keep(StoredImage image)
+    {
+        if (folder != image.Owner)
+            throw new InvalidDataException("Вложение принадлежит другому чату.");
+        if (referenced.Add(image.Name))
+        {
+            CheckEntry(directory);
+            CheckEntry(folder);
+            CheckEntry(Path.Combine(folder, "key.dat"));
+            CheckEntry(Path.Combine(folder, image.Name + ".blob"));
+        }
+        return image.Name;
+    }
+
+    AgentImage Resolve(AgentImage image)
+    {
+        if (image is not StoredImage stored)
+            return image;
+        if (folder != stored.Owner)
+            throw new InvalidDataException("Вложение принадлежит другому чату.");
+        CountBlob(stored.Name, stored.Length);
+        return new(image.MediaType, ReadBlob(stored.Name, stored.Length));
+    }
+
+    internal static bool NeedsImages(AgentInputMessage message) => message.Images?.Any(i => i is StoredImage) == true;
+
+    internal void ResolveImages(AgentInputMessage[] messages, CancellationToken token)
+    {
+        for (int i = 0; i < messages.Length; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var message = messages[i];
+            if (NeedsImages(message))
+                messages[i] = message with
+                {
+                    Images = message.Images!.Select(Resolve).ToArray()
+                };
         }
     }
 
@@ -63,7 +136,7 @@ internal sealed class AgentConversationBlobs : IDisposable
         {
             var entry = JsonSerializer.Deserialize<FileEntry>(ref reader, options) ?? throw new JsonException();
             if (entry.TextBlob == null)
-                return new(entry.Name, entry.Text, entry.Image);
+                return new(entry.Name, entry.Text, entry.Image == null ? null : store.Resolve(entry.Image));
             if (entry.Text != null || entry.Image != null)
                 throw new JsonException();
             byte[] bytes = store.ReadBlob(entry.TextBlob, 256 * 1024);
@@ -76,7 +149,10 @@ internal sealed class AgentConversationBlobs : IDisposable
             if (value.Text != null)
             {
                 byte[] bytes = Utf8.GetBytes(value.Text);
-                try { blob = store.WriteBlob(bytes); }
+                try
+                {
+                    blob = store.WriteBlob(bytes);
+                }
                 finally { CryptographicOperations.ZeroMemory(bytes); }
             }
             JsonSerializer.Serialize(writer, new FileEntry(value.Name, null, value.Image, blob), options);
@@ -139,8 +215,15 @@ internal sealed class AgentConversationBlobs : IDisposable
         return name;
     }
 
-    byte[] ReadBlob(JsonElement value, int maximum) => value.ValueKind == JsonValueKind.String ?
-        ReadBlob(value.GetString()!, maximum) : throw new JsonException();
+    void CountBlob(string name, int length)
+    {
+        if (name.Length != 64 || !name.All(char.IsAsciiHexDigitLower))
+            throw new InvalidDataException("Некорректная ссылка на вложение.");
+        if (lengths.TryAdd(name, length))
+            loadedBytes += length;
+        if (loadedBytes > 48L * 1024 * 1024 || lengths[name] != length)
+            throw new InvalidDataException("Некорректный размер сохранённого вложения.");
+    }
 
     byte[] ReadBlob(string name, int maximum)
     {
@@ -151,8 +234,8 @@ internal sealed class AgentConversationBlobs : IDisposable
             CheckEntry(directory);
             CheckEntry(folder);
             bytes = ReadProtected(Path.Combine(folder, name + ".blob"), maximum);
-            loadedBytes += bytes.Length;
-            if (loadedBytes > 48L * 1024 * 1024 || BlobName(bytes, writing: false) != name)
+            CountBlob(name, bytes.Length);
+            if (BlobName(bytes, writing: false) != name)
                 throw new InvalidDataException("Не удалось проверить сохранённое вложение.");
             loaded.Add(name, bytes);
         }
@@ -188,6 +271,7 @@ internal sealed class AgentConversationBlobs : IDisposable
             CryptographicOperations.ZeroMemory(namingKey);
         namingKey = null;
         loaded.Clear();
+        lengths.Clear();
         referenced.Clear();
         loadedBytes = 0;
         folder = "";

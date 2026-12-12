@@ -8,6 +8,8 @@ namespace FlowVPN;
 
 internal sealed partial class FluentWindow
 {
+    Action? updateAgentStreamVisibility;
+
     sealed record AgentDraft(string Text, IReadOnlyList<AgentAttachment> Files, AgentToolSession Actions)
     {
         internal Guid TurnId { get; init; } = Guid.NewGuid();
@@ -52,7 +54,7 @@ internal sealed partial class FluentWindow
         foreach (var message in messages)
         {
             characters += message.Text.Length;
-            images += message.Images?.Sum(i => (long)i.Bytes.Length) ?? 0;
+            images += message.Images?.Sum(i => (long)i.Length) ?? 0;
         }
         if (images > AgentProviderClient.MaxImageHistoryBytes)
             throw new InvalidOperationException("Изображения чата вместе превышают 10 МиБ. Выберите меньший фрагмент или начните новый чат.");
@@ -78,7 +80,7 @@ internal sealed partial class FluentWindow
         agentStatus = "";
         agentRetryAt = null;
         agentBlockedAccount = null;
-        if (agentPane == null)
+        if (chatBody == null)
             return;
         AgentView<TextBox>("Input").Text = "";
         AgentView<StackPanel>("Transcript").Children.Clear();
@@ -215,7 +217,22 @@ internal sealed partial class FluentWindow
                     reply.Render(current, streaming: true);
                     ScrollAgentIfAtEnd();
                 }
-                paint.Tick += (_, _) => Paint();
+                bool CanPaint() => AgentChatIsVisible && !engine.WindowHidden && binding == CurrentChatBinding;
+                void UpdateStreamVisibility()
+                {
+                    if (!CanPaint())
+                        paint.Stop();
+                    else if (!paint.IsEnabled)
+                    {
+                        Paint();
+                        paint.Start();
+                    }
+                }
+                void Tick(object? sender, object args)
+                {
+                    if (CanPaint())
+                        Paint();
+                }
                 try
                 {
                     if (!account.SameDestination(AgentAccounts.GetAccount(account.Id)))
@@ -223,9 +240,11 @@ internal sealed partial class FluentWindow
                     if (!model.Images && (draft.Files.Any(f => f.Image != null) || agentTurns.Any(t => t.Images?.Count > 0)))
                         throw new InvalidOperationException("В сообщении или истории есть изображение. Выберите совместимую модель.");
                     using var route = CancellationTokenSource.CreateLinkedTokenSource(turn.Token, AgentRouteToken(account.VpnProfileId));
-                    using var http = CreateAgentHttpClient(account.VpnProfileId);
+                    using var http = CreateAgentHttpClient(account.VpnProfileId, account);
                     var message = draft.Message;
-                    AgentInputMessage[] input = [.. agentTurns, message];
+                    var input = await PrepareConversationInputAsync(message, route.Token);
+                    if (binding != CurrentChatBinding || !account.SameDestination(agentAccount))
+                        throw new OperationCanceledException();
                     string bearer = await AgentBearer(account, http, route.Token);
                     route.Token.ThrowIfCancellationRequested();
                     if (binding != CurrentChatBinding || !account.SameDestination(agentAccount))
@@ -240,7 +259,9 @@ internal sealed partial class FluentWindow
                     }
                     agentStatus = "Агент работает…";
                     RenderAgentControls();
-                    paint.Start();
+                    paint.Tick += Tick;
+                    updateAgentStreamVisibility = UpdateStreamVisibility;
+                    UpdateStreamVisibility();
                     string response = await AgentProviderClient.RunAsync(http, new Uri(account.BaseUrl), bearer, account.ProviderId == "chatgpt",
                         model.Id, AgentInstructions, input, model.Tools ? AgentTools.Value : [],
                         (call, ct) => InvokeAgentTool(call, draft.Actions, account, binding, ct), delta =>
@@ -255,8 +276,10 @@ internal sealed partial class FluentWindow
                     route.Token.ThrowIfCancellationRequested();
                     if (binding != CurrentChatBinding || !account.SameDestination(agentAccount))
                         throw new OperationCanceledException();
-                    Paint();
+                    // A successful response already contains the whole turn. Only faults need the pending deltas.
                     reply ??= AddAgentLine(author, "");
+                    // Capture the reading position before the final Markdown changes the row height.
+                    ScrollAgentIfAtEnd();
                     reply.Render(response.Length == 0 ? "Провайдер завершил ответ без текста." : response);
                     agentTurns.Add(message);
                     agentTurns.Add(new("assistant", response));
@@ -311,7 +334,9 @@ internal sealed partial class FluentWindow
                 catch (Exception) when (token.IsCancellationRequested || binding != CurrentChatBinding) { break; }
                 finally
                 {
+                    updateAgentStreamVisibility = null;
                     paint.Stop();
+                    paint.Tick -= Tick;
                     if (ReferenceEquals(activeDraft, draft))
                         activeDraft = null;
                     if (agentRun == turn)
@@ -329,7 +354,16 @@ internal sealed partial class FluentWindow
 
     AgentMarkdownView AddAgentLine(string author, string text, out TextBlock byline)
     {
-        var feed = AgentView<StackPanel>("Transcript");
+        var content = BuildAgentLine(author, text, out byline, out var row);
+        AgentView<StackPanel>("Transcript").Children.Add(row);
+        AgentView<StackPanel>("StartHere").Visibility = Visibility.Collapsed;
+        displayRows++;
+        ScrollAgentIfAtEnd();
+        return content;
+    }
+
+    AgentMarkdownView BuildAgentLine(string author, string text, out TextBlock byline, out UIElement row)
+    {
         var stack = new StackPanel { Spacing = 4 };
         void Copy(string value) => _ = AgentUi(() =>
         {
@@ -355,21 +389,49 @@ internal sealed partial class FluentWindow
         if (author == "Вы")
         {
             byline.HorizontalAlignment = HorizontalAlignment.Right;
-            feed.Children.Add(new Border { Style = (Style)agentPane.Resources["MessageBubble"], Child = stack });
+            row = new Border { Style = (Style)agentPane.Resources["MessageBubble"], Child = stack };
         }
         else
-            feed.Children.Add(stack);
-        AgentView<StackPanel>("StartHere").Visibility = Visibility.Collapsed;
-        displayRows++;
-        ScrollAgentIfAtEnd();
+            row = stack;
         return content;
     }
+
+    ChatBinding? queuedTranscriptScroll;
 
     void ScrollAgentIfAtEnd()
     {
         var scroll = AgentView<ScrollViewer>("TranscriptScroll");
         if (scroll.ScrollableHeight - scroll.VerticalOffset < 48)
-            DispatcherQueue.TryEnqueue(() => { if (agentPane != null && !windowClosed) scroll.ChangeView(null, scroll.ScrollableHeight, null, true); });
+            QueueTranscriptScroll(scroll);
+    }
+
+    void QueueTranscriptScroll(ScrollViewer scroll, bool restore = false)
+    {
+        var binding = CurrentChatBinding;
+        if (queuedTranscriptScroll == binding)
+            return;
+        queuedTranscriptScroll = binding;
+        double previous = scroll.VerticalOffset;
+        if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (queuedTranscriptScroll != binding)
+                return;
+            queuedTranscriptScroll = null;
+            if (windowClosed || agentPane == null || binding != CurrentChatBinding)
+                return;
+            if (!AgentChatIsVisible || engine.WindowHidden)
+            {
+                pendingTranscriptEnd = binding;
+                return;
+            }
+            if (!restore && scroll.VerticalOffset < previous - 48)
+                return;
+            scroll.UpdateLayout();
+            if (restore)
+                FillTranscriptViewport(scroll, restore: true);
+            scroll.ChangeView(null, scroll.ScrollableHeight, null, true);
+        }))
+            queuedTranscriptScroll = null;
     }
 
     async Task ResumeAgentQueue()
@@ -466,7 +528,7 @@ internal sealed partial class FluentWindow
 
     void UpdateAgentSend()
     {
-        if (agentPane == null)
+        if (chatBody == null)
             return;
         var input = AgentView<TextBox>("Input");
         bool hasInput = !input.IsReadOnly && pendingAttachments == 0 && (!string.IsNullOrWhiteSpace(input.Text) || agentAttachments.Count > 0);
@@ -476,7 +538,7 @@ internal sealed partial class FluentWindow
 
     void RenderAgentControls()
     {
-        if (agentPane == null || windowClosed)
+        if (agentPane == null || chatBody == null || windowClosed)
             return;
         bool running = agentRun != null;
         AgentView<StackPanel>("StartHere").Visibility = displayRows == 0 && !running && agentQueue.Count == 0 ? Visibility.Visible : Visibility.Collapsed;

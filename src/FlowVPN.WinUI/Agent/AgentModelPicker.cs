@@ -12,7 +12,8 @@ internal sealed partial class FluentWindow
 
     bool EmptyAgentEditor() => agentPane != null && agentRun == null && !agentPumping && !agentEditing &&
         activeDraft == null && agentQueue.Count == 0 && agentTurns.Count == 0 && displayRows == 0 &&
-        pendingAttachments == 0 && agentAttachments.Count == 0 && string.IsNullOrWhiteSpace(AgentView<TextBox>("Input").Text);
+        pendingAttachments == 0 && agentAttachments.Count == 0 &&
+        (chatBody == null || string.IsNullOrWhiteSpace(AgentView<TextBox>("Input").Text));
 
     void ApplyDefaultAgentSelection()
     {
@@ -202,7 +203,7 @@ internal sealed partial class FluentWindow
             {
                 using var route = CancellationTokenSource.CreateLinkedTokenSource(token, AgentRouteToken(selected.VpnProfileId));
                 modelQuery = route;
-                using var http = CreateAgentHttpClient(selected.VpnProfileId);
+                using var http = CreateAgentHttpClient(selected.VpnProfileId, selected);
                 string key = await AgentBearer(selected, http, route.Token);
                 var ids = await AgentProviderClient.ListModelsAsync(http, new Uri(selected.BaseUrl), key, selected.ProviderId == "chatgpt", route.Token);
                 var known = selected.ProviderId == "chatgpt" ? AgentModels.GetCachedModels("openai") : available;

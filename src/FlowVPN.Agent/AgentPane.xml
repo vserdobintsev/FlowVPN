@@ -89,7 +89,10 @@
       </ListView>
       <TextBlock x:Name="LibraryEmpty" Grid.Row="2" Margin="0,16" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
     </Grid>
-    <Grid x:Name="ChatWorkspace" Grid.Row="1" RowSpacing="8">
+    <Grid x:Name="ChatWorkspace" Grid.Row="1" Visibility="Collapsed">
+      <Grid.Resources>
+        <DataTemplate x:Key="ChatBodyTemplate">
+          <Grid RowSpacing="8">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Grid x:Name="TabStripSurface" MinHeight="32" Background="Transparent" IsDoubleTapEnabled="True">
       <ScrollViewer x:Name="TabScroller" HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" ZoomMode="Disabled">
@@ -149,6 +152,9 @@
         </StackPanel>
       </Border>
     </StackPanel>
+          </Grid>
+        </DataTemplate>
+      </Grid.Resources>
     </Grid>
   </Grid>
   </Grid>

@@ -65,11 +65,11 @@ internal sealed partial class FluentWindow
             if (length < firstText.Length && char.IsHighSurrogate(firstText[length - 1]))
                 length--;
             var seed = new AgentConversationMetadataSeed(firstText[..length], account, model);
-            conversations[id] = conversations[id] with
+            PutConversation(conversations[id] with
             {
                 MetadataAttempted = true,
                 MetadataSource = seed
-            };
+            });
             conversationStore!.Save(ConversationIndex());
             _ = GenerateConversationMetadata(id, seed, manual: false);
         }
@@ -127,7 +127,7 @@ internal sealed partial class FluentWindow
         try
         {
             using var route = CancellationTokenSource.CreateLinkedTokenSource(cancel.Token, AgentRouteToken(account.VpnProfileId));
-            using var http = CreateAgentHttpClient(account.VpnProfileId);
+            using var http = CreateAgentHttpClient(account.VpnProfileId, account);
             var token = route.Token;
             string key = await AgentBearer(account, http, token);
             var input = new AgentInputMessage("user", JsonSerializer.Serialize(new
@@ -141,13 +141,13 @@ internal sealed partial class FluentWindow
                 return;
             if (!TryReadConversationMetadata(value, out string title, out string icon))
                 throw new InvalidDataException("Модель не вернула подходящее название и значок.");
-            conversations[id] = info with
+            PutConversation(info with
             {
                 Title = info.Renamed ? info.Title : title,
                 IconKey = icon,
                 MetadataReady = true,
                 MetadataSource = null
-            };
+            });
             conversationStore!.Save(ConversationIndex());
         }
         catch (Exception error)

@@ -71,7 +71,7 @@ internal sealed partial class FluentWindow
 
     void UpdateAgentPermissionButton()
     {
-        if (agentPane == null)
+        if (chatBody == null)
             return;
         var button = AgentView<Button>("AgentPermissions");
         var choice = AgentPermissionChoices.First(entry => entry.Mode == CurrentAgentPermissions);

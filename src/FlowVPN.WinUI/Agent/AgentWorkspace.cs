@@ -39,6 +39,30 @@ internal sealed partial class FluentWindow
         BindAgentButton("CompactCommand", () => SetAgentPane(false));
         AgentView<TextBox>("FindChat").TextChanged += (_, _) => FillAgentLibrary();
         AgentView<ListView>("SavedChats").ContainerContentChanging += BindSavedChatRow;
+    }
+
+    void HookAgentTabs()
+    {
+        var transcript = AgentView<ScrollViewer>("TranscriptScroll");
+        bool prependQueued = false;
+        transcript.ViewChanged += (_, args) =>
+        {
+            if (args.IsIntermediate || prependQueued || transcript.VerticalOffset > TranscriptPrefetch || displayRows <= TranscriptTail)
+                return;
+            // Changing the panel during ViewChanged postpones measurement and invalidates the reading anchor.
+            var binding = CurrentChatBinding;
+            prependQueued = DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                prependQueued = false;
+                if (binding == CurrentChatBinding)
+                    FillTranscriptViewport(transcript, restore: false);
+            });
+        };
+        transcript.SizeChanged += (_, _) =>
+        {
+            if (transcript.ScrollableHeight <= TranscriptPrefetch && displayRows > TranscriptTail)
+                QueueTranscriptScroll(transcript, restore: true);
+        };
         var tabs = AgentView<StackPanel>("ChatTabs");
         AgentView<ScrollViewer>("TabScroller").SizeChanged += (_, args) =>
         {
@@ -111,6 +135,7 @@ internal sealed partial class FluentWindow
                 ScrollToActiveChatTab();
         }
         AgentView<Grid>("ChatLibrary").Visibility = !agentCompact && agentLibraryOpen ? Visibility.Visible : Visibility.Collapsed;
+        RestoreAgentTranscriptAfterTray();
         var overview = AgentView<ScrollViewer>("AgentOverview");
         var next = agentCompact ? Visibility.Visible : Visibility.Collapsed;
         if (overview.Visibility != next)
@@ -213,6 +238,12 @@ internal sealed partial class FluentWindow
     {
         if (agentPane == null || windowClosed)
             return;
+        if (chatBody == null)
+        {
+            if (agentCompact)
+                FillAgentOverview();
+            return;
+        }
         var tabs = AgentView<StackPanel>("ChatTabs");
         var open = OpenAgentConversations;
         var identity = open.Select(c => (c.Id, c.Title, c.Icon, c.Id == CurrentAgentConversationId)).ToArray();
@@ -267,6 +298,7 @@ internal sealed partial class FluentWindow
 
     async Task ActivateSavedChat(string id)
     {
+        EnsureAgentChatBody();
         await OpenAgentConversation(id);
         if (CurrentAgentConversationId == id)
             await ShowAgentWorkspace(false);
@@ -274,8 +306,7 @@ internal sealed partial class FluentWindow
 
     async Task PromptChatTitle(string id)
     {
-        var chat = AllAgentConversations.FirstOrDefault(c => c.Id == id);
-        if (chat?.CanRename != true)
+        if (!conversations.TryGetValue(id, out var chat) || !chat.CanRename)
             return;
         var input = new TextBox { MaxLength = 100, Header = "Название чата", Text = chat.Title };
         input.SelectAll();
@@ -354,9 +385,9 @@ internal sealed partial class FluentWindow
         return button;
     }
 
-    static string CountNoun(int count, string singular, string few, string many)
+    static string CountNoun(long count, string singular, string few, string many)
     {
-        int tail = count % 10;
+        long tail = count % 10;
         return count + " " + (count % 100 is >= 11 and <= 14 ? many : tail == 1 ? singular : tail is >= 2 and <= 4 ? few : many);
     }
 
@@ -367,24 +398,28 @@ internal sealed partial class FluentWindow
         model.Text = agentAccount == null ? "" : agentAccount.Name + (agentModel == null ? "" : " · " + agentModel.Name);
         ToolTipService.SetToolTip(model, model.Text.Length > 0 ? model.Text : null);
         model.Visibility = overviewAppearance?.ShowModel == true && model.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        string chats = CountNoun(all.Count, "чат", "чата", "чатов");
+        string chats = CountNoun(all.Length, "чат", "чата", "чатов");
         string totals = chats + "  ·  " +
-            CountNoun(all.Sum(c => c.MessageCount), "сообщение", "сообщения", "сообщений");
+            CountNoun(archiveMessageCount, "сообщение", "сообщения", "сообщений");
+        if (!conversationIndexLoaded)
+            totals = chats = "Загрузка…";
         bool full = CurrentAgentOverviewFormat == AgentOverviewFormat.Full;
         var count = AgentView<TextBlock>("OverviewCount");
         count.Text = full ? totals : chats;
         ToolTipService.SetToolTip(count, totals);
         AutomationProperties.SetName(count, totals);
-        AgentView<StackPanel>("OverviewRecentGroup").Visibility = full && all.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        AgentView<StackPanel>("OverviewRecentGroup").Visibility = full && all.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (!full)
             return;
 
         var recent = AgentView<StackPanel>("RecentChats");
-        var latest = all.Take(3).ToArray();
-        var key = latest.Select(c => (c.Id, c.Title, c.Icon)).ToArray();
-        if (recentOverviewKey.SequenceEqual(key))
+        var latest = all.AsSpan(0, Math.Min(3, all.Length));
+        bool unchanged = recentOverviewKey.Length == latest.Length;
+        for (int i = 0; unchanged && i < latest.Length; i++)
+            unchanged = recentOverviewKey[i] == (latest[i].Id, latest[i].Title, latest[i].Icon);
+        if (unchanged)
             return;
-        recentOverviewKey = key;
+        recentOverviewKey = all.Take(3).Select(c => (c.Id, c.Title, c.Icon)).ToArray();
         var focused = root.XamlRoot == null ? null : FocusManager.GetFocusedElement(root.XamlRoot) as Button;
         var previous = focused != null && recent.Children.Contains(focused) ? focused.Tag as string : null;
         var focusState = focused?.FocusState ?? FocusState.Unfocused;
@@ -407,14 +442,16 @@ internal sealed partial class FluentWindow
         if (!agentLibraryOpen || agentPane == null)
             return;
         var query = AgentView<TextBox>("FindChat").Text.Trim();
-        var items = AllAgentConversations.Where(c => c.Title.Contains(query, StringComparison.CurrentCultureIgnoreCase)).ToArray();
+        var all = AllAgentConversations;
+        var items = query.Length == 0 ? all : all.Where(c => c.Title.Contains(query, StringComparison.CurrentCultureIgnoreCase)).ToArray();
         var notice = AgentView<TextBlock>("ChatStorageNotice");
         notice.Text = ConversationStorageNotice;
         notice.Visibility = notice.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         AgentView<ListView>("SavedChats").ItemsSource = items;
         var empty = AgentView<TextBlock>("LibraryEmpty");
         empty.Visibility = items.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        empty.Text = query.Length == 0 ? "Здесь появятся сохранённые чаты." : "Чатов с таким названием нет.";
+        empty.Text = !conversationIndexLoaded ? "Загрузка истории…" :
+            query.Length == 0 ? "Здесь появятся сохранённые чаты." : "Чатов с таким названием нет.";
     }
 
     void BindSavedChatRow(ListViewBase sender, ContainerContentChangingEventArgs args)
