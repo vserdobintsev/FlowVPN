@@ -84,11 +84,23 @@ internal sealed partial class FluentWindow
         appDetailsReleased = true;
         if (page == 0 && !releaseHeaders && !appsNeedBinding)
         {
-            // A short list has at most twelve already-decoded icons. Keeping them
-            // avoids another extraction and decode on the normal return from the tray.
-            bool keepIcons = list.ItemsSource == null;
+            // Limit retained icons to the same budget as a short list. A virtualized
+            // list can realize many more rows than the user can see.
+            var viewport = list.ItemsSource == null ? null : ApplicationListViewport(list);
+            int remaining = MaxEagerApplicationGroups;
             foreach (var view in realizedApplicationCards)
-                ReleaseApplicationCardAssets(view, keepIcon: keepIcons);
+            {
+                bool keep = list.ItemsSource == null;
+                if (!keep && remaining > 0 && viewport != null && view.Card.XamlRoot != null &&
+                    view.Icon.Source is Microsoft.UI.Xaml.Media.Imaging.BitmapImage { PixelWidth: > 0 and <= 96, PixelHeight: > 0 and <= 96 })
+                {
+                    double top = view.Card.TransformToVisual(viewport).TransformPoint(default).Y;
+                    keep = top < viewport.ViewportHeight && top + view.Card.ActualHeight > 0;
+                    if (keep)
+                        remaining--;
+                }
+                ReleaseApplicationCardAssets(view, keepIcon: keep);
+            }
         }
         else
         {
@@ -111,9 +123,19 @@ internal sealed partial class FluentWindow
         else if (appDetailsReleased)
         {
             appDetailsReleased = false;
+            bool virtualized = C<ListView>("AppList").ItemsSource != null;
             foreach (var view in realizedApplicationCards)
-                RestoreApplicationCardAssets(view);
+                if (!virtualized || view.Card.IsExpanded)
+                    RestoreApplicationCardAssets(view);
             RestoreApplicationScroll(retainedItems: true);
+            if (virtualized)
+                DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+                {
+                    if (windowClosed || inTray || appDetailsReleased || appsNeedBinding)
+                        return;
+                    foreach (var view in realizedApplicationCards)
+                        RestoreApplicationCardAssets(view);
+                });
         }
     }
 
