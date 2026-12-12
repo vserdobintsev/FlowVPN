@@ -39,6 +39,20 @@ internal static class BrokerTransportChecks
             check(result.Command == request.Command && result.ConnectionId == request.ConnectionId,
                 "Broker frames round-trip across fragmented pipe reads");
         }
+        using (var large = new MemoryStream())
+        {
+            var plan = new BrokerPlan { Domains = Enumerable.Range(0, 16_384).Select(i => $"domain-{i}.example").ToArray() };
+            var request = new BrokerRequest { Command = "start", Plan = plan };
+            byte[] expected = JsonSerializer.SerializeToUtf8Bytes(request);
+            check(await Rejected(() => BrokerWire.WriteAsync(large, request, token, expected.Length - 1)) && large.Length == 0,
+                "An oversized segmented plan leaves no partial header");
+            await BrokerWire.WriteAsync(large, request, token, expected.Length);
+            check(large.Length == expected.Length + 4 && large.GetBuffer().AsSpan(4, expected.Length).SequenceEqual(expected),
+                "Segmented plans preserve exact UTF-8 bytes at the frame limit");
+            large.Position = 0;
+            check((await BrokerWire.ReadAsync<BrokerRequest>(large, token)).Plan!.Domains.SequenceEqual(plan.Domains),
+                "A plan spanning several chunks round trips in order");
+        }
         foreach (int length in new[] { -1, 0, BrokerWire.MaxFrameBytes + 1, int.MaxValue })
         {
             using var frame = Frame("", length);
@@ -108,6 +122,14 @@ internal static class BrokerTransportChecks
             Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "prepare-restart", Plan = new() }, true)) &&
             Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "prepare-restart", ConnectionId = Guid.NewGuid().ToString() }, true)),
             "Restart preparation requires an active tunnel and carries no plan or connection identifier");
+
+        BrokerHost.ValidateRequest(new BrokerRequest { Command = "totals" }, true);
+        check(Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "totals" }, false)) &&
+            Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "totals", Plan = new() }, true)) &&
+            Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "totals", ConnectionId = Guid.NewGuid().ToString() }, true)) &&
+            Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "totals", AfterSequence = 0 }, true)) &&
+            Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "totals", TrafficSession = Guid.NewGuid().ToString("N") }, true)),
+            "A totals poll requires a running session and cannot carry a plan, connection ID or traffic cursor");
 
         var logs = new BrokerHost.LogBuffer();
         using (var reader = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(new string('x', 65536)))))
