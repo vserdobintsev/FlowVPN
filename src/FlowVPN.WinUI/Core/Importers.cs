@@ -170,16 +170,16 @@ public static class Importers
             body = body[..qi];
         }
         body = body.TrimEnd('/');
-        if (!body.Contains('@'))
+        bool encodedBody = !body.Contains('@');
+        if (encodedBody)
             body = Base64(body);
         int at = body.LastIndexOf('@');
         if (at < 0)
             throw new Exception("В ключе Outline отсутствует адрес сервера.");
         string auth = body[..at];
-        if (!auth.Contains(':'))
-            auth = Base64(auth);
-        else
-            auth = Uri.UnescapeDataString(auth);
+        // In the original format the whole payload is Base64. Its password is already literal.
+        if (!encodedBody)
+            auth = auth.Contains(':') ? Uri.UnescapeDataString(auth) : Base64(auth);
         int colon = auth.IndexOf(':');
         if (colon < 1)
             throw new Exception("Некорректная авторизация Outline.");

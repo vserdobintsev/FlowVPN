@@ -52,6 +52,16 @@ internal static class ImportChecks
         }
         finally { Directory.Delete(folder, true); }
         const string basicOutline = "{\"server\":\"::1\",\"server_port\":23456,\"method\":\"chacha20-ietf-poly1305\",\"password\":\"fixture:password\"}";
+        foreach (string password in new[] { "literal%20space", "literal%2Fslash", "literal%25", "a:b@host", "тест%40" })
+        {
+            string auth = "aes-256-gcm:" + password;
+            const string address = "@sample.example:443";
+            static string Encode(string value) => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(value));
+            var manual = Importers.Shadowsocks("sample.example", 443, "aes-256-gcm", password);
+            foreach (string encoded in new[] { Encode(auth + address), Encode(auth) + address, "aes-256-gcm:" + Uri.EscapeDataString(password) + address })
+                check(Importers.Outline("ss://" + encoded).ConnectionJson == manual.ConnectionJson,
+                    "Outline decodes each credential representation exactly once");
+        }
         var outline = JsonNode.Parse(Importers.DynamicPayload(basicOutline).ConnectionJson)!;
         check(outline["server"]?.ToString() == "::1" && outline["password"]?.ToString() == "fixture:password", "Dynamic Outline JSON preserves IPv6 hosts and colon-containing passwords");
         var withoutPrefix = Importers.DynamicPayload(basicOutline);

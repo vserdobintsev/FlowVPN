@@ -37,6 +37,23 @@ function Check-Sets([string]$Label, $Sets, [bool]$Expected) {
     Check-Fixture $Label @{ Sources = @(); Profiles = @(); BaseRulesEnabled = $false; ApplicationSets = $Sets } $Expected
 }
 Check-Fixture 'Legacy settings without saved-set property remain valid' @{ Sources = @(); Profiles = @(); BaseRulesEnabled = $false } $true
+foreach ($permission in 0,1,2) {
+    Check-Fixture "Valid agent mode $permission" @{
+        Sources = @(); Profiles = @(); AgentEnabled = $true; AgentPermissions = $permission
+        AgentHostId = 'fixture'; AgentPaneOpen = $null; AgentPaneCompact = $false
+        AgentPaneWidth = 416.5; ConfirmAgentHistoryTransfer = $false
+    } $true
+}
+Check-Fixture 'Automatic pane width' @{ Sources = @(); Profiles = @(); AgentPaneWidth = $null; AgentPaneOpen = $false } $true
+foreach ($invalid in @(
+    @{AgentPermissions = -1}, @{AgentPermissions = 3}, @{AgentPermissions = 'Ask'}, @{AgentPermissions = $null},
+    @{AgentPaneWidth = 0}, @{AgentPaneWidth = -1}, @{AgentPaneWidth = '411'}, @{AgentPaneOpen = 1},
+    @{AgentHostId = @('x')}, @{AgentPaneCompact = 'false'}, @{ConfirmAgentHistoryTransfer = 'false'},
+    @{AgentEnabled = 1}, @{ConfirmAgentHistoryTransfer = $null}
+)) {
+    Check-Fixture ('Invalid agent field ' + $invalid.Keys[0]) (@{Sources = @(); Profiles = @()} + $invalid) $false
+}
+Check-JsonFixture 'Non-finite agent pane width' '{"Sources":[],"Profiles":[],"AgentPaneWidth":1e999}' $false
 Check-Sets 'An empty saved-set list remains valid' @() $true
 Check-Sets 'Unknown future application identities remain portable' @((New-Set)) $true
 $set = New-Set; $set.Remove('Icon'); Check-Sets 'An omitted optional icon uses the application default' @($set) $true

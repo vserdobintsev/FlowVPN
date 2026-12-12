@@ -236,16 +236,26 @@ function Check-DomainCacheMetadata($Meta, [string[]]$Categories) {
 function Check-Settings($Settings) {
     Require-Kind $Settings 'Object'
     $object = $Settings.AsObject()
-    Check-Strings $object @('BaseDomainCategory', 'SelectedProfileId')
-    Check-Boolean $object @('BaseRulesEnabled', 'AutoUpdateRules', 'StartInTray', 'ProfileOnboardingCompleted')
+    Check-Strings $object @('BaseDomainCategory', 'SelectedProfileId', 'AgentHostId')
+    Check-Boolean $object @('BaseRulesEnabled', 'AutoUpdateRules', 'StartInTray', 'ProfileOnboardingCompleted',
+        'AgentEnabled', 'AgentPaneCompact', 'ConfirmAgentHistoryTransfer')
+    if ($null -ne $object['AgentPaneOpen']) { Check-Boolean $object @('AgentPaneOpen') }
+    if ($null -ne $object['AgentPaneWidth']) {
+        Require-Kind $object['AgentPaneWidth'] 'Number'
+        $width = 0.0
+        if (![double]::TryParse($object['AgentPaneWidth'].ToString(), [Globalization.NumberStyles]::Float,
+            [Globalization.CultureInfo]::InvariantCulture, [ref]$width) -or ![double]::IsFinite($width) -or $width -le 0) {
+            throw 'Invalid chat pane width.'
+        }
+    }
     $null = Get-DomainSelection $Settings
     Check-ApplicationSets $object
-    foreach ($name in @('Version', 'Appearance', 'BaseUpdateTiming')) {
+    foreach ($name in @('Version', 'Appearance', 'BaseUpdateTiming', 'AgentPermissions')) {
         if ($object.ContainsKey($name)) {
             Require-Kind $object[$name] 'Number'
             $integer = 0
             if (![int]::TryParse($object[$name].ToString(), [ref]$integer)) { throw 'Invalid numeric setting.' }
-            if (($name -eq 'Version' -and $integer -lt 1) -or ($name -in @('Appearance', 'BaseUpdateTiming') -and $integer -notin @(0,1,2))) { throw "Unsupported setting: $name." }
+            if (($name -eq 'Version' -and $integer -lt 1) -or ($name -ne 'Version' -and $integer -notin @(0,1,2))) { throw "Unsupported setting: $name." }
         }
     }
     foreach ($collection in @('Sources', 'Profiles')) {
