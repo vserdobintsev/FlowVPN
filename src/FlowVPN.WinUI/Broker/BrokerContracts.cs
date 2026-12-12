@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace FlowVPN;
 
 // This is a declarative network policy, never an executable command or a filesystem path.
@@ -51,8 +53,14 @@ internal sealed class BrokerDomainRules
 internal sealed class BrokerRequest
 {
     public string Command { get; set; } = "";
-    public string? TrafficSession { get; set; }
-    public long? AfterSequence { get; set; }
+    public string? TrafficSession
+    {
+        get; set;
+    }
+    public long? AfterSequence
+    {
+        get; set;
+    }
     public BrokerPlan? Plan
     {
         get; set;
@@ -109,5 +117,9 @@ internal sealed class BrokerState
     }
     public string ProxyUsername { get; set; } = "";
     public string ProxyPassword { get; set; } = "";
-    public string InterfaceName { get; set; } = "";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Uplink? AppliedUplink
+    {
+        get; set;
+    }
 }

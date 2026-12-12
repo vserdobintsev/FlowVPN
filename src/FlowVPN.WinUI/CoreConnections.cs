@@ -52,6 +52,18 @@ internal sealed partial class FluentWindow
         list.SelectionChanged += (_, _) => close.IsEnabled = !Entry.Preview && !operating && list.SelectedItem != null;
         search.TextChanged += (_, _) => Fill();
         timer.Tick += (_, _) => { if (!operating) Fill(); };
+        // The session may outlive this view. Observe its result without retaining the dialog
+        // or leaving an unobserved exception when WaitAsync releases the click handler.
+        static async Task<string> CloseOne(VpnEngine engine, string id, CancellationToken dialog)
+        {
+            try
+            {
+                await engine.CloseConnection(id, dialog);
+                return "Соединение закрыто. Приложение может открыть его заново.";
+            }
+            catch (Exception e) { return e.Message; }
+        }
+
         close.Click += async (_, _) =>
         {
             if ((list.SelectedItem as ListViewItem)?.Tag is not CoreConnection connection || operating || engine.ActiveProfileId != profileId)
@@ -60,19 +72,18 @@ internal sealed partial class FluentWindow
             close.IsEnabled = false;
             try
             {
-                await engine.CloseConnection(connection.Id, lifetime.Token);
+                var message = await CloseOne(engine, connection.Id, lifetime.Token).WaitAsync(lifetime.Token);
                 if (!closed)
-                    error.Text = "Соединение закрыто. Приложение может открыть его заново.";
+                    error.Text = message;
             }
             catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
-            catch (Exception e) { if (!closed) error.Text = e.Message; }
             finally { operating = false; Fill(); }
         };
         Fill();
         timer.Start();
         try
         {
-            await Dialog("Управление соединениями · " + (engine.ActiveProfile ?? "предпросмотр"), panel, "Готово", false);
+            await Dialog("Управление соединениями · " + (ActiveProfileName ?? "предпросмотр"), panel, "Готово", false);
         }
         finally { closed = true; timer.Stop(); lifetime.Cancel(); }
     }

@@ -143,7 +143,11 @@ internal static class CoreTrafficChecks
         {
             Connections = []
         }).TotalConnectionCount == 1, "IPC detail truncation preserves the authoritative active-connection count");
-        var many = CoreControl.ParseSnapshot(JsonSerializer.Serialize(new
+        var unicode = CoreControl.ParseSnapshot(
+            """{"uploadTotal":1,"downloadTotal":2,"connections":[{"id":"00000000-0000-0000-0000-000000000001","metadata":{"host":"пример.рф","processPath":"Чат.exe"},"chains":["Прямой","Сеть"]}]}"""u8.ToArray(), "test");
+        Check(unicode.Connections is [{ Host: "пример.рф", ProcessPath: "Чат.exe", Route: "Прямой → Сеть" }],
+            "UTF-8 control responses preserve international hostnames, processes and route labels");
+        var many = CoreControl.ParseSnapshot(JsonSerializer.SerializeToUtf8Bytes(new
         {
             uploadTotal = 1,
             downloadTotal = 2,
@@ -156,7 +160,7 @@ internal static class CoreTrafficChecks
             bool rejected = false;
             try
             {
-                _ = CoreControl.ParseSnapshot(invalid, "test");
+                _ = CoreControl.ParseSnapshot(Encoding.UTF8.GetBytes(invalid), "test");
             }
             catch (InvalidDataException) { rejected = true; }
             Check(rejected, "Authoritative connection totals reject missing, negative or overflowing values " + passed.Count);
@@ -171,7 +175,10 @@ internal static class CoreTrafficChecks
         })
         {
             bool rejected = false;
-            try { BrokerHost.ValidateRequest(invalidCursor, alreadyStarted: true); }
+            try
+            {
+                BrokerHost.ValidateRequest(invalidCursor, alreadyStarted: true);
+            }
             catch (InvalidDataException) { rejected = true; }
             Check(rejected, "Broker rejects an invalid or misplaced traffic cursor " + passed.Count);
         }

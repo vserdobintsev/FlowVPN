@@ -72,15 +72,23 @@ public sealed class CoreControl : IDisposable
     {
         if (version.Length == 0)
         {
-            var data = JsonNode.Parse(await client.GetStringAsync("version", token));
+            var data = JsonNode.Parse(await client.GetByteArrayAsync("version", token));
             version = data?["version"]?.GetValue<string>() ?? throw new InvalidDataException("Движок не сообщил версию API.");
         }
-        return ParseSnapshot(await client.GetStringAsync("connections", token), version);
+        return ParseSnapshot(await client.GetByteArrayAsync("connections", token), version);
     }
     public static CoreSnapshot ParseSnapshot(string json, string version)
     {
         using var document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 32 });
-        var data = document.RootElement;
+        return ParseSnapshot(document.RootElement, version);
+    }
+    internal static CoreSnapshot ParseSnapshot(ReadOnlyMemory<byte> json, string version)
+    {
+        using var document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 32 });
+        return ParseSnapshot(document.RootElement, version);
+    }
+    static CoreSnapshot ParseSnapshot(JsonElement data, string version)
+    {
         if (data.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("Некорректный ответ API.");
         long uploaded = Counter(data, "uploadTotal", required: true), downloaded = Counter(data, "downloadTotal", required: true);

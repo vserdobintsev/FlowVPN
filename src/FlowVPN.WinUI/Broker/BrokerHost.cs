@@ -203,7 +203,7 @@ internal static class BrokerHost
         CoreTcpPeer? readyPeer;
         Task[] readers = [];
         int proxyPort;
-        string interfaceName = "";
+        Uplink? appliedUplink;
         public bool Running => core != null && !core.Process.HasExited;
 
         public async Task Start(BrokerPlan plan, CancellationToken token)
@@ -216,7 +216,7 @@ internal static class BrokerHost
 
         async Task StartAttempt(BrokerPlan plan, Uplink link, TcpListener proxyReservation, TcpListener controlReservation, CancellationToken token)
         {
-            interfaceName = link.Name;
+            appliedUplink = link;
             proxyPort = ((IPEndPoint)proxyReservation.LocalEndpoint).Port;
             proxy = new ProxyAccess();
             control = new CoreControl((IPEndPoint)controlReservation.LocalEndpoint);
@@ -322,7 +322,7 @@ internal static class BrokerHost
                 ProxyPort = ready ? proxyPort : 0,
                 ProxyUsername = includeCredentials && ready ? proxy!.Username : "",
                 ProxyPassword = includeCredentials && ready ? proxy!.Password : "",
-                InterfaceName = Short(interfaceName, 256)
+                AppliedUplink = includeCredentials && ready ? appliedUplink : null
             };
         }
 
@@ -409,7 +409,7 @@ internal static class BrokerHost
                 control = null;
                 proxy = null;
                 proxyPort = 0;
-                interfaceName = "";
+                appliedUplink = null;
                 if (readers.Length != 0)
                     await Task.WhenAll(readers).WaitAsync(TimeSpan.FromSeconds(3));
                 readers = [];

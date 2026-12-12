@@ -21,6 +21,7 @@ internal static class BrokerWire
     static readonly JsonSerializerOptions Options = new()
     {
         MaxDepth = 32,
+        AllowDuplicateProperties = false,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
     };
 
@@ -55,36 +56,9 @@ internal static class BrokerWire
         try
         {
             await stream.ReadExactlyAsync(data, token);
-            RejectDuplicateProperties(data);
             return JsonSerializer.Deserialize<T>(data, Options) ?? throw new InvalidDataException("Пустое сообщение VPN.");
         }
         finally { CryptographicOperations.ZeroMemory(data); }
-    }
-
-    static void RejectDuplicateProperties(ReadOnlySpan<byte> data)
-    {
-        var reader = new Utf8JsonReader(data, new JsonReaderOptions { MaxDepth = 32 });
-        var objects = new Stack<HashSet<string>?>();
-        while (reader.Read())
-        {
-            switch (reader.TokenType)
-            {
-                case JsonTokenType.StartObject:
-                    objects.Push(new(StringComparer.Ordinal));
-                    break;
-                case JsonTokenType.StartArray:
-                    objects.Push(null);
-                    break;
-                case JsonTokenType.EndObject:
-                case JsonTokenType.EndArray:
-                    objects.Pop();
-                    break;
-                case JsonTokenType.PropertyName:
-                    if (!objects.Peek()!.Add(reader.GetString()!))
-                        throw new InvalidDataException("Повторяющиеся поля в сообщении VPN недопустимы.");
-                    break;
-            }
-        }
     }
 
     public static void ValidateHandshake(BrokerHandshake value, string expectedNonce)

@@ -7,7 +7,13 @@ using System.Text.Json.Nodes;
 
 namespace FlowVPN;
 
-public record Uplink(string Name, string Dns);
+public record Uplink(string Name, string Dns)
+{
+    public string AdapterId { get; init; } = "";
+    internal bool IsValid => !string.IsNullOrWhiteSpace(Name) && Name.Length <= 256 &&
+        !string.IsNullOrWhiteSpace(AdapterId) && AdapterId.Length <= 256 &&
+        IPAddress.TryParse(Dns, out var address) && address.AddressFamily == AddressFamily.InterNetwork;
+}
 public static class ConfigBuilder
 {
     internal const string TunnelInterfaceName = "FlowVPN";
@@ -40,7 +46,10 @@ public static class ConfigBuilder
             if (!ip.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any)))
                 continue;
             string dns = ip.DnsAddresses.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork)?.ToString() ?? "1.1.1.1";
-            return new(n.Name, dns);
+            return new(n.Name, dns)
+            {
+                AdapterId = n.Id
+            };
         }
         throw new Exception("Не найдено физическое подключение с IPv4-шлюзом. Подключите Wi-Fi или Ethernet.");
     }
@@ -424,7 +433,7 @@ public sealed class VpnEngine : IDisposable
                 }
                 token.ThrowIfCancellationRequested();
                 if (!state.Running || state.ProcessId <= 0 || state.ProcessCreatedAt <= 0 || state.ProxyPort is < 1 or > 65535 || string.IsNullOrWhiteSpace(state.ProxyUsername) ||
-                    state.ProxyUsername.Length > 128 || !BrokerWire.IsNonce(state.ProxyPassword) || string.IsNullOrWhiteSpace(state.InterfaceName))
+                    state.ProxyUsername.Length > 128 || !BrokerWire.IsNonce(state.ProxyPassword) || state.AppliedUplink is not { IsValid: true })
                     throw new InvalidDataException("Процесс VPN не сообщил действующее подключение.");
                 ActiveProfile = profile.Name;
                 ActiveProfileId = profile.Id;
@@ -462,7 +471,7 @@ public sealed class VpnEngine : IDisposable
                 throw new InvalidOperationException("VPN не прошёл проверку соединения. Проверьте сервер, интернет и журнал профиля.");
             Health = VpnHealth.Online;
             Set("Подключено  •  " + ip);
-            _ = WatchConnectivity(current, state.InterfaceName, token);
+            _ = WatchConnectivity(current, state.AppliedUplink, token);
             return true;
         }
         catch (OperationCanceledException) when (session?.IsCancellationRequested == true || lifetime.IsCancellationRequested)
@@ -694,7 +703,26 @@ public sealed class VpnEngine : IDisposable
         finally { Busy = stopping; Changed?.Invoke(); gate.Release(); }
     }
 
-    async Task WatchConnectivity(BrokerClient current, string originalInterface, CancellationToken token)
+    internal static async Task<Uplink?> ObserveUplink(Uplink applied, Func<Uplink> detect, CancellationToken token)
+    {
+        Uplink? Sample()
+        {
+            try
+            {
+                return detect();
+            }
+            catch (Exception) when (!token.IsCancellationRequested) { return null; }
+        }
+
+        var observed = await Task.Run(Sample, token).ConfigureAwait(false);
+        if (observed == applied)
+            return observed;
+        // The adapter and its DNS can update separately during DHCP renewal.
+        await Task.Delay(TimeSpan.FromSeconds(1), token).ConfigureAwait(false);
+        return await Task.Run(Sample, token).ConfigureAwait(false);
+    }
+
+    async Task WatchConnectivity(BrokerClient current, Uplink applied, CancellationToken token)
     {
         try
         {
@@ -704,16 +732,14 @@ public sealed class VpnEngine : IDisposable
                 await Task.Delay(TimeSpan.FromSeconds(20), token);
                 if (!ReferenceEquals(broker, current) || !Running)
                     return;
-                bool physical = true, same = true;
-                try
-                {
-                    same = ConfigBuilder.Detect().Name == originalInterface;
-                }
-                catch { physical = false; }
-                string? ip = physical && same ? await VpnConnectivity.Probe(client, token) : null;
+                var observed = await ObserveUplink(applied, ConfigBuilder.Detect, token);
                 if (token.IsCancellationRequested || !ReferenceEquals(broker, current) || !Running)
                     return;
-                Health = VpnConnectivity.Assess(physical, same, ip != null);
+                bool same = observed == applied;
+                string? ip = same ? await VpnConnectivity.Probe(client, token) : null;
+                if (token.IsCancellationRequested || !ReferenceEquals(broker, current) || !Running)
+                    return;
+                Health = VpnConnectivity.Assess(observed != null, same, ip != null);
                 Set(Health switch
                 {
                     VpnHealth.NoNetwork => "Нет физического подключения к сети",
@@ -740,17 +766,19 @@ public sealed class VpnEngine : IDisposable
             throw new InvalidOperationException("Дождитесь завершения операции с VPN.");
         var current = broker ?? throw new InvalidOperationException("Движок не запущен.");
         var active = SessionToken;
-        using var command = CancellationTokenSource.CreateLinkedTokenSource(active, token);
+        var profile = ActiveProfileId;
+        Task ApplyIfCurrent(BrokerState? state) =>
+            state != null && !active.IsCancellationRequested && ReferenceEquals(broker, current) && profile != null && profile == ActiveProfileId
+                ? ApplyState(state, profile, active)
+                : Task.CompletedTask;
         try
         {
-            var state = await current.CloseConnection(id, command.Token);
-            if (!active.IsCancellationRequested && ReferenceEquals(broker, current) && ActiveProfileId is { } profile)
-                await ApplyState(state, profile, command.Token);
+            var state = await current.CloseConnection(id, active, token);
+            await ApplyIfCurrent(state);
         }
         catch (BrokerRejectedException error)
         {
-            if (!active.IsCancellationRequested && error.State != null && ActiveProfileId is { } profile)
-                await ApplyState(error.State, profile, CancellationToken.None);
+            await ApplyIfCurrent(error.State);
             throw;
         }
     }

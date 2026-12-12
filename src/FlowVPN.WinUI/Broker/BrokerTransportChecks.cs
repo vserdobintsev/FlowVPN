@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
@@ -13,6 +14,7 @@ internal static class BrokerTransportChecks
 {
     public static async Task Run(Action<bool, string> check)
     {
+        await CheckUplink(check);
         var checkInfo = new ProcessStartInfo { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, StandardInputEncoding = new UTF8Encoding(false) };
         foreach (string arg in new[] { "check", "-c", "stdin" })
             checkInfo.ArgumentList.Add(arg);
@@ -46,6 +48,9 @@ internal static class BrokerTransportChecks
         foreach (var example in new[]
         {
             ("{\"Command\":\"status\",\"Command\":\"stop\"}", "duplicate command"),
+            ("""{"Command":"status","\u0043ommand":"stop"}""", "escaped duplicate command"),
+            ("""{"Command":"start","Plan":null,"Plan":null}""", "duplicate null plan"),
+            ("""{"Command":"start","Plan":{"Domains":[],"Domains":["test.invalid"]}}""", "duplicate plan array"),
             ("{\"Command\":\"start\",\"Plan\":{\"Kind\":\"Outline\",\"Kind\":\"OpenVPN\"}}", "nested duplicate field"),
             ("{\"Command\":\"status\",\"FileName\":\"cmd.exe\"}", "unknown command field"),
             ("{\"Command\":\"start\",\"Plan\":{\"Executable\":\"cmd.exe\"}}", "unknown plan field"),
@@ -56,10 +61,23 @@ internal static class BrokerTransportChecks
             using var frame = Frame(example.Item1);
             check(await Rejected(() => BrokerWire.ReadAsync<BrokerRequest>(frame, token)), "Broker rejects " + example.Item2);
         }
+        using (var frame = Frame("""{"Nonce":"a","Nonce":"b"}"""))
+            check(await Rejected(() => BrokerWire.ReadAsync<BrokerHandshake>(frame, token)), "Broker rejects duplicate handshake fields");
+        foreach (var json in new[]
+        {
+            """{"Success":true,"Success":false}""",
+            """{"State":{"Snapshot":{"Uploaded":0,"Uploaded":1}}}""",
+            """{"State":{"AppliedUplink":{"Dns":"192.0.2.1","Dns":"192.0.2.2"}}}""",
+            """{"Traffic":{"SessionId":"test","Frames":[{"Sequence":0,"Sequence":1}]}}"""
+        })
+        {
+            using var frame = Frame(json);
+            check(await Rejected(() => BrokerWire.ReadAsync<BrokerReply>(frame, token)), "Broker rejects duplicate reply fields " + json);
+        }
         using (var frame = Frame("{", 100))
             check(await Rejected(() => BrokerWire.ReadAsync<BrokerRequest>(frame, token)), "Broker rejects a truncated payload");
         using (var frame = Frame(new string('[', 33) + "0" + new string(']', 33)))
-            check(await Rejected(() => BrokerWire.ReadAsync<BrokerRequest>(frame, token)), "Broker limits JSON nesting before deserialization");
+            check(await Rejected(() => BrokerWire.ReadAsync<BrokerRequest>(frame, token)), "Broker rejects excessive JSON nesting");
         using (var frame = Frame("{\"Command\":\"status\"}"))
             check(await Rejected(() => BrokerWire.ReadAsync<BrokerRequest>(frame, token, 4)), "Broker enforces the smaller control-frame limit");
         using (var frame = new MemoryStream())
@@ -141,6 +159,39 @@ internal static class BrokerTransportChecks
         disconnectServer.Dispose();
         check(await Rejected(() => disconnected.WaitAsync(token)), "Closing the UI channel terminates an idle broker session");
         await BrokerRestartChecks.Run(check);
+    }
+
+    static async Task CheckUplink(Action<bool, string> check)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = timeout.Token;
+        var applied = new Uplink("Wi-Fi", "192.0.2.53") { AdapterId = "adapter-a" };
+        using var frame = new MemoryStream();
+        await BrokerWire.WriteAsync(frame, new BrokerReply { Success = true, State = new() { AppliedUplink = applied } }, token);
+        frame.Position = 0;
+        var received = (await BrokerWire.ReadAsync<BrokerReply>(frame, token)).State?.AppliedUplink;
+        check(received is { IsValid: true } && received == applied, "Startup preserves the applied adapter and DNS across IPC");
+        check(applied != (applied with
+        {
+            AdapterId = "adapter-b"
+        }) && applied != (applied with
+        {
+            Name = "Ethernet"
+        }),
+            "Adapter replacement and renaming invalidate a pinned network");
+        int attempts = 0;
+        var changed = applied with
+        {
+            Dns = "198.51.100.53"
+        };
+        var samples = await Task.WhenAll(
+            VpnEngine.ObserveUplink(applied, () => changed, token),
+            VpnEngine.ObserveUplink(applied, () => ++attempts == 1 ? changed : applied, token),
+            VpnEngine.ObserveUplink(applied, () => throw new NetworkInformationException(), token));
+        check(samples[0] == changed && VpnConnectivity.Assess(true, samples[0] == applied, true) == VpnHealth.NetworkChanged,
+            "A persistent DNS change on the same adapter requests reconnection even if a probe would succeed");
+        check(attempts == 2 && samples[1] == applied && samples[2] == null,
+            "A second observation distinguishes a transient DNS change from a missing uplink");
     }
 
     static async Task CheckPortHandoff(Action<bool, string> check, CancellationToken token)

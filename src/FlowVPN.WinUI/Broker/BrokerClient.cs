@@ -192,15 +192,15 @@ internal sealed class BrokerClient : IDisposable
             TrafficSession = previousSession,
             AfterSequence = afterSequence
         }, token).ConfigureAwait(false)).Traffic!;
-    public Task<BrokerState> CloseConnection(string id, CancellationToken token)
+    public async Task<BrokerState> CloseConnection(string id, CancellationToken session, CancellationToken dialog)
     {
         if (!Guid.TryParseExact(id, "D", out _))
             throw new ArgumentException("Некорректный идентификатор соединения.");
-        return Exchange(new()
+        return (await ExchangeReply(new()
         {
             Command = "close",
             ConnectionId = id
-        }, token);
+        }, session, dialog).ConfigureAwait(false)).State!;
     }
     public async Task Stop(CancellationToken token)
     {
@@ -245,14 +245,20 @@ internal sealed class BrokerClient : IDisposable
     async Task<BrokerState> Exchange(BrokerRequest request, CancellationToken token) =>
         (await ExchangeReply(request, token).ConfigureAwait(false)).State!;
 
-    async Task<BrokerReply> ExchangeReply(BrokerRequest request, CancellationToken token)
+    async Task<BrokerReply> ExchangeReply(BrokerRequest request, CancellationToken token, CancellationToken cancelWhileQueued = default)
     {
         using var waiting = CancellationTokenSource.CreateLinkedTokenSource(token, lifetime.Token);
         waiting.CancelAfter(TimeSpan.FromSeconds(30));
-        await requests.WaitAsync(waiting.Token).ConfigureAwait(false);
+        using var queued = cancelWhileQueued.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(waiting.Token, cancelWhileQueued)
+            : null;
+        var turn = queued?.Token ?? waiting.Token;
+        await requests.WaitAsync(turn).ConfigureAwait(false);
         try
         {
-            waiting.Token.ThrowIfCancellationRequested();
+            // Once committed, drain the reply even if the dialog goes away. A partial frame
+            // would retire the shared pipe and stop the tunnel. Session and deadline still apply.
+            turn.ThrowIfCancellationRequested();
             return await ExchangeFrame(request, waiting.Token).ConfigureAwait(false);
         }
         finally { requests.Release(); }

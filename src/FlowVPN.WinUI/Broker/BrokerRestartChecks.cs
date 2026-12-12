@@ -128,6 +128,18 @@ internal static class BrokerRestartChecks
         Task Reply(BrokerReply reply) => BrokerWire.WriteAsync(peer, reply, token, BrokerWire.MaxReplyBytes);
         var traffic = client.Traffic(oldSession.Token);
         await Read("traffic"); // Hold the reply so an old-generation observer owns the client semaphore.
+        using (var dialog = new CancellationTokenSource())
+        {
+            var queued = client.CloseConnection(Guid.NewGuid().ToString("D"), oldSession.Token, dialog.Token);
+            dialog.Cancel();
+            bool canceled = false;
+            try
+            {
+                await queued;
+            }
+            catch (OperationCanceledException) { canceled = true; }
+            check(canceled && !client.IsClosed, "Closing the dialog cancels a queued close without sending a frame");
+        }
         using (var abandoned = CancellationTokenSource.CreateLinkedTokenSource(token))
         {
             var waiting = client.Restart(new(), abandoned.Token, () => throw new InvalidOperationException("Canceled restart ran"), _ => { });
@@ -189,6 +201,40 @@ internal static class BrokerRestartChecks
         check(oldSession.IsCancellationRequested && !client.IsClosed && replacement.Plan!.Domains.SequenceEqual(["edited.test"]) &&
             previousLogs is ["old session log"] && state.ProcessId == 2 && current.ProcessId == 2,
             "Restart sends prepare and updated start consecutively, preserves old logs and releases the pipe to new observers");
+        using (var dialog = new CancellationTokenSource())
+        {
+            string id = Guid.NewGuid().ToString("D");
+            var close = client.CloseConnection(id, token, dialog.Token);
+            var request = await Read("close");
+            dialog.Cancel();
+            var heartbeat = client.State(token, includeConnections: false);
+            check(request.ConnectionId == id && !close.IsCompleted && !heartbeat.IsCompleted,
+                "Dismissing a dialog in flight leaves the close reply ahead of queued observers");
+            await Reply(new()
+            {
+                Success = true,
+                State = new()
+                {
+                    Running = true,
+                    ProcessId = 2,
+                    Logs = ["closed"]
+                }
+            });
+            var closed = await close;
+            await Read("heartbeat");
+            await Reply(new()
+            {
+                Success = true,
+                State = new()
+                {
+                    Running = true,
+                    ProcessId = 2
+                }
+            });
+            var alive = await heartbeat;
+            check(!client.IsClosed && closed.Logs is ["closed"] && alive.Running && alive.Logs.Length == 0,
+                "Closing the dialog during a request preserves framing and the next heartbeat");
+        }
         Task stopping = client.Stop(token);
         await Read("stop");
         await Reply(new()
