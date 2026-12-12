@@ -22,6 +22,29 @@ internal sealed partial class FluentWindow
         public string? Host;
         public string? Match;
     }
+
+    // The editor owns changes to the original set. Only concurrent additions can be
+    // merged unambiguously. A removal or replacement requires a review by the user.
+    static bool TryMergeDomains(string[] original, List<string> current, IEnumerable<string> edited, out List<string> domains)
+    {
+        domains = [.. edited.Distinct(StringComparer.OrdinalIgnoreCase)];
+        if (original.SequenceEqual(current))
+            return true;
+
+        var before = DomainInput.Parse(string.Join('\n', original));
+        var now = DomainInput.Parse(string.Join('\n', current));
+        if (before.InvalidLines.Count != 0 || now.InvalidLines.Count != 0)
+            return false;
+        var baseline = before.Domains.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (!baseline.IsSubsetOf(now.Domains))
+            return false;
+        var saved = domains.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var host in now.Domains)
+            if (!baseline.Contains(host) && saved.Add(host))
+                domains.Add(host);
+        return true;
+    }
+
     async Task EditDomains()
     {
         var profile = Profile;
@@ -41,7 +64,8 @@ internal sealed partial class FluentWindow
         bool loadingCoverage = settings.BaseRulesEnabled && domainSelection.Categories.Count > 0;
         string coverageStatus = "";
         using var coverageLifetime = CancellationTokenSource.CreateLinkedTokenSource(windowLifetime.Token);
-        var entries = new ObservableCollection<DomainEntry>(profile.Domains.Select(d => new DomainEntry(d)));
+        var originalDomains = profile.Domains.ToArray();
+        var entries = new ObservableCollection<DomainEntry>(originalDomains.Select(d => new DomainEntry(d)));
         var rows = new Dictionary<DomainEntry, (Border Card, TextBox Input, FontIcon Indicator, Button Remove)>();
         var input = new TextBox { PlaceholderText = "Домен или ссылка", HorizontalAlignment = HorizontalAlignment.Stretch };
         AutomationProperties.SetName(input, "Добавить адрес сайта");
@@ -351,9 +375,16 @@ internal sealed partial class FluentWindow
                 saveError.IsOpen = true;
                 return false;
             }
+            if (!settings.Profiles.Contains(profile) ||
+                !TryMergeDomains(originalDomains, profile.Domains, entries.Select(entry => entry.Host!), out var domains))
+            {
+                saveError.Message = "Профиль или список сайтов изменился. Скопируйте нужные адреса и откройте редактор заново, чтобы сверить изменения.";
+                saveError.IsOpen = true;
+                return false;
+            }
             try
             {
-                Store.SaveDomains(settings, profile, [.. entries.Select(entry => entry.Host!).Distinct(StringComparer.OrdinalIgnoreCase)]);
+                Store.SaveDomains(settings, profile, domains);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
             {

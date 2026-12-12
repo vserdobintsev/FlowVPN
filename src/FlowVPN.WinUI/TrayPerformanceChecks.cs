@@ -20,7 +20,7 @@ internal sealed partial class FluentWindow
         for (int i = 1; i <= 40; i++)
             selected.Apps.Add(AppRule.File(Path.Combine(Store.Root, $"app{i}.exe"), $"Приложение {i}"));
         var domains = Enumerable.Range(0, 100_000).Select(i => $"site{i}.example");
-        Store.Atomic(DomainRepository.RulePath("ru-blocked"), JsonSerializer.SerializeToUtf8Bytes(
+        ReleaseChecks.WriteDomainFixture(JsonSerializer.SerializeToUtf8Bytes(
             new
             {
                 version = 3,

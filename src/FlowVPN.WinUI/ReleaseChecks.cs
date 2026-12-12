@@ -7,6 +7,19 @@ namespace FlowVPN;
 
 internal static class ReleaseChecks
 {
+    internal static void WriteDomainFixture(byte[] payload)
+    {
+        Store.Atomic(DomainRepository.RulePath("ru-blocked"), payload);
+        Store.WriteJson(DomainRepository.MetaPath(Store.Rules, ["ru-blocked"]), new JsonObject
+        {
+            ["schemaVersion"] = 3,
+            ["slot"] = 0,
+            ["categories"] = new JsonArray("ru-blocked"),
+            ["size"] = payload.Length,
+            ["sha256"] = Convert.ToHexString(SHA256.HashData(payload))
+        });
+    }
+
     public static async Task Run()
     {
         // Synthetic credentials exist only for local parsing checks. No server is contacted.
@@ -41,7 +54,8 @@ internal static class ReleaseChecks
         };
         var outline = new VpnSource { Name = "Fixture", Kind = "Outline", ConnectionJson = new JsonObject { ["type"] = "shadowsocks", ["tag"] = "vpn", ["server"] = "127.0.0.1", ["server_port"] = 23456, ["method"] = "chacha20-ietf-poly1305", ["password"] = "compatibility-test-only", ["domain_resolver"] = "dns-direct" }.ToJsonString() };
         string ruleJson = Path.Combine(Store.Run, "fixture-rules.json"), ruleSrs = RuleRepository.CachePath, domainRules = DomainRepository.RulePath("ru-blocked"), config = Path.Combine(Store.Run, "compatibility.json");
-        if (File.Exists(ruleSrs) || File.Exists(domainRules))
+        string descriptor = DomainRepository.MetaPath(Store.Rules, ["ru-blocked"]);
+        if (File.Exists(ruleSrs) || File.Exists(domainRules) || File.Exists(descriptor))
             throw new InvalidOperationException("Release checks require a fresh isolated --root; an existing rule set must not be replaced.");
         var passed = new List<string>();
         void Check(bool condition, string name)
@@ -86,7 +100,10 @@ internal static class ReleaseChecks
                 decoded[0] = "";
                 Check((await GeoIpRules.Prepare(binary, default)).SequenceEqual(networks), "Editing one broker plan cannot alter cached GeoIP rules");
                 bool bounded = false;
-                try { await GeoIpRules.Prepare(binary, default, decodedLimit: 1); }
+                try
+                {
+                    await GeoIpRules.Prepare(binary, default, decodedLimit: 1);
+                }
                 catch (InvalidDataException) { bounded = true; }
                 Check(bounded, "A cached GeoIP result respects a smaller caller limit");
             }
@@ -102,7 +119,7 @@ internal static class ReleaseChecks
             }
             File.WriteAllText(ruleJson, "{\"version\":3,\"rules\":[{\"ip_cidr\":[\"192.0.2.0/24\"]}]}");
             await CoreCli.Run("rule-set", "compile", "--output", ruleSrs, ruleJson);
-            File.WriteAllText(domainRules, "{\"version\":3,\"rules\":[{\"domain_suffix\":[\"blocked.example\"]}]}");
+            WriteDomainFixture("""{"version":3,"rules":[{"domain_suffix":["blocked.example"]}]}"""u8.ToArray());
             foreach (var source in new[] { openvpn, outline })
                 foreach (bool enabled in new[] { false, true })
                     foreach (string mode in new[] { "include", "exclude", "all" })
@@ -178,6 +195,6 @@ internal static class ReleaseChecks
                 Tests = passed
             }, Store.JsonOptions));
         }
-        finally { foreach (string path in new[] { ruleJson, ruleSrs, domainRules, config }) if (File.Exists(path)) File.Delete(path); }
+        finally { foreach (string path in new[] { ruleJson, ruleSrs, domainRules, descriptor, config }) if (File.Exists(path)) File.Delete(path); }
     }
 }

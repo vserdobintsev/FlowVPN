@@ -19,7 +19,7 @@ public static class DomainRepository
     static readonly LinkedList<CoverageEntry> coverageCache = new();
     internal static volatile bool CacheCoverage = true;
     static readonly Dictionary<string, DateTimeOffset> accesses = new(StringComparer.OrdinalIgnoreCase);
-    sealed record CoverageEntry(string Path, DateTime Modified, long Size, DomainCoverage Coverage);
+    sealed record CoverageEntry(string Path, string Digest, DomainCoverage Coverage);
     sealed record PreparedEntry(string Path, string Alternate, string MetadataPath, long Size, DateTimeOffset Accessed);
 
     public static string CategoryId(string id) => Regex.IsMatch(id, @"\A[a-z0-9][a-z0-9_!@.-]{0,100}\z") ? id : throw new InvalidDataException("Некорректная категория базы.");
@@ -44,49 +44,146 @@ public static class DomainRepository
     }
 
     public static DomainCoverage? Current(string category) => Current([category]);
-    public static DomainCoverage? Current(IReadOnlyCollection<string> categories, CancellationToken token = default)
+    public static DomainCoverage? Current(IReadOnlyCollection<string> categories, CancellationToken token = default) =>
+        CurrentAt(Store.Rules, categories, token);
+
+    sealed record Publication(int Schema, string Path, long? Length, string Digest, int? Count);
+
+    // A missing descriptor, an unreadable descriptor and a valid descriptor naming slot zero
+    // are three distinct states. Only a legacy single-category pair may omit the modern pointer.
+    static Publication? Published(string directory, string[] categories)
     {
-        var canonical = BaseDomainSelection.CanonicalCategories(categories);
-        return canonical.Length == 0 ? null : CurrentPath(RulePath(Store.Rules, canonical), token);
+        JsonObject? metadata;
+        bool legacy = false;
+        try
+        {
+            metadata = ReadMetadata(MetaPath(directory, categories));
+        }
+        catch (FileNotFoundException)
+        {
+            if (categories.Length != 1 || File.Exists(PayloadPath(directory, categories, 1)))
+                return null;
+            try
+            {
+                metadata = ReadMetadata(Path.Combine(directory, $"domains-{categories[0]}-metadata.json"));
+            }
+            catch (FileNotFoundException) { return null; }
+            legacy = true;
+        }
+        catch (DirectoryNotFoundException) { return null; }
+
+        if (legacy ? metadata?["category"]?.GetValue<string>() != categories[0] : !MatchesSelection(metadata, categories))
+            throw new InvalidDataException("Не удалось определить версию доменных правил. Обновите базу.");
+        string? digest = metadata!["sha256"]?.GetValue<string>();
+        long? size = metadata[legacy ? "bytes" : "size"]?.GetValue<long>();
+        if (digest is not { Length: 64 } || !digest.All(Uri.IsHexDigit) || (!legacy && size == null) || size is <= 0 or > MaximumPreparedBytes)
+            throw new InvalidDataException("Некорректные метаданные доменных правил. Обновите базу.");
+        int? count = metadata["rules"] is JsonValue value && value.TryGetValue<int>(out var n) && n is > 0 and <= 2_000_000 ? n : null;
+        return new(legacy ? 1 : metadata["schemaVersion"]!.GetValue<int>(), PayloadPath(directory, categories, legacy ? 0 : Slot(metadata)),
+            size, digest.ToUpperInvariant(), count);
     }
-    internal static DomainCoverage? CurrentPath(string path, CancellationToken token = default)
+
+    static bool Present(Publication publication) => new FileInfo(publication.Path) is { Exists: true, Length: > 0 and <= MaximumPreparedBytes } file &&
+        (publication.Length == null || publication.Length == file.Length);
+
+    internal static bool HasSelection(IReadOnlyCollection<string> categories)
     {
-        token.ThrowIfCancellationRequested();
-        var file = new FileInfo(path);
-        if (!file.Exists)
-            return null;
-        if (file.Length > MaximumPreparedBytes)
-            throw new InvalidDataException("Доменные правила превышают допустимый размер.");
+        try
+        {
+            return categories.Count > 0 && Published(Store.Rules, BaseDomainSelection.CanonicalCategories(categories)) is { } publication &&
+                Present(publication);
+        }
+        catch (Exception error) when (CacheError(error)) { return false; }
+    }
+
+    // Runs on a worker for both the editor and the connection plan. Hash and parse the
+    // same bounded bytes. If publication raced a read, restart from the new descriptor once.
+    static (Publication Descriptor, byte[]? Bytes, DomainCoverage? Coverage)? ReadSnapshot(
+        string directory, string[] categories, CancellationToken token, bool allowCachedCoverage = false)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                var current = Published(directory, categories);
+                if (current == null)
+                    return null;
+                using var file = new FileStream(current.Path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                if (file.Length is <= 0 or > MaximumPreparedBytes || current.Length != null && file.Length != current.Length)
+                    throw new InvalidDataException("Размер сохранённого списка изменился. Обновите базу.");
+                var cached = allowCachedCoverage ? CachedCoverage(current) : null;
+                byte[]? bytes = null;
+                byte[] digest;
+                if (cached == null)
+                {
+                    bytes = GC.AllocateUninitializedArray<byte>((int)file.Length);
+                    for (int offset = 0; offset < bytes.Length; offset += 65536)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        file.ReadExactly(bytes.AsSpan(offset, Math.Min(65536, bytes.Length - offset)));
+                    }
+                    digest = SHA256.HashData(bytes);
+                }
+                else
+                {
+                    // Verify even on a hit, without allocating another copy of the entire selection.
+                    digest = SHA256.HashData(file);
+                }
+                token.ThrowIfCancellationRequested();
+                if (Published(directory, categories) != current)
+                {
+                    if (attempt == 0)
+                        continue;
+                    throw new InvalidDataException("Публикация доменной базы ещё не завершена.");
+                }
+                if (Convert.ToHexString(digest) != current.Digest)
+                    throw new InvalidDataException("Доменные правила изменились. Обновите базу и повторите подключение.");
+                return (current, bytes, cached);
+            }
+            catch (Exception error) when (CacheError(error))
+            {
+                if (attempt == 0 && error is IOException)
+                    continue;
+                throw new InvalidDataException("Не удалось проверить сохранённые доменные правила. Повторите попытку или обновите базу в настройках.", error);
+            }
+        }
+    }
+
+    internal static byte[] ReadForPlan(string directory, IReadOnlyCollection<string> categories, CancellationToken token) =>
+        ReadSnapshot(directory, BaseDomainSelection.CanonicalCategories(categories), token)?.Bytes ??
+        throw new InvalidDataException("Для выбранных списков нет проверенной копии. Обновите базу в настройках.");
+
+    static DomainCoverage? CachedCoverage(Publication publication)
+    {
         lock (cacheGate)
         {
             for (var node = coverageCache.First; node != null; node = node.Next)
-                if (node.Value.Path == path && node.Value.Modified == file.LastWriteTimeUtc && node.Value.Size == file.Length)
+                if (node.Value.Path == publication.Path && node.Value.Digest == publication.Digest)
                 {
                     var hit = node.Value.Coverage;
                     coverageCache.Remove(node);
                     coverageCache.AddFirst(node);
-                    RememberAccess(path);
+                    RememberAccess(publication.Path);
                     return hit;
                 }
         }
-        // An update may publish the next snapshot during parsing. Associate the
-        // index only with the file we actually opened. Keep parsing outside the cache lock.
-        byte[] bytes;
-        DateTime modified;
-        using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
-        {
-            modified = File.GetLastWriteTimeUtc(stream.SafeFileHandle);
-            bytes = ReadBounded(stream, MaximumPreparedBytes);
-        }
-        var coverage = DomainCoverage.FromUtf8(bytes, token);
+        return null;
+    }
+
+    internal static DomainCoverage? CurrentAt(string directory, IReadOnlyCollection<string> categories, CancellationToken token = default)
+    {
+        if (categories.Count == 0 || ReadSnapshot(directory, BaseDomainSelection.CanonicalCategories(categories), token, allowCachedCoverage: true) is not { } snapshot)
+            return null;
+        var (publication, bytes, cached) = snapshot;
+        if (cached != null)
+            return cached;
+        var coverage = DomainCoverage.FromUtf8(bytes!, token);
         lock (cacheGate)
-        {
-            file.Refresh();
-            if (file.Exists && file.Length == bytes.Length && file.LastWriteTimeUtc == modified)
-                RememberCoverage(path, coverage, modified, bytes.Length);
-        }
+            RememberCoverage(publication.Path, coverage, publication.Digest);
         return coverage;
     }
+
     public static string Description(string category) => Description([category]);
     public static string Description(IReadOnlyCollection<string> categories) => Description(Store.Rules, categories);
     internal static string Description(string directory, IReadOnlyCollection<string> categories)
@@ -95,27 +192,12 @@ public static class DomainRepository
             return "Доменные категории отключены";
         try
         {
-            var canonical = BaseDomainSelection.CanonicalCategories(categories);
-            var metadata = SelectionMetadata(directory, canonical);
-            var file = new FileInfo(PayloadPath(directory, canonical, Slot(metadata)));
-            if (!file.Exists)
+            var publication = Published(directory, BaseDomainSelection.CanonicalCategories(categories));
+            if (publication == null || !Present(publication))
                 return "Доменная база ещё не загружена";
-            var meta = new FileInfo(MetaPath(directory, canonical));
-            int? count = null;
-            if (meta.Exists && meta.LastWriteTimeUtc >= file.LastWriteTimeUtc)
-            {
-                // Display only. Routing and fallback validation always read the actual rules.
-                try
-                {
-                    if (MatchesSelection(metadata, canonical) && metadata!["repository"]?.GetValue<string>() == Repository &&
-                        metadata["size"]?.GetValue<long>() == file.Length && file.Length is > 0 and <= MaximumPreparedBytes &&
-                        metadata["rules"] is JsonValue value && value.TryGetValue<int>(out int saved) && saved is > 0 and <= 2_000_000)
-                        count = saved;
-                }
-                catch (Exception error) when (CacheError(error)) { }
-            }
-            count ??= CurrentPath(file.FullName)?.Count;
-            return count is int available ? $"Доменные правила: {available:N0} · категорий: {canonical.Length}" : "Доменная база ещё не загружена";
+            // Never parse the full rule set on the UI thread to compute a display-only count.
+            return publication.Count is int count ? $"Доменные правила: {count:N0} · категорий: {categories.Count}" :
+                $"Доменная база загружена · категорий: {categories.Count}";
         }
         catch (Exception e) when (CacheError(e)) { return "Доменная база недоступна. Обновите её."; }
     }
@@ -345,7 +427,7 @@ public static class DomainRepository
         }
         catch (IOException) { return false; }
     }
-    static JsonObject? ReadMetadata(string path) => JsonNode.Parse(ReadBounded(path, 16384), documentOptions: new JsonDocumentOptions { MaxDepth = 8 }) as JsonObject;
+    static JsonObject? ReadMetadata(string path) => JsonNode.Parse(ReadBounded(path, 16384), documentOptions: new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false }) as JsonObject;
     static byte[] ReadBounded(string path, int maximum)
     {
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
@@ -376,12 +458,12 @@ public static class DomainRepository
             node = next;
         }
     }
-    static void RememberCoverage(string path, DomainCoverage coverage, DateTime modified, long size)
+    static void RememberCoverage(string path, DomainCoverage coverage, string digest)
     {
         ForgetCoverage(path);
         if (!CacheCoverage)
             return;
-        coverageCache.AddFirst(new CoverageEntry(path, modified, size, coverage));
+        coverageCache.AddFirst(new CoverageEntry(path, digest, coverage));
         while (coverageCache.Count > 2)
             coverageCache.RemoveLast();
         RememberAccess(path);

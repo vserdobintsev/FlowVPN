@@ -40,7 +40,7 @@ internal static class BrokerPlanBuilder
 
             if (categories.Count > 0)
             {
-                var data = await ReadBounded(DomainRepository.RulePath(categories), DomainRepository.MaximumPreparedBytes, token).ConfigureAwait(false);
+                var data = DomainRepository.ReadForPlan(Store.Rules, categories, token);
                 (plan.BaseDomains, coverage) = ReadDomainRules(data, token);
             }
         }
@@ -61,7 +61,9 @@ internal static class BrokerPlanBuilder
         var suffix = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var keywords = new HashSet<string>(StringComparer.Ordinal);
         var expressions = new HashSet<string>(StringComparer.Ordinal);
-        int[] seen = new int[4];
+        Span<int> seen = stackalloc int[4];
+        seen.Clear();
+        int reservationBudget = MaxTerms;
         foreach (var rule in rules.EnumerateArray())
         {
             token.ThrowIfCancellationRequested();
@@ -79,11 +81,21 @@ internal static class BrokerPlanBuilder
                 };
                 if (field.Value.ValueKind != JsonValueKind.Array)
                     throw new InvalidDataException("Некорректный формат доменного правила.");
+                int length = field.Value.GetArrayLength();
+                if (length > MaxTerms - seen[(int)kind])
+                    throw new InvalidDataException("База превышает допустимое число правил.");
+                // Preserve the per-kind input limits even for split arrays and duplicate values.
+                // Bound eager allocation across all four sets by the broker's combined output limit.
+                if (length > 0 && length <= reservationBudget && seen[(int)kind] == 0)
+                {
+                    token.ThrowIfCancellationRequested();
+                    target.EnsureCapacity(length);
+                    reservationBudget -= length;
+                }
+                seen[(int)kind] += length;
                 foreach (var item in field.Value.EnumerateArray())
                 {
                     token.ThrowIfCancellationRequested();
-                    if (++seen[(int)kind] > MaxTerms)
-                        throw new InvalidDataException("База превышает допустимое число правил.");
                     if (item.ValueKind != JsonValueKind.String || item.GetString() is not { Length: > 0 and <= 4096 } value)
                         throw new InvalidDataException("Некорректное значение в локальной базе.");
                     target.Add(kind is DomainTermKind.Exact or DomainTermKind.Suffix ? DomainCoverage.Normalize(value) : value);

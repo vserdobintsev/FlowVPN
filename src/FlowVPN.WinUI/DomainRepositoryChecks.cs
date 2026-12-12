@@ -69,23 +69,44 @@ internal static class DomainRepositoryChecks
                 bool needsRead = false;
                 try
                 {
-                    DomainRepository.CurrentPath(a);
+                    DomainRepository.CurrentAt(rules, ["ru-blocked"]);
                 }
-                catch (IOException) { needsRead = true; }
+                catch (InvalidDataException) { needsRead = true; }
                 check(needsRead, "Preparation and the settings summary leave the full coverage index unloaded");
             }
             byte[] savedA = File.ReadAllBytes(a), savedMetadataA = File.ReadAllBytes(metaA);
             DateTime at = DateTime.UtcNow.AddDays(-2);
             File.SetLastWriteTimeUtc(a, at);
             File.SetLastWriteTimeUtc(metaA, at);
-            var coverageA = DomainRepository.CurrentPath(a);
+            var coverageA = DomainRepository.CurrentAt(rules, ["ru-blocked"]);
+            async Task RejectReaders(string scenario)
+            {
+                await Reject(() => Task.FromResult(DomainRepository.ReadForPlan(rules, ["ru-blocked"], default)), "Connection refuses " + scenario);
+                await Reject(() => Task.FromResult(DomainRepository.CurrentAt(rules, ["ru-blocked"])), "Editor refuses " + scenario);
+            }
+            string inactive = Path.Combine(rules, "domains-ru-blocked.json");
+            check(inactive != a, "First publication uses slot one");
+            File.WriteAllText(inactive, """{"version":3,"rules":[{"domain_suffix":["inactive.example"]}]}""");
+            using (File.Open(metaA, FileMode.Open, FileAccess.Read, FileShare.None))
+                await RejectReaders("locked metadata despite a readable old slot");
+            File.WriteAllText(metaA, "{");
+            await RejectReaders("corrupt metadata despite a readable old slot");
+            File.WriteAllBytes(metaA, savedMetadataA);
+            File.Delete(inactive);
+            File.WriteAllText(a, File.ReadAllText(a).Replace("alpha.example", "bravo.example"));
+            File.SetLastWriteTimeUtc(a, at);
+            await RejectReaders("a same-size substitution with preserved timestamp and a warm coverage cache");
+            File.WriteAllBytes(a, savedA);
+            File.SetLastWriteTimeUtc(a, at);
+            File.SetLastWriteTimeUtc(metaA, at);
+            check(DomainRepository.ReadForPlan(rules, ["ru-blocked"], default).SequenceEqual(savedA), "Verification recovers after the original pair is restored");
             check(await Prepare(["youtube"]), "A second category prepares independently of the first");
             check(!await Prepare(["ru-blocked"]) && compilations == 2, "A to B to A reuses verified prepared rules without compiling again");
             check(File.GetLastWriteTimeUtc(a) == at && File.GetLastWriteTimeUtc(metaA) == at
                 && File.ReadAllBytes(a).SequenceEqual(savedA) && File.ReadAllBytes(metaA).SequenceEqual(savedMetadataA), "Returning to a cached category does not rewrite payload or metadata");
-            check(ReferenceEquals(coverageA, DomainRepository.CurrentPath(a)), "The two-entry coverage cache avoids parsing A again after B");
+            check(ReferenceEquals(coverageA, DomainRepository.CurrentAt(rules, ["ru-blocked"])), "The two-entry coverage cache avoids parsing A again after B");
             DomainRepository.ClearCoverageCache();
-            var reloaded = DomainRepository.CurrentPath(a);
+            var reloaded = DomainRepository.CurrentAt(rules, ["ru-blocked"]);
             check(reloaded != null && !ReferenceEquals(coverageA, reloaded) && reloaded.Count == coverageA!.Count &&
                 File.GetLastWriteTimeUtc(a) == at, "Tray eviction reloads the same saved rules without rewriting the prepared database");
 
@@ -120,7 +141,7 @@ internal static class DomainRepositoryChecks
 
             check(await Prepare(["youtube", "ru-blocked"]), "Multiple categories prepare one union");
             string union = PathFor("ru-blocked", "youtube");
-            check(DomainRepository.CurrentPath(union) is { Count: 2 } merged && merged.Match("alpha.example") != null && merged.Match("video.example") != null,
+            check(DomainRepository.CurrentAt(rules, ["ru-blocked", "youtube"]) is { Count: 2 } merged && merged.Match("alpha.example") != null && merged.Match("video.example") != null,
                 "Prepared union contains both selected categories");
             int before = compilations;
             check(!await Prepare(["ru-blocked", "youtube", "ru-blocked"]) && compilations == before
@@ -139,7 +160,7 @@ internal static class DomainRepositoryChecks
             check(await Prepare(["ru-blocked"]) && compilations == before + 1 && File.ReadAllBytes(PathFor("ru-blocked")).SequenceEqual(savedA),
                 "Same-size payload corruption with preserved mtime is hash-detected and repaired");
             a = PathFor("ru-blocked");
-            check(DomainRepository.CurrentPath(a)?.Match("alpha.example") != null, "Repair replaces any stale in-memory coverage");
+            check(DomainRepository.CurrentAt(rules, ["ru-blocked"])?.Match("alpha.example") != null, "Repair replaces any stale in-memory coverage");
             await File.WriteAllTextAsync(metaA, new string(' ', 16385));
             before = compilations;
             check(!await Prepare(["ru-blocked"]) && compilations == before + 1, "Oversized metadata is repaired while unchanged valid rules are retained");
@@ -151,7 +172,7 @@ internal static class DomainRepositoryChecks
 
             await File.WriteAllBytesAsync(archive, Fixture(("ru-blocked", "changed.example"), ("youtube", "video.example"), ("discord", "chat.example")));
             before = compilations;
-            check(await Prepare(["ru-blocked"]) && compilations == before + 1 && DomainRepository.CurrentPath(PathFor("ru-blocked"))?.Match("changed.example") != null,
+            check(await Prepare(["ru-blocked"]) && compilations == before + 1 && DomainRepository.CurrentAt(rules, ["ru-blocked"])?.Match("changed.example") != null,
                 "Changed archive identity invalidates an otherwise valid prepared category");
             a = PathFor("ru-blocked");
             await Prepare(["youtube"]);
@@ -221,23 +242,40 @@ internal static class DomainRepositoryChecks
                 check(await Prepare(["category-11"]), "A selection can be replaced while a reader holds the old snapshot");
                 byte[] oldBytes = new byte[snapshot.Length];
                 await snapshot.ReadExactlyAsync(oldBytes);
-                check(oldBytes.SequenceEqual(previousSnapshot) && DomainRepository.CurrentPath(PathFor("category-11"))?.Match("new.example") != null &&
+                check(oldBytes.SequenceEqual(previousSnapshot) && DomainRepository.CurrentAt(rules, ["category-11"])?.Match("new.example") != null &&
                     Directory.GetFiles(rules, "preparing-*").Length == 0, "An active reader sees complete old rules and new readers see the complete replacement");
             }
             string legacyDirectory = Directory.CreateDirectory(Path.Combine(fixture, "version2")).FullName;
             string legacyPath = Path.Combine(legacyDirectory, "domains-category-11.json");
             File.Copy(PathFor("category-11"), legacyPath);
+            await Reject(() => Task.FromResult(DomainRepository.ReadForPlan(legacyDirectory, ["category-11"], default)),
+                "An unpaired old file cannot become the active selection");
+            var singleMetadata = Path.Combine(legacyDirectory, "domains-category-11-metadata.json");
+            byte[] single = File.ReadAllBytes(legacyPath);
+            Store.WriteJson(singleMetadata, new JsonObject
+            {
+                ["category"] = "category-11",
+                ["bytes"] = single.Length,
+                ["sha256"] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(single))
+            });
+            check(DomainRepository.ReadForPlan(legacyDirectory, ["category-11"], default).SequenceEqual(single)
+                && DomainRepository.CurrentAt(legacyDirectory, ["category-11"])?.Match("new.example") != null,
+                "A verified legacy pair still works offline before the next refresh");
+            File.WriteAllText(DomainRepository.MetaPath(legacyDirectory, ["category-11"]), "{}");
+            await Reject(() => Task.FromResult(DomainRepository.ReadForPlan(legacyDirectory, ["category-11"], default)),
+                "A broken modern descriptor never falls back to a previous valid legacy pair");
             var legacy = JsonNode.Parse(File.ReadAllBytes(DomainRepository.MetaPath(rules, ["category-11"])))!.AsObject();
             legacy["schemaVersion"] = 2;
             legacy.Remove("slot");
             Store.WriteJson(DomainRepository.MetaPath(legacyDirectory, ["category-11"]), legacy);
             check(await DomainRepository.ValidSavedSelection(legacyDirectory, ["category-11"], default) &&
+                DomainRepository.ReadForPlan(legacyDirectory, ["category-11"], default).SequenceEqual(single) &&
                 DomainRepository.RulePath(legacyDirectory, ["category-11"]) == legacyPath,
                 "Existing version 2 installations retain their original offline rules without a migration write");
             await File.WriteAllBytesAsync(archive, Fixture(("category-11", "migration.example")));
             await DomainRepository.Prepare(["category-11"], archive, legacyDirectory, run, Compile);
-            check(DomainRepository.CurrentPath(legacyPath)?.Match("new.example") != null &&
-                DomainRepository.CurrentPath(DomainRepository.RulePath(legacyDirectory, ["category-11"]))?.Match("migration.example") != null &&
+            check(DomainCoverage.FromUtf8(File.ReadAllBytes(legacyPath), default)?.Match("new.example") != null &&
+                DomainRepository.CurrentAt(legacyDirectory, ["category-11"])?.Match("migration.example") != null &&
                 await DomainRepository.ValidSavedSelection(legacyDirectory, ["category-11"], default),
                 "Refreshing a legacy selection publishes the alternate generation and preserves its previous payload");
         }

@@ -26,7 +26,7 @@ internal static class BaseRulePreparation
     }
 
     internal static (bool Ip, bool Domains) Missing(IReadOnlyCollection<string> categories) =>
-        (!File.Exists(Path.Combine(Store.Rules, "ru-blocked.srs")), categories.Count > 0 && !File.Exists(DomainRepository.RulePath(categories)));
+        (!File.Exists(Path.Combine(Store.Rules, "ru-blocked.srs")), categories.Count > 0 && !DomainRepository.HasSelection(categories));
 
     internal static Task EnsureMissing(HttpClient client, IReadOnlyCollection<string> categories, CancellationToken token, IProgress<TransferProgress>? progress)
     {

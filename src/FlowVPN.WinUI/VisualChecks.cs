@@ -243,6 +243,10 @@ internal sealed partial class FluentWindow
         visualDialogName = "core-connections";
         await ShowCoreConnections();
         visualDialogName = "domains";
+        if (!TryMergeDomains(["old.example"], ["old.example", "NEW.example", "extra.example"], ["new.example"], out var merged) ||
+            !merged.SequenceEqual(["new.example", "extra.example"]) ||
+            TryMergeDomains(["old.example"], ["other.example"], ["manual.example"], out _))
+            throw new InvalidOperationException("Domain edits must retain independent additions, manual removals and reject concurrent deletions.");
         await EditDomains();
         visualDialogName = "domains-large";
         await EditDomains();
