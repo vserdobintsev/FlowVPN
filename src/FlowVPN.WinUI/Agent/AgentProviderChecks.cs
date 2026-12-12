@@ -20,6 +20,8 @@ internal static class AgentProviderChecks
         await ChatTools();
         await ResponsesTools();
         await StreamFramingAndImages();
+        await RequestBuffers();
+        CheckConnectionPool();
         await ErrorsAndModels();
         await Login();
     }
@@ -54,6 +56,93 @@ internal static class AgentProviderChecks
     {
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
             base.ReadAsync(buffer[..Math.Min(1, buffer.Length)], cancellationToken);
+    }
+
+    sealed class PendingUpload : MemoryStream
+    {
+        internal readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default)
+        {
+            Started.TrySetResult();
+            await Resume.Task.WaitAsync(cancellationToken);
+            await base.WriteAsync(data, cancellationToken);
+        }
+    }
+
+    static async Task RequestBuffers()
+    {
+        var buffers = new AgentProviderClient.TurnBuffers(0);
+        using var stream = new PendingUpload();
+        using var first = buffers.Encode(new()
+        {
+            ["text"] = "first"
+        });
+        var writing = first.CopyToAsync(stream);
+        await stream.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        first.Dispose();
+        using var second = buffers.Encode(new()
+        {
+            ["text"] = "second"
+        });
+        stream.Resume.SetResult();
+        await writing;
+        Check(Encoding.UTF8.GetString(stream.ToArray()) == """{"text":"first"}""" &&
+            await second.ReadAsStringAsync() == """{"text":"second"}""", "An early response cannot recycle a pending upload");
+        second.Dispose();
+        using var third = buffers.Encode(new()
+        {
+            ["x"] = 1
+        });
+        Check(await third.ReadAsStringAsync() == """{"x":1}""", "Reusing request storage drops the previous payload");
+    }
+
+    static void CheckConnectionPool()
+    {
+        int created = 0;
+        SocketsHttpHandler Create()
+        {
+            created++;
+            return new()
+            {
+                UseCookies = false,
+                AllowAutoRedirect = false
+            };
+        }
+        var pool = new AgentConnectionPool();
+        var account = new AgentAccount("a", "custom", "A", "https://example.test", true, null, CredentialRevision: "v1");
+        pool.Rent(account, default, Create).Dispose();
+        pool.Rent(account, default, Create).Dispose();
+        Check(created == 2, "System routes never retain sockets across operations");
+        using var route = new CancellationTokenSource();
+        var routed = account with
+        {
+            VpnProfileId = "profile"
+        };
+        using (var client = pool.Rent(routed, route.Token, Create))
+            client.DefaultRequestHeaders.Add("X-Test", "header");
+        using (var again = pool.Rent(routed, route.Token, Create))
+            Check(created == 3 && !again.DefaultRequestHeaders.Contains("X-Test"), "One route reuses a handler without reusing headers");
+        routed = routed with
+        {
+            CredentialRevision = "v2"
+        };
+        pool.Rent(routed, route.Token, Create).Dispose();
+        routed = routed with
+        {
+            VpnProfileId = "other"
+        };
+        pool.Rent(routed, route.Token, Create).Dispose();
+        route.Cancel();
+        using var next = new CancellationTokenSource();
+        pool.Rent(routed, next.Token, Create).Dispose();
+        Check(created == 6, "Key rotation, route and session changes isolate connections");
+        var held = pool.Rent(routed, next.Token, Create);
+        pool.Clear();
+        held.Dispose();
+        pool.Rent(routed, next.Token, Create).Dispose();
+        Check(created == 7, "Retired clients cannot repopulate the connection cache");
+        pool.Clear();
     }
 
     private static async Task StreamFramingAndImages()

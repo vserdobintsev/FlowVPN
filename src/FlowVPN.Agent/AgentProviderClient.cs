@@ -10,7 +10,24 @@ using System.Text.Json.Serialization;
 namespace FlowVPN;
 
 internal sealed record AgentInputMessage(string Role, string Text, IReadOnlyList<AgentImage>? Images = null);
-internal sealed record AgentImage(string MediaType, byte[] Bytes);
+internal record AgentImage
+{
+    readonly byte[]? payload;
+    public string MediaType
+    {
+        get;
+    }
+    public byte[] Bytes => payload ?? throw new InvalidDataException("Изображение из истории ещё не загружено.");
+    internal int Length
+    {
+        get;
+    }
+
+    public AgentImage(string mediaType, byte[] bytes) : this(mediaType, bytes?.Length ?? 0) => payload = bytes;
+
+    // The host can retain an encrypted archive reference. Only fully resolved images are valid on the wire.
+    protected AgentImage(string mediaType, int length) => (MediaType, Length) = (mediaType, length);
+}
 internal sealed record AgentToolSpec(string Name, string Description, JsonElement Parameters);
 internal sealed record AgentToolCall(string Id, string Name, string Arguments);
 
@@ -87,29 +104,30 @@ internal static partial class AgentProviderClient
             onText(delta);
         }
 
+        var buffers = new TurnBuffers(base64Bytes);
+        var body = new Dictionary<string, object> { ["model"] = model, ["stream"] = true, [responses ? "input" : "messages"] = input };
+        if (responses)
+        {
+            body["store"] = false;
+            body["instructions"] = instructions;
+        }
+        if (tools.Count > 0)
+        {
+            var funcs = tools.Select(t => new { type = "function", name = t.Name, description = t.Description, parameters = t.Parameters }).ToArray();
+            body["tools"] = chatGptPlan
+                ? new[] { new { type = "namespace", name = "flowvpn", description = "Approved operations in FlowVPN.", tools = funcs } }
+                : responses ? funcs : (object)funcs.Select(t => new { type = "function", function = new { t.name, t.description, t.parameters } }).ToArray();
+        }
+
         for (int round = 0; round < MaxRounds; round++)
         {
             ct.ThrowIfCancellationRequested();
-            var body = new Dictionary<string, object> { ["model"] = model, ["stream"] = true };
-            body[responses ? "input" : "messages"] = input;
-            if (responses)
-            {
-                body["store"] = false;
-                body["instructions"] = instructions;
-            }
-            if (tools.Count > 0)
-            {
-                var funcs = tools.Select(t => new { type = "function", name = t.Name, description = t.Description, parameters = t.Parameters }).ToArray();
-                body["tools"] = chatGptPlan
-                    ? new[] { new { type = "namespace", name = "flowvpn", description = "Approved operations in FlowVPN.", tools = funcs } }
-                    : responses ? funcs : (object)tools.Select(t => new { type = "function", function = new { name = t.Name, description = t.Description, parameters = t.Parameters } }).ToArray();
-            }
             // Resume on the calling context for the first dispatch and its host callback.
-            var json = await Task.Run(() => SerializeRequest(body, base64Bytes), ct);
+            using var content = await Task.Run(() => buffers.Encode(body), ct);
             ct.ThrowIfCancellationRequested();
             using var request = Request(HttpMethod.Post, endpoint, bearer);
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
-            request.Content = new ReadOnlyMemoryContent(json);
+            request.Content = content;
             request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
             var sending = SendAsync(http, request, ct);
             // The first dispatch is synchronous on the host's calling thread, after all local validation.
@@ -179,20 +197,6 @@ internal static partial class AgentProviderClient
             }
         }
         throw InvalidResponse("Достигнут предел действий за один запрос.");
-    }
-
-    private static ReadOnlyMemory<byte> SerializeRequest(Dictionary<string, object> body, int base64Bytes)
-    {
-        var buffer = new ArrayBufferWriter<byte>(base64Bytes == 0 ? 4096 : base64Bytes + 32 * 1024);
-        using var writer = new Utf8JsonWriter(buffer, new()
-        {
-            Encoder = WireJson.Encoder
-        });
-        JsonSerializer.Serialize(writer, body, WireJson);
-        writer.Flush();
-        if (buffer.WrittenCount > MaxRequestBytes)
-            throw InvalidResponse("История и вложения превышают допустимый размер запроса.");
-        return buffer.WrittenMemory;
     }
 
     private static List<object> BuildHistory(IReadOnlyList<AgentInputMessage> messages, string instructions, bool plan,
