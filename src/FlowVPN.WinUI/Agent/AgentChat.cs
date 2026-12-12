@@ -10,6 +10,7 @@ internal sealed partial class FluentWindow
 {
     sealed record AgentDraft(string Text, IReadOnlyList<AgentAttachment> Files, AgentToolSession Actions)
     {
+        internal Guid TurnId { get; init; } = Guid.NewGuid();
         internal bool Displayed;
         private AgentInputMessage? preparedMessage;
         internal AgentInputMessage Message => preparedMessage ??= PrepareMessage();
@@ -195,6 +196,8 @@ internal sealed partial class FluentWindow
                 agentStatus = "Отправляем запрос…";
                 RenderAgentControls();
                 AgentMarkdownView? reply = null;
+                TextBlock? replyAuthor = null;
+                string author = account.Name + " · " + model.Name;
                 var deltas = new StringBuilder();
                 bool dirty = false;
                 var paint = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
@@ -208,7 +211,7 @@ internal sealed partial class FluentWindow
                         current = deltas.ToString();
                         dirty = false;
                     }
-                    reply ??= AddAgentLine(account.Name + " · " + model.Name, "");
+                    reply ??= AddAgentLine(author, "", out replyAuthor);
                     reply.Render(current, streaming: true);
                     ScrollAgentIfAtEnd();
                 }
@@ -232,7 +235,7 @@ internal sealed partial class FluentWindow
                         string userLine = draft.Text + (draft.Files.Count > 0 ? "\n" + string.Join(" · ", draft.Files.Select(f => f.Name)) : "");
                         AddAgentLine("Вы", userLine);
                         draft.Displayed = true;
-                        NoteConversationRow("Вы", userLine);
+                        NoteConversationRow("Вы", userLine, draft.TurnId);
                         SaveCurrentConversation();
                     }
                     agentStatus = "Агент работает…";
@@ -253,11 +256,11 @@ internal sealed partial class FluentWindow
                     if (binding != CurrentChatBinding || !account.SameDestination(agentAccount))
                         throw new OperationCanceledException();
                     Paint();
-                    reply ??= AddAgentLine(account.Name + " · " + model.Name, "");
+                    reply ??= AddAgentLine(author, "");
                     reply.Render(response.Length == 0 ? "Провайдер завершил ответ без текста." : response);
                     agentTurns.Add(message);
                     agentTurns.Add(new("assistant", response));
-                    NoteConversationRow(account.Name + " · " + model.Name, reply.Text);
+                    NoteConversationRow(author, reply.Text, draft.TurnId);
                     agentStatus = "";
                 }
                 catch (Exception e) when (!token.IsCancellationRequested && binding == CurrentChatBinding)
@@ -265,10 +268,20 @@ internal sealed partial class FluentWindow
                     Paint();
                     agentPaused = true;
                     bool userStop = turn.IsCancellationRequested && account.SameDestination(agentAccount);
-                    if (reply != null && string.IsNullOrWhiteSpace(reply.Text))
-                        reply.Render(userStop ? "Остановлено" : "Ответ прерван");
                     if (reply != null)
-                        NoteConversationRow(account.Name + " · " + model.Name, reply.Text);
+                    {
+                        // Keep the interruption outside Markdown, including when a code fence was cut off.
+                        string state = userStop ? "Остановлено" : "Ответ прерван";
+                        if (string.IsNullOrWhiteSpace(reply.Text))
+                            reply.Render(state);
+                        else
+                        {
+                            author = state + " · " + author;
+                            if (replyAuthor != null)
+                                replyAuthor.Text = author;
+                        }
+                        NoteConversationRow(author, reply.Text, draft.TurnId, interrupted: true);
+                    }
                     if (userStop && conversationNavigating)
                         agentQueue.Insert(0, draft);
                     if (userStop)
@@ -312,7 +325,9 @@ internal sealed partial class FluentWindow
         finally { agentPumping = false; RenderAgentControls(); }
     }
 
-    AgentMarkdownView AddAgentLine(string author, string text)
+    AgentMarkdownView AddAgentLine(string author, string text) => AddAgentLine(author, text, out _);
+
+    AgentMarkdownView AddAgentLine(string author, string text, out TextBlock byline)
     {
         var feed = AgentView<StackPanel>("Transcript");
         var stack = new StackPanel { Spacing = 4 };
@@ -325,7 +340,7 @@ internal sealed partial class FluentWindow
         });
         var content = new AgentMarkdownView(Copy);
         content.Render(text);
-        var byline = Text(author, 12, true);
+        byline = Text(author, 12, true);
         byline.Style = (Style)agentPane!.Resources["Author"];
         var header = new Grid { ColumnSpacing = 6 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

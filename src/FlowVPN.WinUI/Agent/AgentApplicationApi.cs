@@ -137,7 +137,7 @@ internal sealed partial class FluentWindow
                     settings.BaseRulesEnabled,
                     categories,
                     ipFileAvailable = File.Exists(Path.Combine(Store.Rules, "ru-blocked.srs")),
-                    domainFileAvailable = categories.Count > 0 && File.Exists(DomainRepository.RulePath(categories))
+                    domainFileAvailable = DomainRepository.HasSelection(categories)
                 };
                 break;
             case "vpn_traffic":
@@ -294,6 +294,24 @@ internal sealed partial class FluentWindow
         Encoder = JavaScriptEncoder.Create(UnicodeRanges.BasicLatin, UnicodeRanges.Cyrillic)
     };
 
+    // Older receipts include the provider in the key. A retry can move to another
+    // provider, but the rule still belongs to the same turn, chat and VPN profile.
+    static bool SameAgentEdit(string key, string profileId, string? chatId, string? domain, string? presetId)
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(key, new JsonDocumentOptions { MaxDepth = 2, AllowDuplicateProperties = false });
+            var root = json.RootElement;
+            return root.GetProperty("Id").GetString() == profileId && root.GetProperty("chatId").GetString() == chatId &&
+                string.Equals(root.GetProperty("domain").GetString(), domain, StringComparison.OrdinalIgnoreCase) &&
+                root.GetProperty("presetId").GetString() == presetId;
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException)
+        {
+            return false;
+        }
+    }
+
     async Task<string> ConfirmAgentEdit(VpnProfile profile, string? domain, string? presetId, AgentToolSession session,
         AgentAccount account, ChatBinding binding, CancellationToken token)
     {
@@ -319,10 +337,30 @@ internal sealed partial class FluentWindow
             domain,
             presetId
         });
-        if (session.Receipts.TryGetValue(operation, out var previous))
-            return previous;
-        string stamp = AgentRoutingStamp.From(settings, profile);
+        bool IsSaved() => domain != null ? profile.Domains.Contains(domain, StringComparer.OrdinalIgnoreCase) :
+            preset!.Rules.All(rule => profile.Apps.Any(existing => existing.Pattern == rule.Pattern));
+        const string saved = """{"status":"saved"}""";
+        const string applied = """{"status":"saved_and_applied"}""";
+        const string changed = """{"status":"state_changed"}""";
         bool active = engine.Running && !engine.Busy && engine.ActiveProfileId == profile.Id && !Entry.Preview;
+        bool AppliedNow() => engine.Running && !engine.Busy && engine.ActiveProfileId == profile.Id &&
+            engine.AppliedRoutingStamp == AgentRoutingStamp.From(settings, profile);
+        if (session.Receipts.TryGetValue(operation, out var previous))
+        {
+            // A receipt prevents re-execution. The user may have undone the action since then.
+            token.ThrowIfCancellationRequested();
+            if (!AgentToolContextCurrent(account, binding) || !settings.Profiles.Contains(profile) || !IsSaved())
+                return changed;
+            return previous switch
+            {
+                saved => saved,
+                applied when AppliedNow() => applied,
+                _ => changed
+            };
+        }
+        if (session.Receipts.Keys.Any(key => SameAgentEdit(key, profile.Id, binding.Id, domain, presetId)))
+            return changed;
+        string stamp = AgentRoutingStamp.From(settings, profile);
         var originalSession = engine.SessionToken;
         string change = domain != null ? "Добавить домен " + domain : "Добавить приложение «" + preset!.Definition.Name + "»";
         var result = CurrentAgentPermissions == AgentPermissionMode.Full ? AgentConsent.Allow :
@@ -334,9 +372,20 @@ internal sealed partial class FluentWindow
             return """{"status":"denied_by_user"}""";
         if (!AgentToolContextCurrent(account, binding) || !settings.Profiles.Contains(profile) || AgentRoutingStamp.From(settings, profile) != stamp)
             return """{"status":"state_changed"}""";
-        if (domain != null && profile.Domains.Contains(domain, StringComparer.OrdinalIgnoreCase) ||
-            preset != null && preset.Rules.All(rule => profile.Apps.Any(existing => existing.Pattern == rule.Pattern)))
+        if (IsSaved())
             return """{"status":"already_saved"}""";
+
+        // The settings and the draft are separate atomic files. Record a conservative
+        // outcome first: after a crash between commits a replay must never redo an edit
+        // that the user might already have undone. Only a new turn can request it again.
+        var consentMode = CurrentAgentPermissions;
+        session.Receipts[operation] = changed;
+        await PersistAgentReceipt(session, binding);
+        token.ThrowIfCancellationRequested();
+        if (CurrentAgentPermissions != consentMode || !AgentToolContextCurrent(account, binding) ||
+            !settings.Profiles.Contains(profile) || AgentRoutingStamp.From(settings, profile) != stamp)
+            return changed;
+
         if (domain != null)
             Store.SaveDomains(settings, profile, [.. profile.Domains, domain]);
         else
@@ -350,15 +399,29 @@ internal sealed partial class FluentWindow
             }
             catch { profile.Apps = original; throw; }
         }
-        session.Receipts[operation] = """{"status":"saved"}""";
+        session.Receipts[operation] = saved;
+        var reconnectStamp = active && result == AgentConsent.Apply ? AgentRoutingStamp.From(settings, profile) : null;
         BindProfile();
         if (engine.ActiveProfileId == profile.Id)
             Pending();
-        if (active && result == AgentConsent.Apply && !originalSession.IsCancellationRequested && !engine.Busy && engine.ActiveProfileId == profile.Id)
+        await PersistAgentReceipt(session, binding);
+        token.ThrowIfCancellationRequested();
+        if (!AgentToolContextCurrent(account, binding) || !settings.Profiles.Contains(profile) || !IsSaved())
+            return changed;
+        if (reconnectStamp != null && !originalSession.IsCancellationRequested && !engine.Busy &&
+            engine.ActiveProfileId == profile.Id && AgentRoutingStamp.From(settings, profile) == reconnectStamp)
         {
             await Connect(profile, reconnect: true);
-            if (engine.Running && engine.AppliedRoutingStamp == AgentRoutingStamp.From(settings, profile))
-                session.Receipts[operation] = """{"status":"saved_and_applied"}""";
+            if (!AgentToolContextCurrent(account, binding) || !settings.Profiles.Contains(profile) || !IsSaved())
+                return changed;
+            if (AppliedNow())
+            {
+                session.Receipts[operation] = applied;
+                await PersistAgentReceipt(session, binding);
+                token.ThrowIfCancellationRequested();
+                if (!AgentToolContextCurrent(account, binding) || !settings.Profiles.Contains(profile) || !IsSaved() || !AppliedNow())
+                    return changed;
+            }
         }
         return session.Receipts[operation];
     }

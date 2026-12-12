@@ -14,11 +14,16 @@ internal sealed record AgentConversationInfo(string Id, string Title, string Ico
 internal sealed record AgentConversationMetadataSeed(string FirstMessage, AgentAccount Account, AgentModel Model);
 
 internal sealed record AgentConversationIndex(AgentConversationInfo[] Chats, string[] Open, string? Active, int Version = 2);
-internal sealed record AgentConversationLine(string Author, string Text);
-internal sealed record AgentConversationDraft(string Text, AgentAttachment[] Files, bool Displayed, Dictionary<string, string> Receipts);
-internal sealed class AgentConversationDocument
+internal sealed record AgentConversationLine(string Author, string Text, Guid? TurnId = null, bool Interrupted = false);
+internal sealed record AgentConversationDraft(string Text, AgentAttachment[] Files, bool Displayed,
+    Dictionary<string, string> Receipts, Guid? TurnId = null);
+internal sealed record AgentConversationDocument
 {
     public int Version { get; init; } = 2;
+    public AgentConversationInfo? Summary
+    {
+        get; init;
+    }
     public AgentConversationLine[] Lines { get; init; } = [];
     public AgentInputMessage[] Turns { get; init; } = [];
     public AgentConversationDraft[] Queue { get; init; } = [];
@@ -46,6 +51,11 @@ internal sealed class AgentConversationDocument
 // Atomic replacement keeps an old snapshot readable until its successor has been fully protected.
 internal sealed class AgentConversationStore(string directory, Action<Exception> report)
 {
+    // Only durable membership changes belong here. Never journal titles, prompts or attachments.
+    const string Journal = "changes.dat";
+    sealed record Changes(string[] Added, string[] Removed);
+    sealed record DocumentHeader(AgentConversationInfo? Summary);
+    Changes? staged;
     string indexFile = "index.dat";
     static readonly object Discard = new();
     readonly object gate = new();
@@ -56,20 +66,36 @@ internal sealed class AgentConversationStore(string directory, Action<Exception>
     bool writing;
     bool checkedAbandonedAttachments;
     bool volatileOnly;
+    long revision;
     Exception? failure;
 
     internal static bool IsId(string id) => Guid.TryParseExact(id, "N", out _);
     internal static bool StorageError(Exception error) => error is IOException or UnauthorizedAccessException or
         CryptographicException or System.ComponentModel.Win32Exception or JsonException or InvalidDataException or System.Security.SecurityException;
     static string FileName(string id) => IsId(id) ? id + ".dat" : throw new InvalidDataException("Некорректный идентификатор чата.");
+    static bool ValidSummary(AgentConversationInfo? info) => info != null && IsId(info.Id) &&
+        !string.IsNullOrWhiteSpace(info.Title) && AgentAccounts.SafeLabel(info.Title, 100) &&
+        info.IconKey != null && AgentChatIcons.Contains(info.IconKey) && info.MessageCount >= 0;
+
+    internal static AgentConversationInfo Reconcile(AgentConversationInfo current, AgentConversationDocument data)
+    {
+        var summary = data.Summary;
+        if (!current.MetadataReady && !current.Renamed && summary is { MetadataReady: true, MetadataSource: null } &&
+            summary.Id == current.Id && ValidSummary(summary))
+            current = summary;
+        return current.MessageCount == data.Lines.Length ? current : current with
+        {
+            MessageCount = data.Lines.Length
+        };
+    }
+
     internal AgentConversationIndex? ReadIndex()
     {
         var index = Read<AgentConversationIndex>(indexFile, 16 * 1024 * 1024);
         if (index == null)
             return null;
         if (index.Version is not (1 or 2) || index.Chats == null || index.Open == null ||
-            index.Chats.Any(c => c == null || !IsId(c.Id) || string.IsNullOrWhiteSpace(c.Title) ||
-                    !AgentAccounts.SafeLabel(c.Title, 100) || c.IconKey == null || !AgentChatIcons.Contains(c.IconKey) || c.MessageCount < 0 ||
+            index.Chats.Any(c => !ValidSummary(c) ||
                     c.MetadataSource is { } seed && (seed.FirstMessage == null || seed.FirstMessage.Length > 1400 ||
                         seed.Account == null || seed.Model == null || string.IsNullOrWhiteSpace(seed.Model.Id))))
             throw new InvalidDataException("Не удалось открыть список чатов.");
@@ -90,7 +116,9 @@ internal sealed class AgentConversationStore(string directory, Action<Exception>
         return index;
     }
 
-    internal AgentConversationIndex? OpenIndex()
+    internal AgentConversationIndex? OpenIndex() => ReadBestIndex() is { } index ? Replay(index) : null;
+
+    AgentConversationIndex? ReadBestIndex()
     {
         var folder = new DirectoryInfo(directory);
         if (folder.Exists)
@@ -122,10 +150,79 @@ internal sealed class AgentConversationStore(string directory, Action<Exception>
             return null;
         // Never replace a damaged manifest. Documents are loaded individually when the user opens one.
         indexFile = damaged ? "index-recovered-" + Guid.NewGuid().ToString("N") + ".dat" : "index.dat";
-        var chats = folder.EnumerateFiles("*.dat").Select(f => (File: f, Id: Path.GetFileNameWithoutExtension(f.Name)))
-            .Where(row => IsId(row.Id)).Select(row => new AgentConversationInfo(row.Id,
-                "Чат от " + row.File.LastWriteTime.ToString("dd.MM.yyyy HH:mm"), "chat", row.File.LastWriteTimeUtc)).ToArray();
-        return chats.Length == 0 ? null : new(chats, [], null);
+        var chats = folder.EnumerateFiles("*.dat").Where(f => IsId(Path.GetFileNameWithoutExtension(f.Name)))
+            .Select(RecoveredChat).ToArray();
+        return chats.Length == 0 && !File.Exists(Path.Combine(directory, Journal)) ? null : Replay(new(chats, [], null), rebuilding: true);
+    }
+
+    static AgentConversationInfo RecoveredChat(FileInfo file) => new(Path.GetFileNameWithoutExtension(file.Name),
+        "Чат от " + file.LastWriteTime.ToString("dd.MM.yyyy HH:mm"), "chat", file.LastWriteTimeUtc);
+
+    Changes? ReadChanges()
+    {
+        var changes = Read<Changes>(Journal, 16 * 1024 * 1024);
+        if (changes == null)
+            return null;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (changes.Added == null || changes.Removed == null ||
+            changes.Added.Concat(changes.Removed).Any(id => !IsId(id) || !seen.Add(id)))
+            throw new InvalidDataException("Не удалось проверить незавершённые изменения списка чатов.");
+        return changes;
+    }
+
+    // Parse only the header of interrupted additions. No attachment decoding or transcript materialization at startup.
+    AgentConversationInfo RecoverAddition(FileInfo file, string id)
+    {
+        try
+        {
+            var summary = Read<DocumentHeader>(file.Name, 72 * 1024 * 1024)?.Summary;
+            if (summary is { MetadataSource: null } && summary.Id == id && ValidSummary(summary))
+                return summary;
+        }
+        catch (Exception error) when (StorageError(error)) { }
+        return RecoveredChat(file);
+    }
+
+    AgentConversationIndex Replay(AgentConversationIndex index, bool rebuilding = false)
+    {
+        if (ReadChanges() is not { } changes)
+            return index;
+        var removed = changes.Removed.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var chats = index.Chats.Where(c => !removed.Contains(c.Id)).ToList();
+        if (rebuilding)
+        {
+            var added = changes.Added.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            chats.RemoveAll(c => added.Contains(c.Id));
+        }
+        var known = chats.Select(c => c.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (string id in changes.Added)
+        {
+            if (known.Contains(id))
+                continue;
+            var file = new FileInfo(Path.Combine(directory, FileName(id)));
+            // FileInfo.Exists also returns false on access errors. Do not forget an inaccessible document.
+            try
+            {
+                File.GetAttributes(file.FullName);
+            }
+            catch (FileNotFoundException) { continue; }
+            chats.Add(RecoverAddition(file, id));
+        }
+        var open = index.Open.Where(id => !removed.Contains(id)).ToArray();
+        var restored = index with
+        {
+            Chats = [.. chats],
+            Open = open,
+            Active = index.Active != null && removed.Contains(index.Active) ? open.FirstOrDefault() : index.Active
+        };
+        lock (gate)
+        {
+            staged = changes;
+            foreach (string id in changes.Removed)
+                pending[FileName(id)] = Discard;
+            Save(restored);
+        }
+        return restored;
     }
 
     internal void UseMemoryOnly() => volatileOnly = true;
@@ -186,71 +283,167 @@ internal sealed class AgentConversationStore(string directory, Action<Exception>
         lock (gate)
         {
             if (id != null && chat != null)
-                pending[FileName(id)] = chat;
+            {
+                // Embed recovery metadata in the encrypted document only when the document itself changes.
+                var info = index.Chats.FirstOrDefault(c => c.Id == id);
+                var summary = info == null ? null : info with
+                {
+                    MessageCount = chat.Lines.Length,
+                    MetadataSource = null
+                };
+                pending[FileName(id)] = chat with
+                {
+                    Summary = summary
+                };
+            }
             if (discard != null)
                 pending[FileName(discard)] = Discard;
             pending[indexFile] = index;
+            revision++;
             failure = null;
             if (writing || volatileOnly)
                 return;
             writing = true;
-            writer = Task.Run(WritePending);
+            writer = Task.Run(() => WritePending(finalAttempt: false));
         }
     }
 
-    void WritePending()
+    async Task WritePending(bool finalAttempt)
     {
-        try
+        int retries = 0;
+        while (true)
         {
-            Directory.CreateDirectory(directory);
-            if (!checkedAbandonedAttachments)
-            {
-                checkedAbandonedAttachments = true;
-                TryPruneAbandonedAttachments();
-            }
-            while (true)
-            {
-                KeyValuePair<string, object> next;
-                lock (gate)
-                {
-                    if (pending.Count == 0)
-                    {
-                        writing = false;
-                        return;
-                    }
-                    next = pending.FirstOrDefault(p => p.Key != indexFile && p.Value != Discard);
-                    if (next.Key == null)
-                        next = pending.TryGetValue(indexFile, out var index) ? new(indexFile, index) : pending.First();
-                }
-                if (ReferenceEquals(next.Value, Discard) || next.Value is AgentConversationDocument)
-                {
-                    lock (documentIO)
-                    {
-                        using var blobs = attachments.Open(Path.GetFileNameWithoutExtension(next.Key));
-                        if (ReferenceEquals(next.Value, Discard))
-                            File.Delete(Path.Combine(directory, next.Key));
-                        else
-                            WriteProtected(next.Key, next.Value, blobs.Options);
-                        blobs.Prune();
-                    }
-                }
-                else
-                    WriteProtected(next.Key, next.Value);
-                lock (gate)
-                {
-                    if (ReferenceEquals(pending[next.Key], next.Value))
-                        pending.Remove(next.Key);
-                }
-            }
-        }
-        catch (Exception ex)
-        {
+            long snapshot;
             lock (gate)
             {
-                failure = ex;
-                writing = false;
+                if (pending.Count == 0)
+                {
+                    writing = false;
+                    failure = null;
+                    return;
+                }
+                snapshot = revision;
             }
-            report(ex);
+            try
+            {
+                Directory.CreateDirectory(directory);
+                if (!checkedAbandonedAttachments)
+                {
+                    TryPruneAbandonedAttachments();
+                    checkedAbandonedAttachments = true;
+                }
+                WriteBatch();
+                retries = 0;
+            }
+            catch (Exception error)
+            {
+                if (!finalAttempt && error is IOException && retries < 2)
+                {
+                    await Task.Delay(++retries * 50).ConfigureAwait(false);
+                    continue;
+                }
+                lock (gate)
+                {
+                    if (snapshot != revision)
+                        continue;
+                    failure = error;
+                    writing = false;
+                }
+                if (!finalAttempt)
+                    report(error);
+                return;
+            }
+        }
+    }
+
+    void WriteBatch()
+    {
+        KeyValuePair<string, object>[] documents;
+        KeyValuePair<string, object> navigation;
+        lock (gate)
+        {
+            navigation = new(indexFile, pending[indexFile]);
+            documents = pending.Where(p => p.Key != navigation.Key).ToArray();
+        }
+        Exception? failed = null;
+        try
+        {
+            StageChanges(documents);
+        }
+        catch (Exception error) when (StorageError(error)) { failed = error; }
+        bool journalBlocked = failed != null;
+        foreach (var next in documents)
+        {
+            // Updating an existing document does not depend on publishing new membership changes.
+            if (journalBlocked && (next.Value == Discard || !File.Exists(Path.Combine(directory, next.Key))))
+                continue;
+            try
+            {
+                lock (documentIO)
+                {
+                    using var blobs = attachments.Open(Path.GetFileNameWithoutExtension(next.Key));
+                    if (ReferenceEquals(next.Value, Discard))
+                        File.Delete(Path.Combine(directory, next.Key));
+                    else
+                        WriteProtected(next.Key, next.Value, blobs.Options);
+                    blobs.Prune();
+                }
+                Complete(next);
+            }
+            catch (Exception error) when (StorageError(error)) { failed ??= error; }
+        }
+        if (failed != null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failed);
+        lock (gate)
+            if (pending.Count > 1 || !ReferenceEquals(pending[navigation.Key], navigation.Value))
+                return;
+        WriteProtected(navigation.Key, navigation.Value);
+        if (staged != null)
+        {
+            File.Delete(Path.Combine(directory, Journal));
+            staged = null;
+        }
+        Complete(navigation);
+    }
+
+    void StageChanges(KeyValuePair<string, object>[] documents)
+    {
+        HashSet<string>? added = null, removed = null;
+        foreach (var (name, value) in documents)
+        {
+            if (value != Discard && File.Exists(Path.Combine(directory, name)))
+                continue;
+            added ??= new(staged?.Added ?? [], StringComparer.OrdinalIgnoreCase);
+            removed ??= new(staged?.Removed ?? [], StringComparer.OrdinalIgnoreCase);
+            string id = Path.GetFileNameWithoutExtension(name);
+            if (value == Discard)
+            {
+                added.Remove(id);
+                removed.Add(id);
+            }
+            else
+            {
+                removed.Remove(id);
+                added.Add(id);
+            }
+        }
+        if (added == null || removed == null ||
+            staged != null && added.SetEquals(staged.Added) && removed.SetEquals(staged.Removed))
+            return;
+        Changes changes = new([.. added], [.. removed]);
+        WriteProtected(Journal, changes);
+        staged = changes;
+    }
+
+    void Complete(KeyValuePair<string, object> item)
+    {
+        lock (gate)
+        {
+            // A caller may reuse the same navigation snapshot while another document is being published.
+            if (item.Value is AgentConversationIndex && pending.Count > 1)
+                return;
+            if (ReferenceEquals(pending[item.Key], item.Value))
+                pending.Remove(item.Key);
         }
     }
 
@@ -274,7 +467,10 @@ internal sealed class AgentConversationStore(string directory, Action<Exception>
                     lock (gate)
                         if (pending.ContainsKey(manifest))
                             continue;
-                    try { File.GetAttributes(Path.Combine(directory, manifest)); }
+                    try
+                    {
+                        File.GetAttributes(Path.Combine(directory, manifest));
+                    }
                     catch (FileNotFoundException)
                     {
                         using var abandoned = attachments.Open(id);
@@ -289,19 +485,41 @@ internal sealed class AgentConversationStore(string directory, Action<Exception>
     void WriteProtected(string name, object value, JsonSerializerOptions? options = null)
     {
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(value, value.GetType(), options);
-        try { Store.Atomic(Path.Combine(directory, name), Native.Protect(bytes)); }
+        try
+        {
+            Store.Atomic(Path.Combine(directory, name), Native.Protect(bytes));
+        }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
     // Called at shutdown or explicit deactivation, never while processing streaming tokens.
-    internal void Flush()
+    internal void Flush() => FlushAsync().GetAwaiter().GetResult();
+
+    internal Task FlushAsync() => FlushReceiptAsync(null);
+
+    // A completed document is recoverable even if another chat or the navigation
+    // index is still locked. Only a full flush needs every outstanding write.
+    internal async Task FlushReceiptAsync(string? chatId)
     {
         Task active;
         lock (gate)
             active = writer;
-        active.GetAwaiter().GetResult();
+        await active.ConfigureAwait(false);
         lock (gate)
-            if (failure != null)
+        {
+            if (!writing && failure != null && !volatileOnly)
+            {
+                writing = true;
+                failure = null;
+                writer = Task.Run(() => WritePending(finalAttempt: true));
+            }
+            active = writer;
+        }
+        await active.ConfigureAwait(false);
+        lock (gate)
+            // A later Save can clear the shared failure before this continuation runs.
+            // Never confirm an outstanding receipt, including in memory-only mode.
+            if (chatId == null ? failure != null : pending.ContainsKey(FileName(chatId)))
                 throw new IOException("Не удалось сохранить чаты на этом компьютере.", failure);
     }
 }

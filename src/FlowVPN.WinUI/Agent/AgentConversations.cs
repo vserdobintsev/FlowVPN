@@ -173,6 +173,15 @@ internal sealed partial class FluentWindow
     void RestoreConversation(AgentConversationDocument data)
     {
         ClearAgentConversation();
+        if (currentConversation is { } id && conversations.TryGetValue(id, out var info))
+        {
+            var reconciled = AgentConversationStore.Reconcile(info, data);
+            if (reconciled != info)
+            {
+                conversations[id] = reconciled;
+                conversationStore!.Save(ConversationIndex());
+            }
+        }
         agentSelectionFromDefault = false;
         agentAccount = null;
         if (data.Account is { } saved)
@@ -199,7 +208,11 @@ internal sealed partial class FluentWindow
             AddAgentLine(row.Author, row.Text);
         foreach (var item in data.Queue)
         {
-            var draft = new AgentDraft(item.Text, [.. item.Files], new()) { Displayed = item.Displayed };
+            var draft = new AgentDraft(item.Text, [.. item.Files], new())
+            {
+                Displayed = item.Displayed,
+                TurnId = item.TurnId ?? Guid.NewGuid()
+            };
             foreach (var receipt in item.Receipts)
                 draft.Actions.Receipts[receipt.Key] = receipt.Value;
             agentQueue.Add(draft);
@@ -215,7 +228,16 @@ internal sealed partial class FluentWindow
     }
 
     static AgentConversationDraft SnapshotDraft(AgentDraft draft) =>
-        new(draft.Text, [.. draft.Files], draft.Displayed, new(draft.Actions.Receipts, StringComparer.Ordinal));
+        new(draft.Text, [.. draft.Files], draft.Displayed, new(draft.Actions.Receipts, StringComparer.Ordinal), draft.TurnId);
+
+    async Task PersistAgentReceipt(AgentToolSession session, ChatBinding binding)
+    {
+        if (binding.Id == null || CurrentChatBinding != binding || !ReferenceEquals(activeDraft?.Actions, session) ||
+            !conversationViewLoaded || agentPane == null || conversationStore == null)
+            return;
+        SaveCurrentConversation();
+        await conversationStore.FlushReceiptAsync(binding.Id);
+    }
 
     void SaveCurrentConversation()
     {
@@ -282,11 +304,11 @@ internal sealed partial class FluentWindow
         }
     }
 
-    void NoteConversationRow(string author, string text)
+    void NoteConversationRow(string author, string text, Guid turnId, bool interrupted = false)
     {
         if (currentConversation == null || !conversationViewLoaded)
             return;
-        conversationLines.Add(new(author, text));
+        conversationLines.Add(new(author, text, turnId, interrupted));
         var info = conversations[currentConversation];
         conversations[currentConversation] = info with
         {

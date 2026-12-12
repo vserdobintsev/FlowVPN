@@ -18,6 +18,7 @@ internal sealed partial class FluentWindow
         var profile = settings.Profiles.Single(p => p.Id == AgentLabFixtures.PrimaryProfile);
         var original = profile.Domains.ToList();
         var originalMode = settings.AgentPermissions;
+        string? receiptChat = null;
         string unique = Guid.NewGuid().ToString("N")[..12];
         string marker = "private-" + unique + ".example", proposed = "approved-" + unique + ".example";
         var session = new AgentToolSession();
@@ -120,7 +121,18 @@ internal sealed partial class FluentWindow
             check(StatusOnly(await outstanding, "confirmation_unavailable"), "Changing permissions never grants an already pending request");
             check(Store.Load().AgentPermissions == AgentPermissionMode.Read && HasMarker(await Call(read)) && host.Content == null,
                 "Read access persists and returns the snapshot without presenting a card");
+            await NewAgentConversation();
+            receiptChat = currentConversation!;
+            activeDraft = new("Test receipt", [], session);
             string accepted = await Respond(write, true);
+            var durable = new AgentConversationStore(Path.Combine(Store.Data, "agent", "conversations"), _ => { });
+            var draft = durable.ReadChat(receiptChat).Queue.Single();
+            check(draft.TurnId == activeDraft.TurnId && draft.Receipts.Values.Single() == accepted,
+                "A saved rule has a durable receipt before the provider can continue");
+            activeDraft = null;
+            session = new();
+            foreach (var receipt in draft.Receipts)
+                session.Receipts[receipt.Key] = receipt.Value;
             expected.AgentPermissions = AgentPermissionMode.Read;
             expected.Profiles.Single(p => p.Id == profile.Id).Domains.Add(proposed);
             check(StatusOnly(accepted, "saved") && session.Receipts.Count == 1 && Snapshot(Store.Load()) == Snapshot(expected),
@@ -134,6 +146,35 @@ internal sealed partial class FluentWindow
                 "Repeating an approved operation uses its receipt without another file write");
 
             SetAgentPermissions(AgentPermissionMode.Full);
+            Store.SaveDomains(settings, profile, profile.Domains.Where(d => d != proposed).ToList());
+            var undone = File.ReadAllBytes(Store.SettingsPath);
+            check(StatusOnly(await Call(write with { Id = "lab-retry-after-undo" }), "state_changed") &&
+                !profile.Domains.Contains(proposed) && undone.SequenceEqual(File.ReadAllBytes(Store.SettingsPath)),
+                "A retry with a stale receipt does not reapply a change undone by the user, even with full access");
+            string priorKey = session.Receipts.Keys.Single();
+            var otherProvider = System.Text.Json.Nodes.JsonNode.Parse(priorKey)!.AsObject();
+            otherProvider["account"] = "previous-provider";
+            session.Receipts.Clear();
+            session.Receipts[otherProvider.ToJsonString()] = accepted;
+            check(StatusOnly(await Call(write), "state_changed") && undone.SequenceEqual(File.ReadAllBytes(Store.SettingsPath)),
+                "Moving the same task to another provider neither discloses the old receipt nor reapplies the edit");
+            session = new();
+            activeDraft = new("Interrupted edit", [], session);
+            bool writeFailed = false;
+            using (File.OpenRead(Store.SettingsPath))
+            {
+                try { await Call(write); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { writeFailed = true; }
+            }
+            var interrupted = durable.ReadChat(receiptChat).Queue.Single();
+            activeDraft = null;
+            session = new();
+            foreach (var receipt in interrupted.Receipts)
+                session.Receipts[receipt.Key] = receipt.Value;
+            check(writeFailed && StatusOnly(interrupted.Receipts.Values.Single(), "state_changed") &&
+                StatusOnly(await Call(write), "state_changed") && !profile.Domains.Contains(proposed) &&
+                undone.SequenceEqual(File.ReadAllBytes(Store.SettingsPath)),
+                "An interrupted edit cannot run again on recovery before the final receipt is committed");
             var autoDomain = "automatic-" + unique + ".example";
             var auto = write with
             {
@@ -168,6 +209,11 @@ internal sealed partial class FluentWindow
             settings.AgentPermissions = originalMode;
             Store.SaveDomains(settings, profile, original);
             UpdateAgentPermissionButton();
+            if (receiptChat != null)
+            {
+                activeDraft = null;
+                await NavigateConversation(receiptChat, close: true, delete: true);
+            }
         }
     }
 }

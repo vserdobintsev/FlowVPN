@@ -84,6 +84,7 @@ internal sealed partial class FluentWindow
         foreach (var id in tabs)
             await CloseAgentConversation(id);
         check(currentConversation == null, "Closing the last tab leaves the editor available");
+        CheckTablessModelChange(check);
         var input = AgentView<TextBox>("Input");
         input.Text = "Черновик с вложениями";
         string sample = new('я', 50_000);
@@ -160,6 +161,7 @@ internal sealed partial class FluentWindow
     async Task CheckAgentConversationLibrary(Action<bool, string> check)
     {
         CheckConversationStoreRecovery(check);
+        CheckIndependentConversationSaves(check);
         await CheckHistoryCredentialConfirmation(check);
         await CheckUnsentAgentDraft(check);
         var previous = CurrentAgentConversationId;
@@ -483,6 +485,113 @@ internal sealed partial class FluentWindow
         }
     }
 
+    void CheckTablessModelChange(Action<bool, string> check)
+    {
+        var storage = AgentAccounts.TestContext.Value;
+        var previous = (agentAccount, contextAccount, agentModel, agentSelectionFromDefault);
+        AgentAccounts.TestContext.Value = new(Path.Combine(Store.Data, "tabless-" + Guid.NewGuid().ToString("N")), _ => null);
+        try
+        {
+            var account = AgentAccounts.Save(new("", "custom", "Tabless", "https://tabless.invalid/v1", true, null, ModelId: "one"), "fixture");
+            ApplyDefaultAgentSelection();
+            account = AgentAccounts.Save(account with { ModelId = "three" });
+            check(agentModel?.Id == "three" && currentConversation == null, "The empty tabless editor adopts a new configured default");
+            account = AgentAccounts.Save(account with { ModelId = "" });
+            check(agentModel == null && agentAccount?.Id == account.Id, "Clearing the default in settings clears the tabless editor's model");
+            agentModel = new("explicit", "Explicit", account.BaseUrl, false, false, "chat-completions");
+            agentSelectionFromDefault = false;
+            AgentAccounts.Save(account with { ModelId = "four" });
+            check(agentModel?.Id == "explicit", "A deliberate picker choice survives a settings edit");
+        }
+        finally
+        {
+            AgentAccounts.TestContext.Value = storage;
+            (agentAccount, contextAccount, agentModel, agentSelectionFromDefault) = previous;
+            RenderAgentControls();
+        }
+    }
+
+    static void CheckIndependentConversationSaves(Action<bool, string> check)
+    {
+        string directory = Path.Combine(Store.Data, "history-writes-" + Guid.NewGuid().ToString("N"));
+        string first = Guid.NewGuid().ToString("N"), second = Guid.NewGuid().ToString("N");
+        var a = new AgentConversationInfo(first, "Один", "chat", DateTimeOffset.UtcNow);
+        var b = new AgentConversationInfo(second, "Два", "network", DateTimeOffset.UtcNow, 2, MetadataAttempted: true, MetadataReady: true);
+        AgentConversationIndex both = new([a, b], [first, second], first);
+        string manifest = Path.Combine(directory, "index.dat");
+        string firstPath = Path.Combine(directory, first + ".dat");
+        string files = Path.Combine(directory, first + ".files");
+        AgentConversationStore Fresh() => new(directory, _ => { });
+        var memory = Fresh();
+        memory.UseMemoryOnly();
+        memory.Save(both, first, new());
+        bool uncommitted = false;
+        try { memory.FlushReceiptAsync(first).GetAwaiter().GetResult(); }
+        catch (IOException) { uncommitted = true; }
+        check(uncommitted, "An in-memory draft cannot acknowledge a durable receipt");
+        var store = Fresh();
+        void ExpectFailure()
+        {
+            try { store.Flush(); }
+            catch (IOException) { return; }
+            throw new InvalidOperationException("An exclusive file lock should leave a pending operation");
+        }
+
+        store.Save(new([a], [first], first), first, new() { Input = "old" });
+        store.Flush();
+        using (File.OpenRead(manifest))
+        {
+            store.Save(both, second, new() { Input = "new", Lines = [new("Вы", "Test"), new("Test", "Reply")] });
+            ExpectFailure();
+            string third = Guid.NewGuid().ToString("N");
+            var three = both with { Chats = [a, b, a with { Id = third }] };
+            using var journalLock = File.OpenRead(Path.Combine(directory, "changes.dat"));
+            store.Save(three, third, new() { Input = "not committed" });
+            store.Save(three, first, new() { Input = "independent" });
+            ExpectFailure();
+            check(Fresh().ReadChat(first).Input == "independent" && !File.Exists(Path.Combine(directory, third + ".dat")),
+                "A blocked membership journal cannot stop an existing document update or publish an untracked insertion");
+        }
+        store = Fresh();
+        var replayed = store.OpenIndex()!;
+        store.Flush();
+        var inserted = store.ReadChat(second);
+        check(replayed.Chats.Single(c => c.Id == second) == b && replayed.Chats.Length == 2 && inserted.Input == "new" &&
+            AgentConversationStore.Reconcile(a with { Id = second }, inserted) == b,
+            "Recovery preserves a committed insertion's title, icon, rename eligibility and message count");
+        var renamed = b with { Renamed = true, Title = "Оставить", MessageCount = 0 };
+        check(AgentConversationStore.Reconcile(renamed, inserted) == (renamed with { MessageCount = 2 }),
+            "Reading the transcript repairs stale counts without overwriting a newer title");
+        Guid turnId = Guid.NewGuid();
+        using (File.OpenRead(firstPath))
+        {
+            store.Save(both, first, new() { Input = "updated", Attachments = [new("sample.txt", "fixture", null)] });
+            ExpectFailure();
+            store.Save(both, second, new()
+            {
+                Lines = [new("Ответ прерван · Test", "partial", turnId, true), new("Test", "complete", turnId)]
+            });
+            ExpectFailure();
+            store.FlushReceiptAsync(second).GetAwaiter().GetResult();
+            var lines = Fresh().ReadChat(second).Lines;
+            check(lines is [{ Interrupted: true }, { Interrupted: false }] && lines.All(l => l.TurnId == turnId),
+                "A locked document cannot block another transcript or lose the interrupted reply's link to its retry");
+        }
+        store.Flush();
+        check(Fresh().ReadChat(first).Input == "updated", "Flush retries failed operations without another edit");
+        using (File.OpenRead(firstPath))
+        {
+            store.Save(new([b], [second], second), discard: first);
+            ExpectFailure();
+        }
+        store = Fresh();
+        var afterDelete = store.OpenIndex()!;
+        store.Flush();
+        check(afterDelete.Chats.Single().Id == second && afterDelete.Active == second && !File.Exists(firstPath) &&
+            !Directory.Exists(files) && Fresh().RecoverIndex(true)!.Chats.Single().Id == second,
+            "Interrupted deletion survives restart and removes its attachments before forced recovery");
+    }
+
     static void CheckConversationStoreRecovery(Action<bool, string> check)
     {
         string directory = Path.Combine(Store.Data, "history-fixture-" + Guid.NewGuid().ToString("N"));
@@ -528,7 +637,7 @@ internal sealed partial class FluentWindow
         }, discard: first);
         store.Flush();
         check(!File.Exists(firstFile) && store.ReadIndex()!.Chats.Single().Id == second && errors.Count == 0,
-            "Deleting a saved chat removes only its encrypted document after updating navigation");
+            "Deleting a saved chat removes its encrypted document and updates navigation");
         File.WriteAllBytes(manifest, originalManifest);
         check(new AgentConversationStore(directory, errors.Add).OpenIndex()!.Chats.Single().Id == second,
             "Restoring access to an old primary manifest cannot supersede newer recovered navigation");
