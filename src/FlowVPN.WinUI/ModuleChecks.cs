@@ -106,6 +106,9 @@ internal static class ModuleChecks
             File.WriteAllBytes(installed, corrupted);
             check((await manager.GetStatusAsync(definition.Id)).State == ModuleState.Corrupt, "Same-size tampering is detected by status hashing");
             await Reject(async () => { using var lease = await manager.AcquireAsync(definition.Id); }, "Tampered bytes never produce an executable lease");
+            using (File.OpenRead(installed))
+                await Reject(() => manager.InstallAsync(definition.Id), "A locked destination prevents publication without discarding the verified download");
+            handler.Respond = (_, _) => throw new InvalidOperationException("An offline retry must reuse verified bytes");
             await manager.InstallAsync(definition.Id);
             check(File.ReadAllBytes(installed).SequenceEqual(bytes), "A verified reinstall atomically replaces a corrupt cache entry");
             check(!File.Exists(abandoned) && File.Exists(unrelated), "Reinstall reclaims interrupted placement and preserves unrelated files");

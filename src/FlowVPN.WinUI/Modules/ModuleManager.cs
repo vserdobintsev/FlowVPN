@@ -140,21 +140,22 @@ internal sealed class ModuleManager
                 Report(0);
                 using var files = ModuleFiles.Open(Folder(definition), true);
                 files.RemoveAbandonedPlacements();
-                byte[] bytes = await ResumableDownload.Download(client, definition.DownloadUrl, definition.Sha256,
-                    checked((int)definition.SizeBytes), Path.Combine(root, "downloads"), deadline.Token,
-                    new DownloadObserver(value => Report(value.BytesReceived)), definition.Name,
+                // Retain the verified download until the local atomic replacement has succeeded.
+                await ResumableDownload.WithVerifiedFile(client, definition.DownloadUrl, definition.Sha256,
+                    checked((int)definition.SizeBytes), Path.Combine(root, "downloads"), async (stream, cancellation) =>
+                    {
+                        Report(stream.Length, ModuleProgressStage.Verifying);
+                        using var temporary = files.CreateTemporary();
+                        await stream.CopyToAsync(temporary.Stream, 65536, cancellation).ConfigureAwait(false);
+                        Report(stream.Length, ModuleProgressStage.Installing);
+                        temporary.Stream.Flush(true);
+                        cancellation.ThrowIfCancellationRequested();
+                        files.PreparePlacement();
+                        temporary.Commit(Path.Combine(Folder(definition), definition.ExecutableName));
+                        files.FinishPlacement();
+                        return true;
+                    }, deadline.Token, new DownloadObserver(value => Report(value.BytesReceived)), definition.Name,
                     definition.SizeBytes, ValidateDownloadUri).ConfigureAwait(false);
-                long received = bytes.Length;
-                Report(received, ModuleProgressStage.Verifying);
-                using var temporary = files.CreateTemporary();
-                await temporary.Stream.WriteAsync(bytes, deadline.Token).ConfigureAwait(false);
-                deadline.Token.ThrowIfCancellationRequested();
-                Report(received, ModuleProgressStage.Installing);
-                deadline.Token.ThrowIfCancellationRequested();
-                temporary.Stream.Flush(true);
-                files.PreparePlacement();
-                temporary.Commit(Path.Combine(Folder(definition), definition.ExecutableName));
-                files.FinishPlacement();
             }, deadline.Token).ConfigureAwait(false);
         }
         finally

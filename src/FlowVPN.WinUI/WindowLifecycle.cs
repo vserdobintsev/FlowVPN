@@ -10,7 +10,8 @@ namespace FlowVPN;
 internal sealed partial class FluentWindow
 {
     readonly CancellationTokenSource windowLifetime = new();
-    bool windowClosed, ticking;
+    bool windowClosed;
+    Task? appUpdateTask, rulesUpdateTask;
     bool inTray, monitoringMemoryPressure, refreshBaseOnRestore, refreshStateOnRestore;
     SafeWaitHandle? lowMemorySignal;
     bool lowMemoryObserved;
@@ -243,11 +244,10 @@ internal sealed partial class FluentWindow
         trayImages.Clear();
     }
 
-    async void BackgroundTick(object? sender, object args)
+    void BackgroundTick(object? sender, object args)
     {
-        if (ticking || windowClosed)
+        if (windowClosed)
             return;
-        ticking = true;
         try
         {
             if (lowMemorySignal != null)
@@ -260,16 +260,16 @@ internal sealed partial class FluentWindow
             if (!engine.WindowHidden)
                 UpdateState();
             ScheduleAgentCatalog();
-            await BackgroundAppUpdate();
-            if (windowClosed)
-                return;
             if (!engine.WindowHidden && page == 3)
                 UpdateLog();
-            if (!Entry.Preview && BaseRefreshSchedule.AfterConnection(settings) && engine.Running && !engine.Busy && !preparingConnection && baseRefresh.Active == null
+            if (appUpdateTask is not { IsCompleted: false })
+                appUpdateTask = ObserveBackgroundUpdate(BackgroundAppUpdate(), "app-update");
+            if (rulesUpdateTask is not { IsCompleted: false } && !Entry.Preview && BaseRefreshSchedule.AfterConnection(settings)
+                && engine.Running && !engine.Busy && !preparingConnection && baseRefresh.Active == null
                 && DateTime.Now > nextUpdate && BaseCheckDue())
             {
                 nextUpdate = DateTime.Now.AddMinutes(30);
-                await UpdateRules(false);
+                rulesUpdateTask = ObserveBackgroundUpdate(UpdateRules(false), "rules-update");
             }
         }
         catch (OperationCanceledException) when (windowClosed) { }
@@ -277,6 +277,19 @@ internal sealed partial class FluentWindow
         {
             ReportBackgroundError("background", e);
         }
-        finally { ticking = false; }
+    }
+
+    async Task ObserveBackgroundUpdate(Task update, string area)
+    {
+        try
+        {
+            await update;
+        }
+        catch (OperationCanceledException) when (windowClosed) { }
+        catch (Exception error)
+        {
+            if (!windowClosed)
+                ReportBackgroundError(area, error);
+        }
     }
 }

@@ -44,8 +44,49 @@ internal static class ResumableDownloadChecks
             response.Content.Headers.ContentRange = new ContentRangeHeaderValue(offset.Value, offset.Value + declared - 1, 100);
         return response;
     }
+    static async Task CheckRuleRequests(Action<bool, string> check)
+    {
+        const string url = "https://example.test/revision";
+        int calls = 0;
+        using var client = new HttpClient(new Handler(_ => ++calls switch
+        {
+            1 => new(HttpStatusCode.ServiceUnavailable),
+            2 => Response([1], 2),
+            _ => Response([1, 2], 2)
+        }));
+        var data = await BoundedHttp.DownloadRule(client, url, 2, default, null, "Revision");
+        check(calls == 3 && data.SequenceEqual(new byte[] { 1, 2 }), "Metadata retries transient HTTP failures and truncated responses within its own budget");
+        calls = 0;
+        using var gone = new HttpClient(new Handler(_ => { calls++; return new(HttpStatusCode.NotFound); }));
+        try
+        {
+            await BoundedHttp.DownloadRule(gone, url, 2, default, null, "Digest");
+        }
+        catch (HttpRequestException error) when (error.StatusCode == HttpStatusCode.NotFound) { }
+        check(calls == 1, "A missing checksum does not cause repeated requests");
+        calls = 0;
+        using var cancel = new CancellationTokenSource();
+        using var busy = new HttpClient(new Handler(_ =>
+        {
+            calls++;
+            cancel.CancelAfter(TimeSpan.FromMilliseconds(100));
+            return new(HttpStatusCode.TooManyRequests)
+            {
+                Headers = { RetryAfter = new(TimeSpan.FromMinutes(1)) }
+            };
+        }));
+        bool canceled = false;
+        try
+        {
+            await BoundedHttp.DownloadRule(busy, url, 2, cancel.Token, null, "Revision");
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { canceled = true; }
+        check(canceled && calls == 1, "User cancellation interrupts metadata Retry-After without issuing another request");
+    }
+
     public static async Task Run(Action<bool, string> check)
     {
+        await CheckRuleRequests(check);
         var directory = Directory.CreateTempSubdirectory("FlowVPN-resume-checks-");
         byte[] bytes = [.. Enumerable.Range(0, 100).Select(i => (byte)i)];
         string hash = Convert.ToHexString(SHA256.HashData(bytes));
@@ -439,7 +480,10 @@ internal static class ResumableDownloadChecks
                 GeoSiteArchive.Metadata(rules)!["fetched"]!.ToString() == stale["fetched"]!.ToString(),
                 "An offline preparation uses the verified stale generation without marking it fresh");
         bool forcedFailed = false;
-        try { await GeoSiteArchive.Update(offlineRevision, true, rules, parts, default); }
+        try
+        {
+            await GeoSiteArchive.Update(offlineRevision, true, rules, parts, default);
+        }
         catch (HttpRequestException) { forcedFailed = true; }
         check(forcedFailed, "An explicit freshness check still reports the offline failure");
         revision++;

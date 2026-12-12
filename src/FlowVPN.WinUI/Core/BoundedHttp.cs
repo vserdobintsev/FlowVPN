@@ -1,8 +1,38 @@
+using System.Net;
+
 namespace FlowVPN;
 
 internal static class BoundedHttp
 {
     internal static string UserAgent { get; } = $"FlowVPN/{typeof(BoundedHttp).Assembly.GetName().Version!.ToString(3)}";
+    internal const int MaxAttempts = 3;
+
+    sealed class RetryAfterException(HttpStatusCode status, TimeSpan delay)
+        : HttpRequestException($"Источник временно недоступен (HTTP {(int)status}).", null, status)
+    {
+        public TimeSpan Delay { get; } = delay;
+    }
+
+    internal static void RequireSuccess(HttpResponseMessage response)
+    {
+        if (!response.IsSuccessStatusCode && response.Headers.RetryAfter is { } retry &&
+            (retry.Delta ?? retry.Date - DateTimeOffset.UtcNow) is { } delay)
+            throw new RetryAfterException(response.StatusCode, delay);
+        response.EnsureSuccessStatusCode();
+    }
+
+    internal static bool Retryable(Exception error) => error is IOException or OperationCanceledException ||
+        error is HttpRequestException http && (http.StatusCode is null or HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests ||
+            (int?)http.StatusCode >= 500);
+
+    internal static Task Backoff(Exception error, int attempt, CancellationToken token)
+    {
+        var delay = TimeSpan.FromSeconds(attempt);
+        if (error is RetryAfterException retry && retry.Delay > delay)
+            delay = retry.Delay;
+        // The caller's deadline also bounds a server-supplied Retry-After.
+        return Task.Delay(delay > TimeSpan.FromDays(1) ? Timeout.InfiniteTimeSpan : delay, token);
+    }
 
     public static HttpClient Client(TimeSpan timeout, CoreProxy? proxy = null) =>
         new(proxy?.CreateHandler() ?? new SocketsHttpHandler { AllowAutoRedirect = false })
@@ -39,7 +69,7 @@ internal static class BoundedHttp
                     response.Dispose();
                     continue;
                 }
-                response.EnsureSuccessStatusCode();
+                RequireSuccess(response);
                 return response;
             }
             catch { response.Dispose(); throw; }
@@ -100,7 +130,23 @@ internal static class BoundedHttp
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(45));
-        try { return await Download(client, url, maxBytes, deadline.Token, progress, item, PinResource(url)).ConfigureAwait(false); }
+        var validate = PinResource(url);
+        try
+        {
+            for (int attempt = 1; ; attempt++)
+            {
+                using var request = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+                request.CancelAfter(TimeSpan.FromSeconds(15));
+                try
+                {
+                    return await Download(client, url, maxBytes, request.Token, progress, item, validate).ConfigureAwait(false);
+                }
+                catch (Exception error) when (attempt < MaxAttempts && !deadline.IsCancellationRequested && Retryable(error))
+                {
+                    await Backoff(error, attempt, deadline.Token).ConfigureAwait(false);
+                }
+            }
+        }
         catch (OperationCanceledException error) when (!token.IsCancellationRequested)
         {
             throw new DownloadInterruptedException("Источник базы не ответил вовремя. Повторите загрузку.", error);

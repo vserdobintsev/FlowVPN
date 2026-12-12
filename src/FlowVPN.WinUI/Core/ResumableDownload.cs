@@ -12,7 +12,10 @@ internal static class ResumableDownload
 {
     const long CacheLimit = 256L * 1024 * 1024;
     const int CacheSlots = 8;
-    enum Artifact { Sha256, GitBlob, Package }
+    enum Artifact
+    {
+        Sha256, GitBlob, Package
+    }
     static readonly object cacheLock = new();
     static readonly Dictionary<string, Dictionary<string, long>> reservations = new(StringComparer.OrdinalIgnoreCase);
     static TaskCompletionSource spaceAvailable = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -82,7 +85,7 @@ internal static class ResumableDownload
             {
                 // A previous attempt may have received all bytes immediately before cancellation.
                 bool complete = file.Length > 0 && await Valid(file, digest, exactBytes, gitBlob, deadline.Token).ConfigureAwait(false);
-                for (int attempt = 0; !complete; attempt++)
+                for (int attempt = 1; !complete; attempt++)
                 {
                     try
                     {
@@ -98,11 +101,11 @@ internal static class ResumableDownload
                         }
                         complete = true;
                     }
-                    catch (Exception error) when (!deadline.IsCancellationRequested && Retryable(error))
+                    catch (Exception error) when (!deadline.IsCancellationRequested && BoundedHttp.Retryable(error))
                     {
-                        if (attempt >= 2)
+                        if (attempt >= BoundedHttp.MaxAttempts)
                             throw new DownloadInterruptedException("Не удалось загрузить файл за три попытки. Полученные данные сохранены. Если сервер поддерживает докачку, повторная попытка продолжит загрузку; иначе файл будет загружен заново.", error);
-                        await Task.Delay(TimeSpan.FromSeconds(attempt + 1), deadline.Token).ConfigureAwait(false);
+                        await BoundedHttp.Backoff(error, attempt, deadline.Token).ConfigureAwait(false);
                     }
                 }
                 // Local validation or publication failures must not trigger a new HTTP attempt.
@@ -129,10 +132,6 @@ internal static class ResumableDownload
         }
         finally { Release(cacheDirectory, name); }
     }
-    static bool Retryable(Exception error) => error is EndOfStreamException or OperationCanceledException ||
-        error is HttpRequestException http && (http.StatusCode == null || http.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests || (int?)http.StatusCode >= 500) ||
-        error is IOException;
-
     static async Task<bool> Receive(HttpClient client, string url, FileStream file, int maxBytes, long? exactBytes,
         Action<Uri>? validateUri, IProgress<TransferProgress>? progress, string item, CancellationToken token)
     {
@@ -170,7 +169,7 @@ internal static class ResumableDownload
                 file.SetLength(0);
                 throw new EndOfStreamException("Сервер отклонил продолжение; загрузка будет начата заново.");
             }
-            response.EnsureSuccessStatusCode();
+            BoundedHttp.RequireSuccess(response);
             if (response.Content.Headers.ContentEncoding.Count > 0)
                 throw new InvalidDataException("Источник изменил кодирование файла.");
             long? total, responseEnd;
