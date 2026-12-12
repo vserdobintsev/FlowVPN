@@ -5,6 +5,12 @@ namespace FlowVPN;
 
 internal sealed partial class FluentWindow
 {
+    bool connectionsDialogOpen;
+
+    // Agent tools can ask for recent observations even when the traffic page is closed.
+    void UpdateConnectionDemand() =>
+        engine.ConnectionDetailsNeeded = connectionsDialogOpen || page == 10 || settings.AgentEnabled;
+
     async Task ShowCoreConnections()
     {
         if (dialogOpen)
@@ -23,7 +29,6 @@ internal sealed partial class FluentWindow
         panel.Children.Add(error);
         bool operating = false, closed = false;
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(windowLifetime.Token);
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
         string Bytes(long n) => n < 1024 ? n + " Б" : n < 1024 * 1024 ? (n / 1024d).ToString("N1") + " КБ" : (n / (1024d * 1024)).ToString("N1") + " МБ";
         void Fill()
         {
@@ -51,7 +56,11 @@ internal sealed partial class FluentWindow
         }
         list.SelectionChanged += (_, _) => close.IsEnabled = !Entry.Preview && !operating && list.SelectedItem != null;
         search.TextChanged += (_, _) => Fill();
-        timer.Tick += (_, _) => { if (!operating) Fill(); };
+        void OnStateChanged() => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!operating)
+                Fill();
+        });
         // The session may outlive this view. Observe its result without retaining the dialog
         // or leaving an unobserved exception when WaitAsync releases the click handler.
         static async Task<string> CloseOne(VpnEngine engine, string id, CancellationToken dialog)
@@ -79,12 +88,21 @@ internal sealed partial class FluentWindow
             catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
             finally { operating = false; Fill(); }
         };
-        Fill();
-        timer.Start();
+        connectionsDialogOpen = true;
+        engine.Changed += OnStateChanged;
         try
         {
+            UpdateConnectionDemand();
+            Fill();
             await Dialog("Управление соединениями · " + (ActiveProfileName ?? "предпросмотр"), panel, "Готово", false);
         }
-        finally { closed = true; timer.Stop(); lifetime.Cancel(); }
+        finally
+        {
+            closed = true;
+            engine.Changed -= OnStateChanged;
+            connectionsDialogOpen = false;
+            UpdateConnectionDemand();
+            lifetime.Cancel();
+        }
     }
 }

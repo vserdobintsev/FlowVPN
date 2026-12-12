@@ -84,6 +84,7 @@ internal static class BrokerHost
             "start" => !alreadyStarted && request.Plan != null && request.ConnectionId == null,
             "stop" => request.Plan == null && request.ConnectionId == null,
             "status" or "heartbeat" => !restartPending && request.Plan == null && request.ConnectionId == null,
+            "totals" => alreadyStarted && !restartPending && request.Plan == null && request.ConnectionId == null,
             "prepare-restart" => alreadyStarted && request.Plan == null && request.ConnectionId == null,
             "traffic" => alreadyStarted && request.Plan == null && request.ConnectionId == null,
             "close" => alreadyStarted && request.Plan == null && Guid.TryParse(request.ConnectionId, out _),
@@ -140,6 +141,7 @@ internal static class BrokerHost
                 {
                     "traffic" => new() { Success = true, Traffic = session.Traffic(request.TrafficSession, request.AfterSequence) },
                     "heartbeat" => new() { Success = true, State = session.LocalState() },
+                    "totals" => new() { Success = true, State = await session.State(operation.Token, totalsOnly: true) },
                     _ => new() { Success = true, State = await session.State(operation.Token, request.Command == "start") }
                 };
             }
@@ -167,6 +169,37 @@ internal static class BrokerHost
 
     static string Short(string value, int length) => value.Length <= length ? value : value[..length];
 
+    // Own the reply container and enforce its limits independently of the HTTP parser.
+    // A sealed, immutable row can be shared once every field is within the wire bounds.
+    internal static CoreSnapshot BoundSnapshot(CoreSnapshot snapshot)
+    {
+        var source = snapshot.Connections;
+        int count = Math.Min(source.Count, CoreControl.MaximumConnections);
+        CoreConnection[] rows = count == 0 ? [] : new CoreConnection[count];
+        Span<char> canonical = stackalloc char[36];
+        for (int i = 0; i < rows.Length; i++)
+        {
+            var row = source[i];
+            if (!Guid.TryParse(row.Id, out var id) || !id.TryFormat(canonical, out _, "D"))
+                throw new InvalidDataException("Некорректный идентификатор соединения API.");
+            bool sameId = canonical.SequenceEqual(row.Id);
+            rows[i] = sameId && row.Host.Length <= 253 && row.ProcessPath.Length <= 512 &&
+                row.Route.Length <= 256 && row.DestinationIp.Length <= 64 ? row : row with
+                {
+                    Id = sameId ? row.Id : new string(canonical),
+                    Host = Short(row.Host, 253),
+                    ProcessPath = Short(row.ProcessPath, 512),
+                    Route = Short(row.Route, 256),
+                    DestinationIp = Short(row.DestinationIp, 64)
+                };
+        }
+        return snapshot with
+        {
+            Version = Short(snapshot.Version, 64),
+            Connections = rows
+        };
+    }
+
     internal static async Task WriteConfiguration(Process process, ReadOnlyMemory<byte> configuration, CancellationToken token)
     {
         try
@@ -187,7 +220,7 @@ internal static class BrokerHost
         Task Start(BrokerPlan plan, CancellationToken token);
         Task Stop();
         BrokerState LocalState(bool includeCredentials = false);
-        Task<BrokerState> State(CancellationToken token, bool includeCredentials = false);
+        Task<BrokerState> State(CancellationToken token, bool includeCredentials = false, bool totalsOnly = false);
         Task CloseConnection(string id, CancellationToken token);
         CoreTrafficSnapshot? Traffic(string? previousSession, long? afterSequence);
     }
@@ -326,7 +359,7 @@ internal static class BrokerHost
             };
         }
 
-        public async Task<BrokerState> State(CancellationToken token, bool includeCredentials = false)
+        public async Task<BrokerState> State(CancellationToken token, bool includeCredentials = false, bool totalsOnly = false)
         {
             CoreSnapshot? boundedSnapshot = null;
             string controlError = "";
@@ -334,21 +367,7 @@ internal static class BrokerHost
             {
                 try
                 {
-                    var snapshot = await control.Snapshot(token);
-                    traffic?.State.RecordTotals(snapshot);
-                    // Bound reply size independently of the engine's HTTP response limit.
-                    boundedSnapshot = snapshot with
-                    {
-                        Version = Short(snapshot.Version, 64),
-                        Connections = snapshot.Connections.Take(CoreControl.MaximumConnections).Select(c => c with
-                        {
-                            Id = Guid.Parse(c.Id).ToString("D"),
-                            Host = Short(c.Host, 253),
-                            ProcessPath = Short(c.ProcessPath, 512),
-                            Route = Short(c.Route, 256),
-                            DestinationIp = Short(c.DestinationIp, 64)
-                        }).ToArray()
-                    };
+                    boundedSnapshot = await RefreshSnapshot(control, traffic?.State, totalsOnly, token);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                 catch (Exception e) when (e is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException or InvalidDataException or InvalidOperationException or FormatException)
@@ -417,6 +436,15 @@ internal static class BrokerHost
         }
 
         public async ValueTask DisposeAsync() => await Stop();
+    }
+
+    // Totals remain authoritative even when no UI consumer needs individual connections.
+    // A missing snapshot distinguishes an omitted collection from an observed empty list.
+    internal static async Task<CoreSnapshot?> RefreshSnapshot(CoreControl control, CoreTrafficState? traffic, bool totalsOnly, CancellationToken token)
+    {
+        var snapshot = await control.Snapshot(token, totalsOnly);
+        traffic?.RecordTotals(snapshot);
+        return totalsOnly ? null : BoundSnapshot(snapshot);
     }
 
     // Both streams share a bounded ring; an unterminated line cannot grow without limit.

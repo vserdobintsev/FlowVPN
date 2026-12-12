@@ -143,6 +143,14 @@ internal sealed partial class FluentWindow
             case "vpn_traffic":
                 if (!int.TryParse(Arg("minutes"), out int minutes) || minutes is not (1 or 5 or 15))
                     return """{"status":"invalid_range"}""";
+                if (engine.WindowHidden && engine.ActiveProfileId == profile!.Id)
+                {
+                    var sessionToken = engine.SessionToken;
+                    await engine.RefreshTrafficAsync(token);
+                    token.ThrowIfCancellationRequested();
+                    if (sessionToken.IsCancellationRequested || !AgentToolContextCurrent(account, binding))
+                        return """{"status":"unavailable"}""";
+                }
                 var traffic = engine.Traffic;
                 if (engine.ActiveProfileId != profile!.Id || traffic == null)
                 {

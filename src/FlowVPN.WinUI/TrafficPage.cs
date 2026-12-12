@@ -230,6 +230,7 @@ internal sealed partial class FluentWindow
 
     void UpdateTrafficPage()
     {
+        UpdateConnectionDemand();
         if (!TrafficVisible)
         {
             trafficTimer.Stop();

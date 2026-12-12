@@ -9,6 +9,65 @@ namespace FlowVPN;
 
 internal static class BrokerChecks
 {
+    internal static void CheckBoundedReply(Action<bool, string> check)
+    {
+        byte[] payload = """{"uploadTotal":9007199254740993,"downloadTotal":9223372036854775807,"connections":[{"id":"abcdef01-1234-5678-9abc-def012345678","metadata":{"host":"sample.example"}}]}"""u8.ToArray();
+        var totals = CoreControl.ParseSnapshot(payload, "test", totalsOnly: true);
+        check(totals is { Uploaded: 9007199254740993, Downloaded: long.MaxValue, Connections.Count: 0, TotalConnectionCount: null } &&
+            CoreControl.ParseSnapshot(payload, "test").Connections.Count == 1,
+            "Totals-only parsing preserves exact 64-bit counters and never fabricates an empty observed list");
+        foreach (string text in new[] { """{"uploadTotal":-1,"downloadTotal":0}""", """{"uploadTotal":1}""",
+            """{"uploadTotal":1,"downloadTotal":2,"connections":{}}""" })
+        {
+            bool invalid = false;
+            try
+            {
+                CoreControl.ParseSnapshot(Encoding.UTF8.GetBytes(text), "test", totalsOnly: true);
+            }
+            catch (InvalidDataException) { invalid = true; }
+            check(invalid, "A totals poll enforces the API counter and top-level connections schema");
+        }
+        var row = new CoreConnection("abcdef01-1234-5678-9abc-def012345678", "example.org", "app.exe", "direct", 1, 2);
+        foreach (int count in new[] { 0, 1, CoreControl.MaximumConnections, 2000 })
+        {
+            var connections = Enumerable.Repeat(row, count).ToArray();
+            var state = new CoreSnapshot(new string('v', 70), 10, 20, connections, DateTimeOffset.UtcNow, count);
+            var reply = BrokerHost.BoundSnapshot(state);
+            if (count != 0)
+                connections[0] = row with
+                {
+                    Host = "changed.example"
+                };
+            check(reply.Version.Length == 64 && reply.TotalConnectionCount == count &&
+                reply.Connections.Count == Math.Min(count, CoreControl.MaximumConnections) &&
+                reply.Connections.All(item => ReferenceEquals(item, row)),
+                $"The broker bounds {count} rows, owns the reply container and reuses canonical immutable records");
+        }
+        var oversized = row with
+        {
+            Id = row.Id.ToUpperInvariant(),
+            Host = new string('h', 254),
+            ProcessPath = new string('p', 513),
+            Route = new string('r', 257),
+            DestinationIp = new string('d', 65)
+        };
+        CoreSnapshot Bound(CoreConnection entry) => BrokerHost.BoundSnapshot(new("test", 10, 20, [entry], DateTimeOffset.UtcNow));
+        var fixedRow = Bound(oversized).Connections.Single();
+        check(fixedRow.Id == row.Id && fixedRow.Host.Length == 253 && fixedRow.ProcessPath.Length == 512 &&
+            fixedRow.Route.Length == 256 && fixedRow.DestinationIp.Length == 64 && oversized.Host.Length == 254,
+            "The broker repairs noncanonical IDs and overlong fields without changing the source");
+        bool rejected = false;
+        try
+        {
+            Bound(row with
+            {
+                Id = "invalid"
+            });
+        }
+        catch (InvalidDataException) { rejected = true; }
+        check(rejected, "Invalid connection IDs cannot reach the broker reply");
+    }
+
     public static async Task Run()
     {
         var passed = new List<string>();
@@ -18,6 +77,7 @@ internal static class BrokerChecks
                 throw new InvalidOperationException(label);
             passed.Add(label);
         }
+        CheckBoundedReply(Check);
         Check(AppContext.TryGetSwitch("System.StartupHookProvider.IsSupported", out bool hooks) && !hooks,
             "Runtime disables environment-supplied managed startup hooks before the entry point");
         void Reject(Action action, string label)
@@ -78,6 +138,11 @@ internal static class BrokerChecks
                     Check(config["log"]!["output"] == null && config["route"]!["rule_set"]!.AsArray().All(r => r!["type"]!.ToString() == "inline" && r["path"] == null),
                         $"Broker {kind}/{mode}/base={enabled} has no privileged log or rule file paths");
                     await CheckStdin(config);
+                    if (enabled && mode == "include")
+                    {
+                        await CoreCli.Check(BrokerConfig.BuildForSerialization(plan, link, 15876, api, access));
+                        Check(true, $"Offline validation accepts compact inline {kind} rules via asynchronous stdin");
+                    }
                     Check(true, $"Broker {kind}/{mode}/base={enabled} passes pinned sing-box check over stdin without TUN");
                     if (kind == "Outline")
                     {

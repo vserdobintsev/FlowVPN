@@ -134,7 +134,9 @@ internal static class CoreTrafficChecks
         clock.Advance(TimeSpan.FromSeconds(1));
         state.Record(new(1, 2));
         Check(state.Snapshot().SampledAt == beforeClockChange.AddSeconds(1), "Wall-clock changes cannot reorder traffic timestamps within a core session");
-        ReplayChecks(Check);
+        foreach (int batch in new[] { 1, 2, 4, 119, 120 })
+            ReplayChecks(Check, batch);
+        await CheckPollSignal(Check);
         LogTailChecks(Check);
 
         var metadata = CoreControl.ParseSnapshot("{\"uploadTotal\":1,\"downloadTotal\":2,\"connections\":[{\"id\":\"" + Guid.NewGuid() + "\",\"metadata\":{\"destinationIP\":\"127.0.0.1\"}}]}", "test");
@@ -199,7 +201,24 @@ internal static class CoreTrafficChecks
         }, Store.JsonOptions));
     }
 
-    static void ReplayChecks(Action<bool, string> check)
+    static async Task CheckPollSignal(Action<bool, string> check)
+    {
+        var poll = new TrafficPollSignal();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        var waiting = poll.WaitAsync(true, timeout.Token);
+        var first = poll.Request();
+        check(ReferenceEquals(first, poll.Request()), "Concurrent observer requests share one poll");
+        await waiting;
+        var reading = poll.BeginRead()!;
+        var next = poll.Request();
+        reading.SetResult();
+        check(first.IsCompletedSuccessfully && !next.IsCompleted, "A request during an in-flight poll gets the next snapshot");
+        await poll.WaitAsync(true, timeout.Token);
+        poll.Stop();
+        check(next.IsCompletedSuccessfully && poll.Request().IsCompleted, "Closing a session releases observers");
+    }
+
+    static void ReplayChecks(Action<bool, string> check, int batch)
     {
         var clock = new ManualClock();
         var state = new CoreTrafficState(clock);
@@ -223,13 +242,13 @@ internal static class CoreTrafficChecks
         for (int i = 1; i <= 900; i++)
         {
             Record(i == 25 ? 100_000 : 100);
-            if (i % 25 != 0)
+            if (i % batch == 0)
                 Poll();
         }
         Poll();
         var points = timeline.Copy();
         check(points.Length == 900 && points.All(p => p.Available) && points[24].Uploaded == 100_000,
-            "Delayed polls replay all 900 samples, including a peak between polls");
+            $"Polling every {batch} samples replays all 900 points including the peak");
         check(state.Snapshot(session, sequence).Frames is { Length: 0 }, "A repeated cursor returns no duplicate frames");
         Record(321);
         timeline.Publish(null, "profile", CancellationToken.None);

@@ -16,6 +16,19 @@ internal static class BrokerRestartChecks
         await CheckClientOrdering(check);
         await WithActiveSession(async (pipe, session, worker, token) =>
         {
+            using var client = new BrokerClient(pipe);
+            var hidden = await client.State(token, includeConnections: false, totalsOnly: true);
+            var totals = await client.State(token, includeConnections: true, totalsOnly: true);
+            var full = await client.State(token, includeConnections: true);
+            check(hidden is { Running: true, Snapshot: null, Logs.Length: 0 } &&
+                totals is { Running: true, Snapshot: null, ProxyPassword: "", Logs: ["totals fixture"] } &&
+                full is { Running: true, Snapshot: not null, ProxyPassword: "" },
+                "Tray heartbeat, totals and full status remain distinct over a single broker session");
+            await client.Stop(token);
+            await worker.WaitAsync(token);
+        });
+        await WithActiveSession(async (pipe, session, worker, token) =>
+        {
             // A real domain-base update can be much larger than an ordinary control frame.
             var domains = Enumerable.Range(0, 6000).Select(i => $"example-{i}.test").ToArray();
             for (int generation = 2; generation <= 3; generation++)
@@ -363,7 +376,15 @@ internal static class BrokerRestartChecks
             ProcessId = Running ? Starts : 0,
             ProxyPassword = Running && includeCredentials ? $"credential-{Starts}" : ""
         };
-        public Task<BrokerState> State(CancellationToken token, bool includeCredentials = false) => Task.FromResult(LocalState(includeCredentials));
+        public Task<BrokerState> State(CancellationToken token, bool includeCredentials = false, bool totalsOnly = false)
+        {
+            var state = LocalState(includeCredentials);
+            if (Running && totalsOnly)
+                state.Logs = ["totals fixture"];
+            else if (Running)
+                state.Snapshot = new("fixture", 100, 200, [], DateTimeOffset.UtcNow);
+            return Task.FromResult(state);
+        }
         public Task CloseConnection(string id, CancellationToken token) => throw new NotSupportedException();
         public CoreTrafficSnapshot? Traffic(string? previousSession, long? afterSequence) => throw new NotSupportedException();
         public ValueTask DisposeAsync()

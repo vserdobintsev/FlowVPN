@@ -180,10 +180,10 @@ internal sealed class BrokerClient : IDisposable
         finally { requests.Release(); }
     }
 
-    public Task<BrokerState> State(CancellationToken token, bool includeConnections) =>
+    public Task<BrokerState> State(CancellationToken token, bool includeConnections, bool totalsOnly = false) =>
         Exchange(new()
         {
-            Command = includeConnections ? "status" : "heartbeat"
+            Command = !includeConnections ? "heartbeat" : totalsOnly ? "totals" : "status"
         }, token);
     public async Task<CoreTrafficSnapshot> Traffic(CancellationToken token, string? previousSession = null, long afterSequence = 0) =>
         (await ExchangeReply(new()

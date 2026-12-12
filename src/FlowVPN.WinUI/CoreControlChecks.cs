@@ -120,6 +120,13 @@ internal static class CoreControlChecks
                     await Task.Delay(100, timeout.Token);
             } while (snapshot.Connections.Count == 0);
             Check(snapshot.Connections.Count == 1, "API reports a real loopback-only proxied connection");
+            var withoutRows = await BrokerHost.RefreshSnapshot(api, monitor.State, totalsOnly: true, timeout.Token);
+            var counters = monitor.State.Snapshot();
+            Check(withoutRows == null && counters.HasTotals && counters.UploadedTotal >= snapshot.Uploaded && counters.DownloadedTotal >= snapshot.Downloaded,
+                "A totals-only poll records authoritative counters without returning the active connection");
+            var withRows = await BrokerHost.RefreshSnapshot(api, monitor.State, totalsOnly: false, timeout.Token);
+            Check(withRows?.Connections.Single().Id == snapshot.Connections[0].Id,
+                "A new detail consumer can immediately retrieve the existing connection after a totals-only poll");
             while (monitor.State.Snapshot() is not { HasSample: true, UploadedPerSecond: > 0, DownloadedPerSecond: > 0 })
                 await Task.Delay(50, timeout.Token);
             Check(true, "Traffic stream counts both directions of a real direct-outbound loopback connection");
@@ -138,7 +145,10 @@ internal static class CoreControlChecks
             catch (HttpRequestException) { interrupted = true; }
             catch (OperationCanceledException) { interrupted = true; }
             Check(interrupted && snapshot.Connections.Count == 0, "DELETE closes the selected real connection and updates the snapshot");
-            monitor.State.RecordTotals(snapshot);
+            await BrokerHost.RefreshSnapshot(api, monitor.State, totalsOnly: true, timeout.Token);
+            var closedTotals = monitor.State.Snapshot();
+            Check(closedTotals.UploadedTotal == snapshot.Uploaded && closedTotals.DownloadedTotal == snapshot.Downloaded,
+                "A totals-only refresh retains exact API counters after the connection has closed");
             Check(monitor.State.Snapshot() is { HasTotals: true, UploadedTotal: > 0, DownloadedTotal: > 0 }, "Authoritative session totals retain transferred bytes after the connection closes");
             bool rejected = false;
             try

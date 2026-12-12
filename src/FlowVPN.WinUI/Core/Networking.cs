@@ -254,6 +254,10 @@ public sealed class VpnEngine : IDisposable
     {
         get; private set;
     }
+    internal string? RunningCoreVersion
+    {
+        get; private set;
+    }
     public CoreTrafficSnapshot? Traffic => Timeline.Latest;
     public string ControlError { get; private set; } = "";
     public VpnHealth Health { get; private set; } = VpnHealth.Stopped;
@@ -286,7 +290,29 @@ public sealed class VpnEngine : IDisposable
     public event Action? Changed;
     public event Action? TrafficChanged;
     readonly SemaphoreSlim refreshState = new(0, 1);
+    TrafficPollSignal? trafficPoll;
     volatile bool windowHidden;
+    volatile bool connectionDetailsNeeded;
+    internal bool ConnectionDetailsNeeded
+    {
+        get => connectionDetailsNeeded;
+        set
+        {
+            if (connectionDetailsNeeded == value)
+                return;
+            connectionDetailsNeeded = value;
+            if (value && !WindowHidden && Running)
+                RequestStateRefresh();
+        }
+    }
+
+    // Visibility and view changes are serialized on the window dispatcher.
+    void RequestStateRefresh()
+    {
+        if (refreshState.CurrentCount == 0)
+            refreshState.Release();
+    }
+
     internal bool WindowHidden
     {
         get => windowHidden;
@@ -294,8 +320,11 @@ public sealed class VpnEngine : IDisposable
         {
             bool restored = windowHidden && !value;
             windowHidden = value;
-            if (restored && Running && refreshState.CurrentCount == 0)
-                refreshState.Release();
+            if (restored && Running)
+            {
+                RequestStateRefresh();
+                _ = trafficPoll?.Request();
+            }
         }
     }
     BrokerClient? broker;
@@ -574,6 +603,7 @@ public sealed class VpnEngine : IDisposable
     {
         running = state.Running;
         Snapshot = state.Snapshot;
+        RunningCoreVersion = state.Running ? state.Snapshot?.Version ?? RunningCoreVersion : null;
         ControlError = state.ControlError;
     }
 
@@ -611,13 +641,13 @@ public sealed class VpnEngine : IDisposable
             while (!token.IsCancellationRequested && ReferenceEquals(broker, current))
             {
                 await refreshState.WaitAsync(TimeSpan.FromSeconds(4), token);
-                bool includeConnections = !WindowHidden;
-                var state = await current.State(token, includeConnections);
+                bool visible = !WindowHidden;
+                var state = await current.State(token, includeConnections: visible, totalsOnly: !ConnectionDetailsNeeded);
                 if (token.IsCancellationRequested || !ReferenceEquals(broker, current))
                     return;
                 // Routine hidden heartbeats still drain logs. Disconnects and health
                 // transitions notify the tray through the normal lifetime paths.
-                await ApplyState(state, profileId, token, notify: includeConnections || !WindowHidden || !state.Running);
+                await ApplyState(state, profileId, token, notify: visible || !WindowHidden || !state.Running);
                 if (!state.Running)
                 {
                     await EndSession(current, token, "Соединение завершилось. Проверьте журнал.");
@@ -637,17 +667,24 @@ public sealed class VpnEngine : IDisposable
         }
     }
 
+    internal Task RefreshTrafficAsync(CancellationToken token) =>
+        trafficPoll?.Request().WaitAsync(token) ?? Task.CompletedTask;
+
     async Task WatchTraffic(BrokerClient current, string profileId, CancellationToken token)
     {
+        var poll = trafficPoll = new TrafficPollSignal();
         string? sessionId = null;
         long sequence = 0;
         try
         {
             while (!token.IsCancellationRequested && ReferenceEquals(broker, current))
             {
+                var refresh = poll.BeginRead();
                 try
                 {
                     var sample = await current.Traffic(token, sessionId, sequence).ConfigureAwait(false);
+                    if (token.IsCancellationRequested || !ReferenceEquals(broker, current))
+                        return;
                     PublishTraffic(sample, profileId, token);
                     sessionId = sample.SessionId;
                     sequence = sample.Sequence;
@@ -662,10 +699,16 @@ public sealed class VpnEngine : IDisposable
                     if (current.IsClosed)
                         return;
                 }
-                await Task.Delay(TimeSpan.FromSeconds(1), token).ConfigureAwait(false);
+                finally { refresh?.TrySetResult(); }
+                await poll.WaitAsync(WindowHidden, token).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally
+        {
+            Interlocked.CompareExchange(ref trafficPoll, null, poll);
+            poll.Stop();
+        }
     }
 
     internal static bool FailSession(CancellationTokenSource? active, CancellationToken observed, string status, ref string? failure)
@@ -832,6 +875,7 @@ public sealed class VpnEngine : IDisposable
         Proxy = null;
         ProxyPort = 0;
         Snapshot = null;
+        RunningCoreVersion = null;
         Timeline.Clear();
         TrafficChanged?.Invoke();
         Health = VpnHealth.Stopped;
@@ -861,6 +905,7 @@ public sealed class VpnEngine : IDisposable
         running = false;
         Proxy = null;
         Snapshot = null;
+        RunningCoreVersion = null;
         Timeline.Clear();
     }
 

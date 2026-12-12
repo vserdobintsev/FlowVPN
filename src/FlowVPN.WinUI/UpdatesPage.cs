@@ -57,7 +57,7 @@ internal sealed partial class FluentWindow
             return;
         bool busy = checkingUpdate || stagingUpdate, configured = Channel?.FeedUrl.Length > 0;
         C<TextBlock>("InstalledAppVersion").Text = updateIdentity.Version + (UpdateProtocol.IsPackaged ? " · MSIX" : " · переносимая сборка");
-        C<TextBlock>("InstalledCoreVersion").Text = engine.Snapshot?.Version is { Length: > 0 } runningVersion && engine.Running
+        C<TextBlock>("InstalledCoreVersion").Text = engine.RunningCoreVersion is { Length: > 0 } runningVersion && engine.Running
             ? runningVersion + " · запущен" : bundledCoreVersion + " · в комплекте";
         C<TextBlock>("UpdateStatus").Text = updateStatus;
         var lastCheck = C<TextBlock>("LastUpdateCheck");
