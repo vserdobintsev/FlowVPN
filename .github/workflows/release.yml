@@ -44,6 +44,9 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $commit -notmatch '\A[0-9a-f]{40}\z') { throw 'Version tag was not found' }
           git merge-base --is-ancestor $commit $env:TRUSTED_COMMIT
           if ($LASTEXITCODE -ne 0) { throw 'Release tag must be part of the reviewed main history' }
+          # Validation runs trusted scripts and enforces the runtime approved on main.
+          git diff --quiet $commit $env:TRUSTED_COMMIT -- tools/dotnet-runtime.lock.json
+          if ($LASTEXITCODE -ne 0) { throw 'Tagged .NET runtime lock differs from protected main. Review and align the pins before building.' }
           "commit=$commit" >> $env:GITHUB_OUTPUT
           "version=$($env:RELEASE_TAG.Substring(1))" >> $env:GITHUB_OUTPUT
           "pin=$((Get-FileHash -LiteralPath ./src/FlowVPN.WinUI/Assets/FlowVPN.cer -Algorithm SHA256).Hash)" >> $env:GITHUB_OUTPUT
