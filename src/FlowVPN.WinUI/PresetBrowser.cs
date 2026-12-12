@@ -17,12 +17,11 @@ internal sealed class PresetBrowser(IReadOnlyList<CatalogApp> presets)
     public List<CatalogApp> Visible(string query)
     {
         if (query.Trim().Length > 0)
-            return presets.Where(p => PresetHierarchy.Matches(p, query.Trim(), presets)).ToList();
+            return [.. presets.Where(p => PresetHierarchy.Matches(p, query.Trim(), presets))];
         var children = PresetHierarchy.Children(ParentId, presets);
         if (Parent == null)
-            children = children.Where(p => !PresetHierarchy.HasChildren(p, presets) || p.Rules.Count > 0 || PresetHierarchy.Children(p.PresetId, presets).Any(c => c.Rules.Count > 0))
-            .OrderByDescending(p => PresetHierarchy.HasChildren(p, presets)).ToList();
-        return (Parent == null ? [] : new[] { Parent }).Concat(children).ToList();
+            children = [.. children.Where(p => !PresetHierarchy.HasChildren(p, presets) || p.Rules.Count > 0 || PresetHierarchy.Children(p.PresetId, presets).Any(c => c.Rules.Count > 0)).OrderByDescending(p => PresetHierarchy.HasChildren(p, presets))];
+        return [.. (Parent == null ? [] : new[] { Parent }), .. children];
     }
     public bool IsNavigation(CatalogApp app, string query) => PresetHierarchy.HasChildren(app, presets) && (app.PresetId != ParentId || query.Trim().Length > 0);
 }

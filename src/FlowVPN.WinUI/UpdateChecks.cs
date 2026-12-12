@@ -7,6 +7,34 @@ namespace FlowVPN;
 
 internal static class UpdateChecks
 {
+    sealed class StalledBody(byte[] firstHalf) : MemoryStream(firstHalf)
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
+        {
+            if (Position == Length)
+                await Task.Delay(Timeout.Infinite, token);
+            return await base.ReadAsync(buffer, token);
+        }
+    }
+
+    sealed class InterruptedPackage(byte[] bytes) : HttpMessageHandler
+    {
+        public List<long?> Offsets { get; } = [];
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var offset = request.Headers.Range?.Ranges.Single().From;
+            Offsets.Add(offset);
+            if (offset is null)
+            {
+                var stalled = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StalledBody(bytes[..(bytes.Length / 2)])) };
+                stalled.Content.Headers.ContentLength = bytes.Length;
+                return Task.FromResult(stalled);
+            }
+            var remaining = new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = new ByteArrayContent(bytes[(int)offset.Value..]) };
+            remaining.Content.Headers.ContentRange = new(offset.Value, bytes.Length - 1, bytes.Length);
+            return Task.FromResult(remaining);
+        }
+    }
     sealed class SizedResponseHandler(int bodySize, int declaredSize) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -152,6 +180,21 @@ internal static class UpdateChecks
                 "Reusing a verified MSIX clears abandoned package staging files and preserves unrelated files");
         }
         finally { File.Delete(cached); File.Delete(abandoned); File.Delete(unrelated); }
+        using (var interrupted = new InterruptedPackage(package))
+        using (var client = new HttpClient(interrupted) { Timeout = TimeSpan.FromMilliseconds(250) })
+        using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+        {
+            try
+            {
+                string result = await UpdateTransport.Download(client, release, null, timeout.Token);
+                Check(interrupted.Offsets.SequenceEqual(new long?[] { null, package.Length / 2 }) &&
+                    (await File.ReadAllBytesAsync(result)).SequenceEqual(package),
+                    "A stalled MSIX body times out and resumes the verified package at the persisted byte offset");
+                Check(await UpdateTransport.Download(client, release, null, timeout.Token) == result && interrupted.Offsets.Count == 2,
+                    "The completed package is reusable without further network access");
+            }
+            finally { File.Delete(cached); }
+        }
         var changed = package.ToArray();
         changed[^1] ^= 1;
         Reject(() => Validate(changed, release), "Changed download rejected by SHA-256");
@@ -187,7 +230,10 @@ internal static class UpdateChecks
             using var redirect = new RedirectHandler(target);
             using var local = new HttpClient(redirect);
             bool rejected = false;
-            try { await BoundedHttp.DownloadRule(local, "https://raw.githubusercontent.com/runetfreedom/russia-blocked-geosite/main/data", 32, default, null, "Test"); }
+            try
+            {
+                await BoundedHttp.DownloadRule(local, "https://raw.githubusercontent.com/runetfreedom/russia-blocked-geosite/main/data", 32, default, null, "Test");
+            }
             catch (InvalidDataException) { rejected = true; }
             Check(rejected && redirect.Requests == 1, "Built-in rule downloads stop before requesting a redirected resource");
         }

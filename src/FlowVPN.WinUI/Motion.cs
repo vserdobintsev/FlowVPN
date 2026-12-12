@@ -27,7 +27,8 @@ internal sealed class Motion : IDisposable
     }
     void Changed(UISettings sender, UISettingsAnimationsEnabledChangedEventArgs args) => dispatcher.TryEnqueue(() =>
     {
-        if (Enabled) return;
+        if (Enabled)
+            return;
         StopAll();
         AnimationsDisabled?.Invoke();
     });
@@ -60,7 +61,8 @@ internal sealed class Motion : IDisposable
     public void RevealDetails(FrameworkElement target)
     {
         Stop(target);
-        if (!(TestEnabled ?? Enabled)) return;
+        if (!(TestEnabled ?? Enabled))
+            return;
         var storyboard = new Storyboard();
         var fade = new DoubleAnimation { From = .4, To = 1, Duration = TimeSpan.FromMilliseconds(100) };
         Storyboard.SetTarget(fade, target);

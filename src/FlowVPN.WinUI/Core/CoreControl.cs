@@ -41,7 +41,8 @@ public sealed class CoreControl : IDisposable
         Port = endpoint.Port;
         client = new HttpClient(new SocketsHttpHandler
         {
-            UseProxy = false, AllowAutoRedirect = false,
+            UseProxy = false,
+            AllowAutoRedirect = false,
             ConnectCallback = (context, token) =>
                 (peer ?? throw new IOException("Движок ещё не запущен.")).Connect(context.DnsEndPoint, Port, token)
         })
@@ -67,41 +68,63 @@ public sealed class CoreControl : IDisposable
             ["access_control_allow_private_network"] = false
         }
     };
-    public async Task<CoreSnapshot> Snapshot(CancellationToken token)
+    public Task<CoreSnapshot> Snapshot(CancellationToken token) => Snapshot(token, totalsOnly: false);
+    internal async Task<CoreSnapshot> Snapshot(CancellationToken token, bool totalsOnly)
     {
         if (version.Length == 0)
         {
-            var data = JsonNode.Parse(await client.GetStringAsync("version", token));
+            var data = JsonNode.Parse(await client.GetByteArrayAsync("version", token));
             version = data?["version"]?.GetValue<string>() ?? throw new InvalidDataException("Движок не сообщил версию API.");
         }
-        return ParseSnapshot(await client.GetStringAsync("connections", token), version);
+        return ParseSnapshot(await client.GetByteArrayAsync("connections", token), version, totalsOnly);
     }
     public static CoreSnapshot ParseSnapshot(string json, string version)
     {
         using var document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 32 });
-        var data = document.RootElement;
-        if (data.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Некорректный ответ API.");
+        return ParseSnapshot(document.RootElement, version);
+    }
+    internal static CoreSnapshot ParseSnapshot(ReadOnlyMemory<byte> json, string version, bool totalsOnly = false)
+    {
+        using var document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 32 });
+        return ParseSnapshot(document.RootElement, version, totalsOnly);
+    }
+    static CoreSnapshot ParseSnapshot(JsonElement data, string version, bool totalsOnly = false)
+    {
+        if (data.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Некорректный ответ API.");
         long uploaded = Counter(data, "uploadTotal", required: true), downloaded = Counter(data, "downloadTotal", required: true);
-        var connections = new List<CoreConnection>(MaximumConnections);
+        bool hasConnections = data.TryGetProperty("connections", out var items) && items.ValueKind != JsonValueKind.Null;
+        if (hasConnections && items.ValueKind != JsonValueKind.Array)
+            throw new InvalidDataException("Некорректный список соединений API.");
+        if (totalsOnly)
+            return new(version, uploaded, downloaded, [], DateTimeOffset.Now);
+        List<CoreConnection> connections = [];
         int total = 0;
-        if (data.TryGetProperty("connections", out var items) && items.ValueKind != JsonValueKind.Null)
+        if (hasConnections)
         {
-            if (items.ValueKind != JsonValueKind.Array) throw new InvalidDataException("Некорректный список соединений API.");
+            connections.EnsureCapacity(Math.Min(items.GetArrayLength(), MaximumConnections));
             foreach (var item in items.EnumerateArray())
             {
                 if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("id", out var value) ||
-                    value.ValueKind != JsonValueKind.String || !value.TryGetGuid(out var id)) continue;
+                    value.ValueKind != JsonValueKind.String || !value.TryGetGuid(out var id))
+                    continue;
                 total++;
-                if (connections.Count == MaximumConnections) continue;
+                if (connections.Count == MaximumConnections)
+                    continue;
                 item.TryGetProperty("metadata", out var metadata);
                 string route = "";
                 if (item.TryGetProperty("chains", out var chains) && chains.ValueKind == JsonValueKind.Array)
                 {
                     foreach (var chain in chains.EnumerateArray())
                     {
-                        if (chain.ValueKind != JsonValueKind.String) continue;
+                        if (chain.ValueKind != JsonValueKind.String)
+                            continue;
                         route += (route.Length == 0 ? "" : " → ") + Trim(chain.GetString() ?? "", 256);
-                        if (route.Length >= 256) { route = Trim(route, 256); break; }
+                        if (route.Length >= 256)
+                        {
+                            route = Trim(route, 256);
+                            break;
+                        }
                     }
                 }
                 connections.Add(new(id.ToString("D"), Text(metadata, "host", 253), Text(metadata, "processPath", 512), route,

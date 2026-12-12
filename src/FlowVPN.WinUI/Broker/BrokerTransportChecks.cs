@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
@@ -13,8 +14,10 @@ internal static class BrokerTransportChecks
 {
     public static async Task Run(Action<bool, string> check)
     {
+        await CheckUplink(check);
         var checkInfo = new ProcessStartInfo { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, StandardInputEncoding = new UTF8Encoding(false) };
-        foreach (string arg in new[] { "check", "-c", "stdin" }) checkInfo.ArgumentList.Add(arg);
+        foreach (string arg in new[] { "check", "-c", "stdin" })
+            checkInfo.ArgumentList.Add(arg);
         using (var checkedCore = CoreIntegrity.Start(checkInfo))
         using (var job = new CoreJob(checkedCore.Process))
         using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25)))
@@ -36,6 +39,20 @@ internal static class BrokerTransportChecks
             check(result.Command == request.Command && result.ConnectionId == request.ConnectionId,
                 "Broker frames round-trip across fragmented pipe reads");
         }
+        using (var large = new MemoryStream())
+        {
+            var plan = new BrokerPlan { Domains = Enumerable.Range(0, 16_384).Select(i => $"domain-{i}.example").ToArray() };
+            var request = new BrokerRequest { Command = "start", Plan = plan };
+            byte[] expected = JsonSerializer.SerializeToUtf8Bytes(request);
+            check(await Rejected(() => BrokerWire.WriteAsync(large, request, token, expected.Length - 1)) && large.Length == 0,
+                "An oversized segmented plan leaves no partial header");
+            await BrokerWire.WriteAsync(large, request, token, expected.Length);
+            check(large.Length == expected.Length + 4 && large.GetBuffer().AsSpan(4, expected.Length).SequenceEqual(expected),
+                "Segmented plans preserve exact UTF-8 bytes at the frame limit");
+            large.Position = 0;
+            check((await BrokerWire.ReadAsync<BrokerRequest>(large, token)).Plan!.Domains.SequenceEqual(plan.Domains),
+                "A plan spanning several chunks round trips in order");
+        }
         foreach (int length in new[] { -1, 0, BrokerWire.MaxFrameBytes + 1, int.MaxValue })
         {
             using var frame = Frame("", length);
@@ -45,6 +62,9 @@ internal static class BrokerTransportChecks
         foreach (var example in new[]
         {
             ("{\"Command\":\"status\",\"Command\":\"stop\"}", "duplicate command"),
+            ("""{"Command":"status","\u0043ommand":"stop"}""", "escaped duplicate command"),
+            ("""{"Command":"start","Plan":null,"Plan":null}""", "duplicate null plan"),
+            ("""{"Command":"start","Plan":{"Domains":[],"Domains":["test.invalid"]}}""", "duplicate plan array"),
             ("{\"Command\":\"start\",\"Plan\":{\"Kind\":\"Outline\",\"Kind\":\"OpenVPN\"}}", "nested duplicate field"),
             ("{\"Command\":\"status\",\"FileName\":\"cmd.exe\"}", "unknown command field"),
             ("{\"Command\":\"start\",\"Plan\":{\"Executable\":\"cmd.exe\"}}", "unknown plan field"),
@@ -55,10 +75,23 @@ internal static class BrokerTransportChecks
             using var frame = Frame(example.Item1);
             check(await Rejected(() => BrokerWire.ReadAsync<BrokerRequest>(frame, token)), "Broker rejects " + example.Item2);
         }
+        using (var frame = Frame("""{"Nonce":"a","Nonce":"b"}"""))
+            check(await Rejected(() => BrokerWire.ReadAsync<BrokerHandshake>(frame, token)), "Broker rejects duplicate handshake fields");
+        foreach (var json in new[]
+        {
+            """{"Success":true,"Success":false}""",
+            """{"State":{"Snapshot":{"Uploaded":0,"Uploaded":1}}}""",
+            """{"State":{"AppliedUplink":{"Dns":"192.0.2.1","Dns":"192.0.2.2"}}}""",
+            """{"Traffic":{"SessionId":"test","Frames":[{"Sequence":0,"Sequence":1}]}}"""
+        })
+        {
+            using var frame = Frame(json);
+            check(await Rejected(() => BrokerWire.ReadAsync<BrokerReply>(frame, token)), "Broker rejects duplicate reply fields " + json);
+        }
         using (var frame = Frame("{", 100))
             check(await Rejected(() => BrokerWire.ReadAsync<BrokerRequest>(frame, token)), "Broker rejects a truncated payload");
         using (var frame = Frame(new string('[', 33) + "0" + new string(']', 33)))
-            check(await Rejected(() => BrokerWire.ReadAsync<BrokerRequest>(frame, token)), "Broker limits JSON nesting before deserialization");
+            check(await Rejected(() => BrokerWire.ReadAsync<BrokerRequest>(frame, token)), "Broker rejects excessive JSON nesting");
         using (var frame = Frame("{\"Command\":\"status\"}"))
             check(await Rejected(() => BrokerWire.ReadAsync<BrokerRequest>(frame, token, 4)), "Broker enforces the smaller control-frame limit");
         using (var frame = new MemoryStream())
@@ -89,6 +122,14 @@ internal static class BrokerTransportChecks
             Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "prepare-restart", Plan = new() }, true)) &&
             Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "prepare-restart", ConnectionId = Guid.NewGuid().ToString() }, true)),
             "Restart preparation requires an active tunnel and carries no plan or connection identifier");
+
+        BrokerHost.ValidateRequest(new BrokerRequest { Command = "totals" }, true);
+        check(Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "totals" }, false)) &&
+            Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "totals", Plan = new() }, true)) &&
+            Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "totals", ConnectionId = Guid.NewGuid().ToString() }, true)) &&
+            Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "totals", AfterSequence = 0 }, true)) &&
+            Rejected(() => BrokerHost.ValidateRequest(new BrokerRequest { Command = "totals", TrafficSession = Guid.NewGuid().ToString("N") }, true)),
+            "A totals poll requires a running session and cannot carry a plan, connection ID or traffic cursor");
 
         var logs = new BrokerHost.LogBuffer();
         using (var reader = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(new string('x', 65536)))))
@@ -142,6 +183,39 @@ internal static class BrokerTransportChecks
         await BrokerRestartChecks.Run(check);
     }
 
+    static async Task CheckUplink(Action<bool, string> check)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = timeout.Token;
+        var applied = new Uplink("Wi-Fi", "192.0.2.53") { AdapterId = "adapter-a" };
+        using var frame = new MemoryStream();
+        await BrokerWire.WriteAsync(frame, new BrokerReply { Success = true, State = new() { AppliedUplink = applied } }, token);
+        frame.Position = 0;
+        var received = (await BrokerWire.ReadAsync<BrokerReply>(frame, token)).State?.AppliedUplink;
+        check(received is { IsValid: true } && received == applied, "Startup preserves the applied adapter and DNS across IPC");
+        check(applied != (applied with
+        {
+            AdapterId = "adapter-b"
+        }) && applied != (applied with
+        {
+            Name = "Ethernet"
+        }),
+            "Adapter replacement and renaming invalidate a pinned network");
+        int attempts = 0;
+        var changed = applied with
+        {
+            Dns = "198.51.100.53"
+        };
+        var samples = await Task.WhenAll(
+            VpnEngine.ObserveUplink(applied, () => changed, token),
+            VpnEngine.ObserveUplink(applied, () => ++attempts == 1 ? changed : applied, token),
+            VpnEngine.ObserveUplink(applied, () => throw new NetworkInformationException(), token));
+        check(samples[0] == changed && VpnConnectivity.Assess(true, samples[0] == applied, true) == VpnHealth.NetworkChanged,
+            "A persistent DNS change on the same adapter requests reconnection even if a probe would succeed");
+        check(attempts == 2 && samples[1] == applied && samples[2] == null,
+            "A second observation distinguishes a transient DNS change from a missing uplink");
+    }
+
     static async Task CheckPortHandoff(Action<bool, string> check, CancellationToken token)
     {
         // Only our two ordinary loopback reservations are opened. Startup outcomes are injected.
@@ -169,7 +243,10 @@ internal static class BrokerTransportChecks
 
         sequence.Clear();
         var conflict = new CorePortConflictException();
-        try { await BrokerPortHandoff.Start((_, _) => { sequence.Add("start"); throw conflict; }, Stop, token); }
+        try
+        {
+            await BrokerPortHandoff.Start((_, _) => { sequence.Add("start"); throw conflict; }, Stop, token);
+        }
         catch (CorePortConflictException error) when (ReferenceEquals(error, conflict)) { sequence.Add("failed"); }
         check(sequence.SequenceEqual(["start", "stop", "start", "stop", "start", "stop", "failed"]),
             "Three unsuccessful handoffs close all attempts and report the last startup error");
@@ -177,7 +254,10 @@ internal static class BrokerTransportChecks
         foreach (Exception failure in new Exception[] { new InvalidDataException(), new UnauthorizedAccessException(), new IOException(), new TimeoutException() })
         {
             sequence.Clear();
-            try { await BrokerPortHandoff.Start((_, _) => { sequence.Add("start"); throw failure; }, Stop, token); }
+            try
+            {
+                await BrokerPortHandoff.Start((_, _) => { sequence.Add("start"); throw failure; }, Stop, token);
+            }
             catch (Exception error) when (ReferenceEquals(error, failure)) { sequence.Add("failed"); }
             check(sequence.SequenceEqual(["start", "failed"]), "The handoff preserves " + failure.GetType().Name + " without a retry");
         }
@@ -228,12 +308,20 @@ internal static class BrokerTransportChecks
     }
     static bool Rejected(Action action)
     {
-        try { action(); return false; }
+        try
+        {
+            action();
+            return false;
+        }
         catch (Exception e) when (e is ArgumentException or InvalidDataException or InvalidOperationException or Win32Exception) { return true; }
     }
     static async Task<bool> Rejected(Func<Task> action)
     {
-        try { await action(); return false; }
+        try
+        {
+            await action();
+            return false;
+        }
         catch (Exception e) when (e is IOException or InvalidDataException or JsonException or ArgumentException) { return true; }
     }
     sealed class FragmentedStream(byte[] data) : MemoryStream(data)

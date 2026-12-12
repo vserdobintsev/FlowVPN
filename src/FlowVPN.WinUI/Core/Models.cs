@@ -15,9 +15,13 @@ public sealed class VpnSource
     public string Kind { get; set; } = "OpenVPN";
     public string DynamicKey { get; set; } = "";
     public string ConnectionJson { get; set; } = "{}";
-    public ModuleTransportDescriptor? Transport { get; set; }
+    public ModuleTransportDescriptor? Transport
+    {
+        get; set;
+    }
     public string Origin { get; set; } = "";
     public string Fingerprint { get; set; } = "";
+    internal VpnSource Copy() => (VpnSource)MemberwiseClone();
     public override string ToString() => $"{Name}  ·  {Kind}";
 }
 public sealed class AppRule
@@ -47,17 +51,42 @@ public sealed class VpnProfile
     public int IconColor { get; set; } = -1;
     public List<AppRule> Apps { get; set; } = [];
     public List<string> Domains { get; set; } = [];
+
+    internal VpnProfile CopyForConnection()
+    {
+        var copy = (VpnProfile)MemberwiseClone();
+        copy.Apps = Apps.ConvertAll(rule => rule.Copy());
+        copy.Domains = [.. Domains];
+        return copy;
+    }
+
     public override string ToString() => Name;
 }
-public enum AgentPermissionMode { Ask, Read, Full }
+public enum AgentPermissionMode
+{
+    Ask, Read, Full
+}
 
 public sealed class Settings
 {
-    public bool AgentEnabled { get; set; }
+    public bool AgentEnabled
+    {
+        get; set;
+    }
     public AgentPermissionMode AgentPermissions { get; set; } = AgentPermissionMode.Ask;
-    public bool? AgentPaneOpen { get; set; }
-    public bool AgentPaneCompact { get; set; }
-    public double? AgentPaneWidth { get; set; }
+    public bool ConfirmAgentHistoryTransfer { get; set; } = true;
+    public bool? AgentPaneOpen
+    {
+        get; set;
+    }
+    public bool AgentPaneCompact
+    {
+        get; set;
+    }
+    public double? AgentPaneWidth
+    {
+        get; set;
+    }
     public string AgentHostId { get; set; } = "";
     public UpdatePreferences Updates { get; set; } = new();
     public int Version { get; set; } = 1;
@@ -69,7 +98,10 @@ public sealed class Settings
     public bool StartInTray { get; set; } = true;
     public int Appearance { get; set; } = 0;
     public string SelectedProfileId { get; set; } = "";
-    public bool ProfileOnboardingCompleted { get; set; }
+    public bool ProfileOnboardingCompleted
+    {
+        get; set;
+    }
     public List<ApplicationSet> ApplicationSets { get; set; } = [];
     public List<VpnSource> Sources { get; set; } = [];
     public List<VpnProfile> Profiles { get; set; } = [];
@@ -125,7 +157,10 @@ public static class Store
         string previous = System.IO.Path.Combine(Data, "settings.dat");
         if (File.Exists(previous) && !File.Exists(SettingsPath))
         {
-            try { File.Move(previous, SettingsPath); }
+            try
+            {
+                File.Move(previous, SettingsPath);
+            }
             catch (IOException) when (File.Exists(SettingsPath)) { } // Concurrent initialization.
         }
         Directory.CreateDirectory(Rules);
@@ -144,7 +179,8 @@ public static class Store
                 ?? throw new InvalidDataException("Не удалось прочитать настройки.");
         }
         catch (FileNotFoundException) { }
-        if (!Enum.IsDefined(settings.BaseUpdateTiming)) settings.BaseUpdateTiming = BaseUpdateTiming.AfterConnection;
+        if (!Enum.IsDefined(settings.BaseUpdateTiming))
+            settings.BaseUpdateTiming = BaseUpdateTiming.AfterConnection;
         BaseDomainSelection.From(settings).ApplyTo(settings);
         return settings;
     }
@@ -154,7 +190,10 @@ public static class Store
     {
         var original = profile.Domains;
         profile.Domains = domains;
-        try { Save(settings); }
+        try
+        {
+            Save(settings);
+        }
         catch { profile.Domains = original; throw; }
     }
     public static void Atomic(string path, byte[] bytes)
@@ -167,7 +206,10 @@ public static class Store
                 stream.Write(bytes);
                 stream.Flush(true);
             }
-            try { File.Move(tmp, path, true); }
+            try
+            {
+                File.Move(tmp, path, true);
+            }
             catch (UnauthorizedAccessException) when (File.Exists(path))
             {
                 // MoveFileEx denies replacing an open destination even when its reader shares delete.
@@ -202,11 +244,10 @@ public static class Store
         try
         {
             using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            if (f.Length > 100000)
-                f.Seek(-100000, SeekOrigin.End);
-            using var r = new StreamReader(f);
-            return r.ReadToEnd().Split('\n').TakeLast(count).ToArray();
+            string text = LogTail.Read(f, count);
+            return text.Length == 0 ? [] : (text.EndsWith('\n') ? text[..^1] : text).Split('\n');
         }
-        catch { return []; }
+        catch (IOException) { return []; }
+        catch (UnauthorizedAccessException) { return []; }
     }
 }

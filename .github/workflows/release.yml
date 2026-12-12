@@ -44,6 +44,9 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $commit -notmatch '\A[0-9a-f]{40}\z') { throw 'Version tag was not found' }
           git merge-base --is-ancestor $commit $env:TRUSTED_COMMIT
           if ($LASTEXITCODE -ne 0) { throw 'Release tag must be part of the reviewed main history' }
+          # Validation runs trusted scripts and enforces the runtime approved on main.
+          git diff --quiet $commit $env:TRUSTED_COMMIT -- tools/dotnet-runtime.lock.json
+          if ($LASTEXITCODE -ne 0) { throw 'Tagged .NET runtime lock differs from protected main. Review and align the pins before building.' }
           "commit=$commit" >> $env:GITHUB_OUTPUT
           "version=$($env:RELEASE_TAG.Substring(1))" >> $env:GITHUB_OUTPUT
           "pin=$((Get-FileHash -LiteralPath ./src/FlowVPN.WinUI/Assets/FlowVPN.cer -Algorithm SHA256).Hash)" >> $env:GITHUB_OUTPUT
@@ -112,8 +115,9 @@ jobs:
   validate:
     needs: [prepare, build]
     runs-on: windows-2025
-    timeout-minutes: 10
+    timeout-minutes: 20
     outputs:
+      advisory_tree: ${{ steps.audit.outputs.tree }}
       sha256: ${{ steps.check.outputs.sha256 }}
       artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
@@ -126,6 +130,15 @@ jobs:
           artifact-ids: ${{ needs.build.outputs.artifact || '0' }}
           merge-multiple: true
           path: ${{ runner.temp }}/candidate
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          path: release-pins
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /src/FlowVPN.WinUI/engine.lock.json
+            /src/FlowVPN.WinUI/modules.lock.json
+          persist-credentials: false
       - name: Проверить неподписанный пакет средствами защищённой ветки
         id: check
         shell: pwsh
@@ -135,20 +148,46 @@ jobs:
           $files = @(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/candidate" -Force)
           if ($files.Count -ne 1 -or $files[0].Name -ne "FlowVPN-$env:RELEASE_VERSION-x64-unsigned.msix" -or $files[0].Attributes -band [IO.FileAttributes]::ReparsePoint -or $files[0].PSIsContainer) { throw 'Expected exactly one unsigned MSIX' }
           $package = $files[0].FullName
-          $result = ./src/FlowVPN.WinUI/Distribution/Test-Msix.ps1 -PackagePath $package -ExpectedMode Release -ExpectedVersion "$env:RELEASE_VERSION.0" -AllowUnsigned | ConvertFrom-Json
+          $result = ./src/FlowVPN.WinUI/Distribution/Test-Msix.ps1 -PackagePath $package -ExpectedMode Release -ExpectedVersion "$env:RELEASE_VERSION.0" -AllowUnsigned -CoreLock ./release-pins/src/FlowVPN.WinUI/engine.lock.json | ConvertFrom-Json
           if ($null -ne $result.CmsSignatureValid) { throw 'The candidate already has a signature' }
           $staging = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/validated"
           Copy-Item -LiteralPath $package -Destination "$staging/payload.msix"
           $digest = (Get-FileHash -LiteralPath "$staging/payload.msix" -Algorithm SHA256).Hash
           if ($digest -ne $result.SHA256) { throw 'Package changed after verification' }
           "sha256=$digest" >> $env:GITHUB_OUTPUT
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: golang/vulndb
+          ref: master
+          sparse-checkout: data/osv
+          path: go-advisories
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: modules/outline-transport/go.mod
+          cache: false
+      - name: Проверить Go-бинарники выпуска
+        id: audit
+        shell: pwsh
+        env:
+          GOBIN: ${{ runner.temp }}/audit-tools
+          GOTOOLCHAIN: local
+        run: |
+          $ErrorActionPreference = 'Stop'
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          if ($LASTEXITCODE) { throw 'Could not install pinned vulnerability scanner' }
+          $pins = './release-pins/src/FlowVPN.WinUI'
+          ./tools/Test-ReleaseGoBinaries.ps1 -PackagePath "$env:RUNNER_TEMP/validated/payload.msix" -CoreLock "$pins/engine.lock.json" -ModuleLock "$pins/modules.lock.json" -AdvisoryDirectory ./go-advisories/data/osv -Govulncheck "$env:GOBIN/govulncheck.exe"
+          $tree = git -C go-advisories rev-parse HEAD:data/osv
+          if ($LASTEXITCODE -or $tree -cnotmatch '\A[0-9a-f]{40}\z') { throw 'Invalid OSV snapshot' }
+          "tree=$tree" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         with:
           name: validated-msix-${{ github.run_attempt }}
           path: ${{ runner.temp }}/validated/payload.msix
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 35
 
   sign:
     needs: [prepare, validate]
@@ -166,6 +205,17 @@ jobs:
           artifact-ids: ${{ needs.validate.outputs.artifact || '0' }}
           merge-multiple: true
           path: ${{ runner.temp }}/validated
+      - name: Проверить актуальность бюллетеней после согласования
+        shell: pwsh
+        env:
+          VERIFIED_TREE: ${{ needs.validate.outputs.advisory_tree }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $data = Invoke-RestMethod 'https://api.github.com/repos/golang/vulndb/contents/data?ref=master'
+          $osv = @($data | Where-Object { $_.type -ceq 'dir' -and $_.name -ceq 'osv' })
+          if ($env:VERIFIED_TREE -cnotmatch '\A[0-9a-f]{40}\z' -or $osv.Count -ne 1 -or $osv[0].sha -cne $env:VERIFIED_TREE) {
+            throw 'Go advisories changed while approval was pending. Rerun validation before signing.'
+          }
       - name: Подписать проверенные байты в изолированном раннере
         id: sign
         shell: pwsh
@@ -229,6 +279,13 @@ jobs:
           artifact-ids: ${{ needs.sign.outputs.artifact || '0' }}
           merge-multiple: true
           path: ${{ runner.temp }}/signed
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          path: release-pins
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /src/FlowVPN.WinUI/engine.lock.json
+          persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
@@ -253,7 +310,7 @@ jobs:
             if (!$signTool) { throw 'Windows SDK SignTool is missing' }
             & $signTool.FullName verify /pa /all /v $package
             if ($LASTEXITCODE -ne 0) { throw 'Windows package signature verification failed' }
-            ./src/FlowVPN.WinUI/Distribution/New-GitHubReleaseFeed.ps1 -PackagePath $package -Repository $env:GITHUB_REPOSITORY -Tag $env:RELEASE_TAG -ExpectedPublisher $cert.Subject -PublicCertificate $publicPath -OutputDirectory $release
+            ./src/FlowVPN.WinUI/Distribution/New-GitHubReleaseFeed.ps1 -PackagePath $package -Repository $env:GITHUB_REPOSITORY -Tag $env:RELEASE_TAG -ExpectedPublisher $cert.Subject -PublicCertificate $publicPath -OutputDirectory $release -CoreLock ./release-pins/src/FlowVPN.WinUI/engine.lock.json
           } finally {
             if (!$alreadyTrusted -and (Test-Path -LiteralPath $trustedPath)) { Remove-Item -LiteralPath $trustedPath -Force }
             $cert.Dispose()

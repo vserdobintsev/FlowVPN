@@ -16,14 +16,18 @@ internal sealed partial class FluentWindow
         var checks = new List<string>();
         void Check(bool condition, string name)
         {
-            if (!condition) throw new InvalidOperationException("Profile source selection: " + name);
+            if (!condition)
+                throw new InvalidOperationException("Profile source selection: " + name);
             checks.Add(name);
         }
         var first = new VpnSource { Id = Guid.NewGuid().ToString("N"), Name = "Проверка выбора · OpenVPN", Kind = "OpenVPN", ConnectionJson = "{}" };
         var second = new VpnSource { Id = Guid.NewGuid().ToString("N"), Name = "Проверка выбора · Outline", Kind = "Outline", ConnectionJson = "{}" };
         var transaction = new VpnProfile { SourceId = first.Id };
         bool failed = false;
-        try { CommitProfileSource(transaction, second.Id, () => throw new IOException("Synthetic save failure")); }
+        try
+        {
+            CommitProfileSource(transaction, second.Id, () => throw new IOException("Synthetic save failure"));
+        }
         catch (IOException) { failed = true; }
         Check(failed && transaction.SourceId == first.Id, "A failed save restores the previous source");
         int writes = 0;

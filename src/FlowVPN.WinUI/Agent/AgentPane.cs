@@ -42,7 +42,10 @@ internal sealed partial class FluentWindow
     CancellationTokenSource? agentRun;
     string agentStatus = "";
 
-    T AgentView<T>(string name) where T : FrameworkElement => (T)agentPane!.FindName(name);
+    Grid? chatBody;
+    T AgentView<T>(string name) where T : FrameworkElement =>
+        (T)(agentPane!.FindName(name) ?? chatBody?.FindName(name) ??
+            throw new InvalidOperationException($"Элемент чата {name} не загружен."));
 
     void HookAgent()
     {
@@ -53,7 +56,11 @@ internal sealed partial class FluentWindow
         root.ColumnDefinitions.Add(agentColumn);
         root.KeyDown += (_, args) =>
         {
-            if (args.Key == Windows.System.VirtualKey.Escape && CancelAgentPaneResize()) { args.Handled = true; return; }
+            if (args.Key == Windows.System.VirtualKey.Escape && CancelAgentPaneResize())
+            {
+                args.Handled = true;
+                return;
+            }
             if (args.Key == Windows.System.VirtualKey.Escape && !dialogOpen && agentLibraryOpen && agentPane?.Visibility == Visibility.Visible)
             {
                 args.Handled = true;
@@ -82,12 +89,15 @@ internal sealed partial class FluentWindow
             FinishAgentPaneTransition();
             ResetAgentOverviewMotion();
         }
-        if (!windowClosed && settings.AgentEnabled && (args.DidPresenterChange || args.DidSizeChange)) Responsive();
+        if (!windowClosed && settings.AgentEnabled && (args.DidPresenterChange || args.DidSizeChange))
+            Responsive();
     }
 
     void AgentSettingsChanged()
     {
-        if (!agentInitialized || windowClosed) return;
+        if (!agentInitialized || windowClosed)
+            return;
+        UpdateConnectionDemand();
         if (agentEnabledChecked != settings.AgentEnabled)
         {
             agentEnabledChecked = settings.AgentEnabled;
@@ -102,6 +112,7 @@ internal sealed partial class FluentWindow
             else
             {
                 FinishAgentPaneTransition();
+                agentConnections.Clear();
                 activeAgentDialog?.Hide();
                 FinishAgentPaneInteraction();
                 agentPaneResizeThumb = null;
@@ -111,8 +122,17 @@ internal sealed partial class FluentWindow
                 ClearAgentConversation();
                 agentAccount = null;
                 agentModel = null;
-                if (agentPane != null) { root.Children.Remove(agentPane); agentPane = null; }
-                if (agentScrim != null) { root.Children.Remove(agentScrim); agentScrim = null; }
+                if (agentPane != null)
+                {
+                    root.Children.Remove(agentPane);
+                    agentPane = null;
+                    chatBody = null;
+                }
+                if (agentScrim != null)
+                {
+                    root.Children.Remove(agentScrim);
+                    agentScrim = null;
+                }
                 agentReturnFocus = null;
                 agentLibraryOpen = false;
                 conversationNavigationKey = null;
@@ -123,10 +143,31 @@ internal sealed partial class FluentWindow
 
     void AgentAccountChanged(string id)
     {
+        agentConnections.Clear();
         void Update()
         {
+            if (!settings.AgentEnabled || windowClosed)
+                return;
+            var current = AgentAccounts.List(true).FirstOrDefault(a => a.Id == id);
+            if (agentAccount?.Id == id && agentAccount.SameDestination(current))
+            {
+                // A tabless editor adopts its model on the first keystroke. Refresh only an inherited choice.
+                if (currentConversation == null && agentSelectionFromDefault && agentAccount.ModelId != current!.ModelId &&
+                    !agentContextNeedsReview && EmptyAgentEditor())
+                {
+                    ApplyDefaultAgentSelection();
+                    RenderAgentControls();
+                    RefreshAgentConversationNavigation();
+                    return;
+                }
+                agentAccount = current;
+                if (current!.SameDestination(contextAccount))
+                    contextAccount = current;
+                SaveCurrentConversation();
+                RenderAgentControls();
+                return;
+            }
             CancelAgentConversationMetadata(id);
-            if (!settings.AgentEnabled || windowClosed) return;
             if ((conversationViewLoaded || currentConversation == null) && EmptyAgentEditor() && !agentContextNeedsReview &&
                 (agentAccount == null || agentSelectionFromDefault || agentAccount.Id == id))
             {
@@ -136,28 +177,43 @@ internal sealed partial class FluentWindow
                 RefreshAgentConversationNavigation();
                 return;
             }
-            if (contextAccount?.Id == id) agentContextNeedsReview = true;
-            if (agentAccount?.Id != id) return;
+            if (contextAccount?.Id == id)
+                agentContextNeedsReview = true;
+            if (agentAccount?.Id != id)
+                return;
             agentRun?.Cancel();
             agentPaused = true;
             agentStatus = "Подключение изменено. Выберите подключение, чтобы продолжить.";
-            agentAccount = null;
-            agentModel = null;
+            bool retainModel = current != null && agentAccount.ProviderId == current.ProviderId && agentAccount.BaseUrl == current.BaseUrl;
+            agentAccount = retainModel ? current : null;
+            if (!retainModel)
+                agentModel = null;
+            if (retainModel && agentQueue.Count == 0 && agentRun == null)
+            {
+                agentPaused = false;
+                agentStatus = "";
+            }
             agentSelectionFromDefault = false;
             SaveCurrentConversation();
             RenderAgentControls();
         }
-        if (DispatcherQueue.HasThreadAccess) Update();
-        else DispatcherQueue.TryEnqueue(Update);
+        if (DispatcherQueue.HasThreadAccess)
+            Update();
+        else
+            DispatcherQueue.TryEnqueue(Update);
     }
 
     async void ScheduleAgentCatalog()
     {
-        if (agentModuleLifetime == null || windowClosed || catalogChecking || DateTimeOffset.UtcNow < nextAgentCatalog || Entry.Preview || Entry.ReleaseUiTest) return;
+        if (agentModuleLifetime == null || windowClosed || catalogChecking || DateTimeOffset.UtcNow < nextAgentCatalog || Entry.Preview || Entry.ReleaseUiTest)
+            return;
         catalogChecking = true;
         var token = agentModuleLifetime.Token;
         nextAgentCatalog = DateTimeOffset.UtcNow.AddHours(1);
-        try { await Task.Run(() => AgentModels.RefreshAsync(token), token); }
+        try
+        {
+            await Task.Run(() => AgentModels.RefreshAsync(token), token);
+        }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error) { ReportBackgroundError("agent-catalog", error); }
         finally { catalogChecking = false; }
@@ -169,13 +225,16 @@ internal sealed partial class FluentWindow
 
     Task SetAgentPane(bool open)
     {
-        if (windowClosed || !settings.AgentEnabled) return Task.CompletedTask;
+        if (windowClosed || !settings.AgentEnabled)
+            return Task.CompletedTask;
         bool wasOpen = AgentWantsExpanded;
         if (wasOpen == open)
         {
-            if (agentTransition != null) return agentTransition.Done.Task;
+            if (agentTransition != null)
+                return agentTransition.Done.Task;
             Responsive();
-            if (open) FocusAgentEditor();
+            if (open)
+                FocusAgentEditor();
             return Task.CompletedTask;
         }
 
@@ -183,7 +242,10 @@ internal sealed partial class FluentWindow
         bool previousCompact = settings.AgentPaneCompact;
         settings.AgentPaneOpen = open;
         settings.AgentPaneCompact = false;
-        try { Store.Save(settings); }
+        try
+        {
+            Store.Save(settings);
+        }
         catch { settings.AgentPaneOpen = previous; settings.AgentPaneCompact = previousCompact; throw; }
 
         if (!open)
@@ -192,22 +254,26 @@ internal sealed partial class FluentWindow
             activeAgentDialog?.Hide();
             DismissAgentPermission();
         }
-        else if (agentTransition == null) RememberAgentFocus();
+        else if (agentTransition == null)
+            RememberAgentFocus();
 
         if (agentTransition is { } running)
         {
             running.AimAt(open);
-            if (open) FocusAgentEditor();
+            if (open)
+                FocusAgentEditor();
             return running.Done.Task;
         }
-        if (CanAnimateAgentPane()) return StartAgentPaneTransition(open);
+        if (CanAnimateAgentPane())
+            return StartAgentPaneTransition(open);
         SettleAgentPane();
         return Task.CompletedTask;
     }
 
     void FocusAgentEditor()
     {
-        if (agentLibraryOpen || inTray || agentPane == null || !AppWindow.IsVisible) return;
+        if (agentLibraryOpen || inTray || agentPane == null || !AppWindow.IsVisible)
+            return;
         AgentView<TextBox>("Input").Focus(FocusState.Programmatic);
         ScrollToActiveChatTab();
     }
@@ -215,17 +281,21 @@ internal sealed partial class FluentWindow
     void SettleAgentPane(bool focusEditor = true, bool restoreFocus = true)
     {
         agentLayoutExpanded = null;
-        if (windowClosed || !settings.AgentEnabled) return;
-        if (!AgentWantsExpanded) agentLibraryOpen = false;
+        if (windowClosed || !settings.AgentEnabled)
+            return;
+        if (!AgentWantsExpanded)
+            agentLibraryOpen = false;
         Responsive();
         if (inTray || !AppWindow.IsVisible)
         {
-            if (!AgentWantsExpanded) agentReturnFocus = null;
+            if (!AgentWantsExpanded)
+                agentReturnFocus = null;
             return;
         }
         if (AgentWantsExpanded)
         {
-            if (focusEditor) FocusAgentEditor();
+            if (focusEditor)
+                FocusAgentEditor();
         }
         else
         {
@@ -240,22 +310,27 @@ internal sealed partial class FluentWindow
 
     bool FocusInsideAgentPane()
     {
-        if (root.XamlRoot == null || agentPane == null) return false;
+        if (root.XamlRoot == null || agentPane == null)
+            return false;
         for (var item = FocusManager.GetFocusedElement(root.XamlRoot) as DependencyObject; item != null; item = VisualTreeHelper.GetParent(item))
-            if (ReferenceEquals(item, agentPane)) return true;
+            if (ReferenceEquals(item, agentPane))
+                return true;
         return false;
     }
 
     bool RememberAgentFocus()
     {
-        if (root.XamlRoot == null || FocusInsideAgentPane()) return false;
-        if (FocusManager.GetFocusedElement(root.XamlRoot) is Control control) agentReturnFocus = new(control);
+        if (root.XamlRoot == null || FocusInsideAgentPane())
+            return false;
+        if (FocusManager.GetFocusedElement(root.XamlRoot) is Control control)
+            agentReturnFocus = new(control);
         return true;
     }
 
     double LayoutAgentPane()
     {
-        if (!agentInitialized) return 0;
+        if (!agentInitialized)
+            return 0;
         // Use the viewport, never the measured card, so resizing in either direction gives the same layout.
         double overviewWidth = Math.Clamp(root.ActualWidth - OverviewWorkspaceWidth, 0, MaxAgentOverviewColumn);
         bool hasOverviewSpace = root.ActualWidth >= MinAgentOverviewWindow;
@@ -268,14 +343,18 @@ internal sealed partial class FluentWindow
         agentToggle.Visibility = settings.AgentEnabled && !hasOverviewSpace ? Visibility.Visible : Visibility.Collapsed;
         if (agentToggle.Visibility == Visibility.Visible)
             SetAgentPaneCommand(agentToggle, expanded ? "\uE76B" : "\uE8BD", expanded ? "Скрыть панель чата" : "Открыть чат с агентом");
-        if (open && agentPane == null) LoadAgentPane();
+        if (open && agentPane == null)
+            LoadAgentPane();
+        if (expanded && agentPane != null)
+            EnsureAgentChatBody();
         var bounds = AgentPaneBounds(root.ActualWidth);
         bool dock = open && bounds.Dock;
         double width = overview ? overviewWidth : expanded ? EffectiveAgentPaneWidth() : 0;
         double reserved = overview
             ? Math.Max(overviewWidth, root.ActualWidth - MaxSidebarWidth - WorkspaceContentWidth)
             : dock ? width : 0;
-        if (Math.Abs(agentColumn.Width.Value - reserved) > .5) agentColumn.Width = new GridLength(reserved);
+        if (Math.Abs(agentColumn.Width.Value - reserved) > .5)
+            agentColumn.Width = new GridLength(reserved);
         if (agentPane == null || agentScrim == null)
         {
             UpdateAgentOverviewMotion(expanded, overview);
@@ -293,9 +372,11 @@ internal sealed partial class FluentWindow
             agentPane.Width = agentCompact ? Math.Max(0, width - AgentOverviewMargin) : width;
             UpdateAgentPaneResize(bounds.Min, bounds.Max, width);
             agentPane.TabFocusNavigation = overlay ? KeyboardNavigationMode.Cycle : KeyboardNavigationMode.Local;
-            if (!agentCompact && !agentLibraryOpen) LoadAgentConversations();
+            if (!agentCompact && !agentLibraryOpen && !conversationViewLoaded && conversationLoader == null)
+                _ = AgentUi(LoadAgentConversations);
             ArrangeAgentWorkspace(hasOverviewSpace);
-            if (focusOverview && !measuringAgentOverview && !inTray && !dialogOpen) AgentView<Button>("ExpandOverview").Focus(FocusState.Programmatic);
+            if (focusOverview && !measuringAgentOverview && !inTray && !dialogOpen)
+                AgentView<Button>("ExpandOverview").Focus(FocusState.Programmatic);
             if (enteringOverlay && !inTray && !dialogOpen && RememberAgentFocus())
             {
                 Control focus = agentLibraryOpen ? AgentView<TextBox>("FindChat") : AgentView<TextBox>("Input");
@@ -305,15 +386,19 @@ internal sealed partial class FluentWindow
         else
         {
             DismissAgentPermission();
-            if (focusToggle && !measuringAgentOverview && !inTray && !dialogOpen) agentToggle.Focus(FocusState.Programmatic);
+            if (focusToggle && !measuringAgentOverview && !inTray && !dialogOpen)
+                agentToggle.Focus(FocusState.Programmatic);
         }
+        if (!measuringAgentOverview)
+            updateAgentStreamVisibility?.Invoke();
         UpdateAgentOverviewMotion(expanded, overview);
         return reserved;
     }
 
     void ArrangeAgentShortcut(double space, double contentInset)
     {
-        if (!agentInitialized || space == lastShortcutSpace) return;
+        if (!agentInitialized || space == lastShortcutSpace)
+            return;
         lastShortcutSpace = space;
         var icon = (FontIcon)agentToggle.Content;
         if (space <= 0)
@@ -349,7 +434,8 @@ internal sealed partial class FluentWindow
 
     void AlignAgentShortcutHeight()
     {
-        if (lastShortcutSpace <= 0) return;
+        if (lastShortcutSpace <= 0)
+            return;
         double headerCentre = C<Grid>("MainArea").Padding.Top + agentShortcutHeader.ActualHeight / 2;
         double railCentre = AgentOverviewMargin + AgentRailInset + AgentRailButtonHeight / 2;
         agentShortcutOffset.Y = (railCentre - headerCentre) * lastShortcutSpace / MinAgentOverviewColumn;
@@ -376,12 +462,39 @@ internal sealed partial class FluentWindow
         Grid.SetRowSpan(agentPane, 2);
         root.Children.Add(agentPane);
         HookAgentPaneResize();
+        HookAgentWorkspace();
+        // Prepare only the controls on intent. Opening the archive still requires a click.
+        agentPane.PointerEntered += (_, _) => PrepareAgentEditor();
+        agentPane.GotFocus += (_, _) => PrepareAgentEditor();
+#if FLOWVPN_AGENT_DEV
+        if (Entry.AgentLab)
+            SelectAgentLabAccount();
+#endif
+        StartConversationIndex();
+    }
+
+    void PrepareAgentEditor()
+    {
+        if (agentCompact && chatBody == null && !windowClosed && !engine.WindowHidden)
+            EnsureAgentChatBody();
+    }
+
+    void EnsureAgentChatBody()
+    {
+        if (chatBody != null || agentPane == null)
+            return;
+        var container = AgentView<Grid>("ChatWorkspace");
+        chatBody = (Grid)((DataTemplate)container.Resources["ChatBodyTemplate"]).LoadContent();
+        container.Children.Add(chatBody);
         BindAgentButton("Model", ChooseAgentModel);
         BindAgentButton("Attach", PickAgentAttachment);
         void Starter(string name, string prompt) => BindAgentButton(name, () =>
         {
+            if (!CanDispatchChat)
+                return Task.CompletedTask;
             var input = AgentView<TextBox>("Input");
-            if (string.IsNullOrWhiteSpace(input.Text)) input.Text = prompt;
+            if (string.IsNullOrWhiteSpace(input.Text))
+                input.Text = prompt;
             input.Focus(FocusState.Programmatic);
             input.SelectionStart = input.Text.Length;
             return Task.CompletedTask;
@@ -391,16 +504,14 @@ internal sealed partial class FluentWindow
         BindAgentButton("Enqueue", SubmitAgentMessage);
         BindAgentButton("Send", () =>
         {
-            if (agentRun == null) return SubmitAgentMessage();
+            if (agentRun == null)
+                return SubmitAgentMessage();
             agentPaused = true;
             agentRun.Cancel();
             return Task.CompletedTask;
         });
-        HookAgentWorkspace();
+        HookAgentTabs();
         HookAgentPermissions();
-        EnsureConversationIndex();
-        if (currentConversation == null) ApplyDefaultAgentSelection();
-        if (!agentCompact && !agentLibraryOpen) LoadAgentConversations();
         RefreshAgentConversationNavigation();
         AgentView<HyperlinkButton>("Plan").NavigateUri = new Uri("https://chatgpt.com/settings/usage");
         var composer = AgentView<TextBox>("Input");
@@ -413,7 +524,8 @@ internal sealed partial class FluentWindow
         // A multiline TextBox consumes Enter during KeyDown. Intercept it before the native edit.
         composer.PreviewKeyDown += (_, args) =>
         {
-            if (args.Key != Windows.System.VirtualKey.Enter) return;
+            if (args.Key != Windows.System.VirtualKey.Enter)
+                return;
             bool shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Shift)
                 .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
             if (HandleAgentComposerEnter(shift, composingText, args.KeyStatus.WasKeyDown))
@@ -421,14 +533,17 @@ internal sealed partial class FluentWindow
         };
         RenderAgentControls();
 #if FLOWVPN_AGENT_DEV
-        if (Entry.AgentLab) InstallAgentLab();
+        if (Entry.AgentLab)
+            InstallAgentLab();
 #endif
     }
 
     bool HandleAgentComposerEnter(bool shift, bool composing, bool repeated)
     {
-        if (shift || composing) return false;
-        if (!repeated) _ = AgentUi(SubmitAgentMessage);
+        if (shift || composing)
+            return false;
+        if (!repeated)
+            _ = AgentUi(SubmitAgentMessage);
         return true;
     }
 
@@ -446,7 +561,10 @@ internal sealed partial class FluentWindow
 
     async Task AgentUi(Func<Task> action)
     {
-        try { await action(); }
+        try
+        {
+            await action();
+        }
         catch (OperationCanceledException) { }
         catch (Exception e)
         {
@@ -462,7 +580,8 @@ internal sealed partial class FluentWindow
 
     CancellationToken AgentRouteToken(string? vpnProfileId)
     {
-        if (string.IsNullOrEmpty(vpnProfileId)) return CancellationToken.None;
+        if (string.IsNullOrEmpty(vpnProfileId))
+            return CancellationToken.None;
         if (!engine.Running || engine.ActiveProfileId != vpnProfileId || engine.Proxy == null || engine.SessionToken.IsCancellationRequested)
         {
             var profile = settings.Profiles.FirstOrDefault(p => p.Id == vpnProfileId);
@@ -474,26 +593,38 @@ internal sealed partial class FluentWindow
         return engine.SessionToken;
     }
 
-    // Each handler belongs to one operation and one authenticated loopback proxy generation.
-    HttpClient CreateAgentHttpClient(string? vpnProfileId)
+    readonly AgentConnectionPool agentConnections = new();
+
+    HttpClient CreateAgentHttpClient(string? vpnProfileId, AgentAccount? owner = null)
     {
-        AgentRouteToken(vpnProfileId).ThrowIfCancellationRequested();
+        var route = AgentRouteToken(vpnProfileId);
+        route.ThrowIfCancellationRequested();
 #if FLOWVPN_AGENT_DEV
-        if (Entry.ReleaseUiTest && agentTestTransport != null) return new HttpClient(agentTestTransport, disposeHandler: false);
-        if (Entry.AgentLab) return new HttpClient(agentLabTransport.Value, disposeHandler: false);
+        if (Entry.ReleaseUiTest && agentTestTransport != null)
+            return new HttpClient(agentTestTransport, disposeHandler: false);
+        if (Entry.AgentLab)
+            return new HttpClient(agentLabTransport.Value, disposeHandler: false);
 #endif
+        if (owner != null && owner.VpnProfileId == vpnProfileId && owner.Enabled && owner.CredentialRevision.Length > 0)
+            return agentConnections.Rent(owner, route, () => CreateAgentHandler(vpnProfileId));
+        return new HttpClient(CreateAgentHandler(vpnProfileId)) { Timeout = TimeSpan.FromMinutes(5) };
+    }
+
+    SocketsHttpHandler CreateAgentHandler(string? vpnProfileId)
+    {
         var handler = string.IsNullOrEmpty(vpnProfileId)
             ? new SocketsHttpHandler { AllowAutoRedirect = false }
             : engine.Proxy?.CreateAgentHandler() ?? throw new AgentRouteUnavailableException("VPN отключён.");
         handler.UseCookies = false;
         handler.ConnectTimeout = TimeSpan.FromSeconds(15);
         handler.MaxResponseHeadersLength = 32;
-        return new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(5) };
+        return handler;
     }
 
     async Task<string> AgentBearer(AgentAccount account, HttpClient http, CancellationToken token)
     {
-        if (AgentAccounts.GetAccount(account.Id) != account) throw new InvalidOperationException("Подключение изменено.");
+        if (!account.SameDestination(AgentAccounts.GetAccount(account.Id)))
+            throw new InvalidOperationException("Подключение изменено.");
         if (account.ProviderId != "chatgpt")
         {
             AgentAccounts.ApplyEnvironmentHeaders(account, http);
@@ -502,7 +633,7 @@ internal sealed partial class FluentWindow
         await agentRefreshGate.WaitAsync(token);
         try
         {
-            string saved = AgentAccounts.GetOAuthCredential(account.Id) ?? throw new InvalidOperationException("Войдите через ChatGPT.");
+            string saved = AgentAccounts.GetOAuthCredential(account);
             var session = ChatGptSession.Parse(saved);
             if (session.ExpiresAt < DateTimeOffset.UtcNow.AddMinutes(2))
             {
@@ -510,8 +641,10 @@ internal sealed partial class FluentWindow
                 AgentAccounts.SetOAuthCredential(account.Id, session.Serialize(), saved);
             }
             token.ThrowIfCancellationRequested();
-            if (AgentAccounts.GetAccount(account.Id) != account) throw new InvalidOperationException("Подключение изменено.");
-            if (!session.CanUsePlan) throw new InvalidOperationException("Разрешите использование плана в настройках подключения ChatGPT.");
+            if (!account.SameDestination(AgentAccounts.GetAccount(account.Id)))
+                throw new InvalidOperationException("Подключение изменено.");
+            if (!session.CanUsePlan)
+                throw new InvalidOperationException("Разрешите использование плана в настройках подключения ChatGPT.");
             return session.AccessToken;
         }
         finally { agentRefreshGate.Release(); }
@@ -519,6 +652,7 @@ internal sealed partial class FluentWindow
 
     void DisposeAgent()
     {
+        agentConnections.Clear();
         FinishAgentPaneTransition();
         ResetAgentOverviewMotion();
         activeAgentDialog?.Hide();

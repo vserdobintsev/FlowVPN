@@ -10,10 +10,12 @@ internal static class ProcessCatalogChecks
         if (current!.Length < 512)
         {
             long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 0; i < 16; i++) GC.KeepAlive(Native.ProcessPath(Environment.ProcessId));
+            for (int i = 0; i < 16; i++)
+                GC.KeepAlive(Native.ProcessPath(Environment.ProcessId));
             long typical = GC.GetAllocatedBytesForCurrentThread() - before;
             before = GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 0; i < 16; i++) GC.KeepAlive(Native.ProcessPath(Environment.ProcessId, 32768));
+            for (int i = 0; i < 16; i++)
+                GC.KeepAlive(Native.ProcessPath(Environment.ProcessId, 32768));
             long largest = GC.GetAllocatedBytesForCurrentThread() - before;
             check(typical < largest / 8, $"Process paths below 512 characters avoid maximum-size buffers ({typical} vs {largest} bytes per 16 lookups)");
         }
@@ -27,7 +29,7 @@ internal static class ProcessCatalogChecks
         addon.GroupId = "preset:addon";
         List<DetectedPreset> catalog = [new(new() { Id = "player", Name = "Player" }, [new(main, main.Path + @"\player.exe"), new(tools, tools.Path), new(shared, shared.Path, false)]),
             new(new() { Id = "addon", Name = "Addon", ParentId = "player" }, [new(addon, addon.Path + @"\addon.exe")])];
-        ProcessSnapshot P(int id, string path, string name, bool window = false) => new(id, path, name, "Example company", "1.2", window ? "Document title" : "", window);
+        static ProcessSnapshot P(int id, string path, string name, bool window = false) => new(id, path, name, "Example company", "1.2", window ? "Document title" : "", window);
         var processes = new[] { P(1, main.Path + @"\player.exe", "Player", true), P(2, main.Path + @"\player.exe", "Player"),
             P(3, tools.Path, "Engine"), P(4, addon.Path + @"\addon.exe", "Addon"), P(5, @"E:\Unrelated\player.exe", "Player"),
             P(6, @"C:\Windows\System32\system.exe", "System"), P(7, @"C:\WindowsCopy\app.exe", "Other"),

@@ -7,7 +7,13 @@ using System.Text.Json.Nodes;
 
 namespace FlowVPN;
 
-public record Uplink(string Name, string Dns);
+public record Uplink(string Name, string Dns)
+{
+    public string AdapterId { get; init; } = "";
+    internal bool IsValid => !string.IsNullOrWhiteSpace(Name) && Name.Length <= 256 &&
+        !string.IsNullOrWhiteSpace(AdapterId) && AdapterId.Length <= 256 &&
+        IPAddress.TryParse(Dns, out var address) && address.AddressFamily == AddressFamily.InterNetwork;
+}
 public static class ConfigBuilder
 {
     internal const string TunnelInterfaceName = "FlowVPN";
@@ -15,7 +21,8 @@ public static class ConfigBuilder
     {
         foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())
         {
-            if (adapter.OperationalStatus != OperationalStatus.Up) continue;
+            if (adapter.OperationalStatus != OperationalStatus.Up)
+                continue;
             bool usesOurInterface = adapter.Name.Equals(TunnelInterfaceName, StringComparison.OrdinalIgnoreCase);
             bool activeVpn = System.Text.RegularExpressions.Regex.IsMatch(adapter.Name + " " + adapter.Description,
                 "TAP|DCO|OpenVPN|Outline|WireGuard", System.Text.RegularExpressions.RegexOptions.IgnoreCase) &&
@@ -27,14 +34,22 @@ public static class ConfigBuilder
     }
     public static Uplink Detect()
     {
-        var all = NetworkInterface.GetAllNetworkInterfaces().Where(n => n.OperationalStatus == OperationalStatus.Up && (n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 || n.NetworkInterfaceType == NetworkInterfaceType.Ethernet)).Where(n => !System.Text.RegularExpressions.Regex.IsMatch(n.Name + " " + n.Description, "TAP|TUN|DCO|VPN|Virtual|Hyper-V|VMware|WireGuard|Outline", System.Text.RegularExpressions.RegexOptions.IgnoreCase)).ToList();
-        foreach (var n in all.OrderBy(n => n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ? 0 : 1))
+        // Windows orders GetAdaptersAddresses by route metric. Preserve that order
+        // among eligible physical uplinks, including when Ethernet and Wi-Fi are both up.
+        foreach (var n in NetworkInterface.GetAllNetworkInterfaces())
         {
+            if (n.OperationalStatus != OperationalStatus.Up ||
+                n.NetworkInterfaceType is not (NetworkInterfaceType.Wireless80211 or NetworkInterfaceType.Ethernet) ||
+                System.Text.RegularExpressions.Regex.IsMatch(n.Name + " " + n.Description, "TAP|TUN|DCO|VPN|Virtual|Hyper-V|VMware|WireGuard|Outline", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                continue;
             var ip = n.GetIPProperties();
             if (!ip.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any)))
                 continue;
             string dns = ip.DnsAddresses.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork)?.ToString() ?? "1.1.1.1";
-            return new(n.Name, dns);
+            return new(n.Name, dns)
+            {
+                AdapterId = n.Id
+            };
         }
         throw new Exception("Не найдено физическое подключение с IPv4-шлюзом. Подключите Wi-Fi или Ethernet.");
     }
@@ -57,9 +72,12 @@ public static class CoreCli
     {
         var info = new ProcessStartInfo
         {
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = configuration != null,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = configuration != null,
             StandardInputEncoding = configuration == null ? null : new System.Text.UTF8Encoding(false),
-            RedirectStandardOutput = true, RedirectStandardError = true
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
         };
         info.ArgumentList.Add("--disable-color");
         foreach (var a in args)
@@ -86,9 +104,13 @@ public static class CoreCli
         {
             // Cancellation owns the child until it exits. In particular, the caller may
             // delete decompile fixtures only after this task has completed.
-            if (!process.HasExited) process.Kill();
+            if (!process.HasExited)
+                process.Kill();
             await process.WaitForExitAsync().ConfigureAwait(false);
-            try { await Task.WhenAll(stdout, stderr).ConfigureAwait(false); }
+            try
+            {
+                await Task.WhenAll(stdout, stderr).ConfigureAwait(false);
+            }
             catch (IOException) { }
             if (error is OperationCanceledException && !token.IsCancellationRequested)
                 throw new TimeoutException("sing-box не завершил операцию за 25 секунд.", error);
@@ -161,18 +183,22 @@ public static class RuleRepository
     public static async Task<bool> Update(HttpClient client, CancellationToken cancellationToken = default, IProgress<TransferProgress>? progress = null)
     {
         await UpdateGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try { return await UpdateCore(client, cancellationToken, progress).ConfigureAwait(false); }
+        try
+        {
+            return await UpdateCore(client, cancellationToken, progress).ConfigureAwait(false);
+        }
         finally { UpdateGate.Release(); }
     }
 
     internal static async Task<bool> UpdateCore(HttpClient client, CancellationToken cancellationToken, IProgress<TransferProgress>? progress,
         int decodedLimit = GeoIpRules.MaxDecodedBytes)
     {
+        GeoIpPublication.Recover(cancellationToken);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(TimeSpan.FromSeconds(45));
+        deadline.CancelAfter(TimeSpan.FromMinutes(15));
         var token = deadline.Token;
         if (!client.DefaultRequestHeaders.UserAgent.Any())
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("FlowVPN/1.4");
+            client.DefaultRequestHeaders.UserAgent.ParseAdd(BoundedHttp.UserAgent);
         var commit = JsonNode.Parse(await BoundedHttp.DownloadRule(client, Api, 1024 * 1024, token, progress, "Версия IP-базы"));
         string revision = commit?["sha"]?.ToString() ?? throw new Exception("GitHub не вернул ревизию списка.");
         if (!System.Text.RegularExpressions.Regex.IsMatch(revision, @"\A[0-9a-f]{40}\z"))
@@ -188,77 +214,125 @@ public static class RuleRepository
             return false;
         }
         string url = $"https://raw.githubusercontent.com/runetfreedom/russia-blocked-geoip/{revision}/srs/ru-blocked.srs";
-        var data = await BoundedHttp.DownloadRule(client, url, GeoIpRules.MaxBinaryBytes, token, progress, "IP-база");
+        // The publisher provides detached SHA-256 for its DAT exports, but not for SRS.
+        // Bind resumed bytes to the SRS blob in the immutable Git tree before admission.
+        string treeUrl = $"https://api.github.com/repos/runetfreedom/russia-blocked-geoip/git/trees/{revision}:srs";
+        var listing = JsonNode.Parse(await BoundedHttp.DownloadRule(client, treeUrl, 1024 * 1024, token, progress, "Идентификатор IP-базы"));
+        if (listing?["truncated"]?.GetValue<bool>() != false || listing["tree"] is not JsonArray tree)
+            throw new InvalidDataException("GitHub не вернул полное дерево IP-базы.");
+        var blobs = tree.OfType<JsonObject>().Where(e => e["path"]?.GetValue<string>() == "ru-blocked.srs").Take(2).ToArray();
+        if (blobs.Length != 1 || blobs[0]["type"]?.GetValue<string>() != "blob" || blobs[0]["mode"]?.GetValue<string>() != "100644" ||
+            blobs[0]["size"] is not JsonValue size || !size.TryGetValue<int>(out int length) || length is <= 0 or > GeoIpRules.MaxBinaryBytes ||
+            blobs[0]["sha"]?.GetValue<string>() is not { Length: 40 } blobId || !blobId.All(Uri.IsHexDigit))
+            throw new InvalidDataException("Не удалось проверить идентификатор IP-базы.");
+        var data = await ResumableDownload.GitBlob(client, url, blobId, length, Path.Combine(Store.Data, "downloads"), token, progress).ConfigureAwait(false);
         progress?.Report(new("IP-база", TransferStage.Verifying));
         _ = await GeoIpRules.Prepare(data, token, decodedLimit).ConfigureAwait(false);
         var next = new JsonObject
         {
-            ["repository"] = Repository, ["url"] = url, ["revision"] = revision, ["fetched"] = DateTimeOffset.UtcNow.ToString("O"),
-            ["bytes"] = data.Length, ["sha256"] = Convert.ToHexString(SHA256.HashData(data)), ["admission"] = AdmissionVersion
+            ["repository"] = Repository,
+            ["url"] = url,
+            ["revision"] = revision,
+            ["fetched"] = DateTimeOffset.UtcNow.ToString("O"),
+            ["bytes"] = data.Length,
+            ["sha256"] = Convert.ToHexString(SHA256.HashData(data)),
+            ["admission"] = AdmissionVersion
         };
         token.ThrowIfCancellationRequested();
         progress?.Report(new("IP-база", TransferStage.Applying));
-        Publish(data, next, token);
+        GeoIpPublication.Publish(data, next, token);
         return true;
-    }
-
-    static void Publish(byte[] data, JsonObject next, CancellationToken token)
-    {
-        string staged = CachePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        string backup = staged + ".bak";
-        string stagedMetadata = staged + ".json";
-        try
-        {
-            Store.Atomic(staged, data);
-            Store.WriteJson(stagedMetadata, next);
-            token.ThrowIfCancellationRequested();
-            bool replacing = File.Exists(CachePath);
-            if (replacing) File.Replace(staged, CachePath, backup);
-            else File.Move(staged, CachePath);
-            try
-            {
-                if (File.Exists(MetaPath)) File.Replace(stagedMetadata, MetaPath, null);
-                else File.Move(stagedMetadata, MetaPath);
-            }
-            catch
-            {
-                if (replacing) File.Replace(backup, CachePath, null);
-                else File.Delete(CachePath);
-                throw;
-            }
-            File.Delete(backup);
-        }
-        finally { File.Delete(staged); File.Delete(stagedMetadata); }
     }
 }
 public sealed class VpnEngine : IDisposable
 {
-    internal CoreProxy? Proxy { get; private set; }
-    public CoreSnapshot? Snapshot { get; private set; }
-    public CoreTrafficSnapshot? Traffic => traffic;
+    internal CoreProxy? Proxy
+    {
+        get; private set;
+    }
+    public CoreSnapshot? Snapshot
+    {
+        get; private set;
+    }
+    internal string? RunningCoreVersion
+    {
+        get; private set;
+    }
+    public CoreTrafficSnapshot? Traffic => Timeline.Latest;
     public string ControlError { get; private set; } = "";
     public VpnHealth Health { get; private set; } = VpnHealth.Stopped;
     public bool Healthy => Running && Health == VpnHealth.Online;
     public bool Running => running && broker is { IsClosed: false };
     internal CancellationToken SessionToken => session?.Token ?? new CancellationToken(canceled: true);
-    public bool Busy { get; private set; }
+    public bool Busy
+    {
+        get; private set;
+    }
     public string Status => preparationStatus ?? status;
     string status = "Отключено";
     string? preparationStatus;
-    public string? ActiveProfile { get; private set; }
-    public string? ActiveProfileId { get; private set; }
-    internal string? AppliedRoutingStamp { get; private set; }
-    public int ProxyPort { get; private set; }
+    public string? ActiveProfile
+    {
+        get; private set;
+    }
+    public string? ActiveProfileId
+    {
+        get; private set;
+    }
+    internal string? AppliedRoutingStamp
+    {
+        get; private set;
+    }
+    public int ProxyPort
+    {
+        get; private set;
+    }
     public event Action? Changed;
     public event Action? TrafficChanged;
-    internal volatile bool WindowHidden;
+    readonly SemaphoreSlim refreshState = new(0, 1);
+    TrafficPollSignal? trafficPoll;
+    volatile bool windowHidden;
+    volatile bool connectionDetailsNeeded;
+    internal bool ConnectionDetailsNeeded
+    {
+        get => connectionDetailsNeeded;
+        set
+        {
+            if (connectionDetailsNeeded == value)
+                return;
+            connectionDetailsNeeded = value;
+            if (value && !WindowHidden && Running)
+                RequestStateRefresh();
+        }
+    }
+
+    // Visibility and view changes are serialized on the window dispatcher.
+    void RequestStateRefresh()
+    {
+        if (refreshState.CurrentCount == 0)
+            refreshState.Release();
+    }
+
+    internal bool WindowHidden
+    {
+        get => windowHidden;
+        set
+        {
+            bool restored = windowHidden && !value;
+            windowHidden = value;
+            if (restored && Running)
+            {
+                RequestStateRefresh();
+                _ = trafficPoll?.Request();
+            }
+        }
+    }
     BrokerClient? broker;
     ModuleProcess? transportModule;
     CancellationTokenSource? session;
     readonly CancellationTokenSource lifetime = new();
     readonly SemaphoreSlim gate = new(1, 1), logGate = new(1, 1);
-    readonly object trafficLock = new();
-    volatile CoreTrafficSnapshot? traffic;
+    internal TrafficTimeline Timeline { get; } = new();
     readonly EventHandler processExit;
     bool running, stopping;
     string? sessionFailure;
@@ -269,7 +343,11 @@ public sealed class VpnEngine : IDisposable
         processExit = (_, _) => Dispose();
         AppDomain.CurrentDomain.ProcessExit += processExit;
     }
-    void Set(string message) { status = message; Changed?.Invoke(); }
+    void Set(string message)
+    {
+        status = message;
+        Changed?.Invoke();
+    }
     public HttpClient Client()
     {
         var proxy = Proxy;
@@ -278,12 +356,26 @@ public sealed class VpnEngine : IDisposable
         return BoundedHttp.Client(TimeSpan.FromSeconds(35), proxy);
     }
 
+    internal static (Settings Settings, VpnProfile Profile) CaptureConnectionSettings(Settings settings, VpnProfile profile)
+    {
+        // The selected source may be refreshed in place while connecting. Detach only the inputs used by this launch.
+        var source = settings.Sources.FirstOrDefault(item => item.Id == profile.SourceId);
+        return (new Settings
+        {
+            BaseRulesEnabled = settings.BaseRulesEnabled,
+            BaseDomainCategory = settings.BaseDomainCategory,
+            AdditionalDomainCategories = [.. settings.AdditionalDomainCategories],
+            AutoUpdateRules = settings.AutoUpdateRules,
+            BaseUpdateTiming = settings.BaseUpdateTiming,
+            Sources = source == null ? [] : [source.Copy()]
+        }, profile.CopyForConnection());
+    }
+
     public async Task<bool> Connect(Settings settings, VpnProfile profile, Func<string, CancellationToken, Task<bool>>? prepareModule = null,
         bool reconnect = false)
     {
         var originalSession = session;
-        settings = System.Text.Json.JsonSerializer.Deserialize<Settings>(System.Text.Json.JsonSerializer.Serialize(settings))!;
-        profile = System.Text.Json.JsonSerializer.Deserialize<VpnProfile>(System.Text.Json.JsonSerializer.Serialize(profile))!;
+        (settings, profile) = CaptureConnectionSettings(settings, profile);
         await gate.WaitAsync(lifetime.Token);
         bool keepOriginal = reconnect;
         ModuleProcess? candidate = null;
@@ -291,7 +383,8 @@ public sealed class VpnEngine : IDisposable
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
             if (reconnect != Running || reconnect && (originalSession == null || originalSession.IsCancellationRequested ||
-                !ReferenceEquals(originalSession, session))) return false;
+                !ReferenceEquals(originalSession, session)))
+                return false;
             Busy = true;
             if (!reconnect)
             {
@@ -301,16 +394,19 @@ public sealed class VpnEngine : IDisposable
                 sessionFailure = null;
                 Set("Подготовка подключения…");
             }
-            else Changed?.Invoke();
+            else
+                Changed?.Invoke();
             var token = session!.Token;
             BrokerClient.EnsureSupported();
             // On reconnect the current tunnel is expected. The broker repeats the
             // conflict and binary checks after confirming the old core's exit.
-            if (!reconnect) ConfigBuilder.CheckForConflictingTunnel();
+            if (!reconnect)
+                ConfigBuilder.CheckForConflictingTunnel();
             var prepared = await PrepareTunnel(settings, profile, prepareModule, token);
             if (prepared == null)
             {
-                if (!reconnect) await StopInternal();
+                if (!reconnect)
+                    await StopInternal();
                 return false;
             }
             var (plan, preparedModule) = prepared.Value;
@@ -318,13 +414,18 @@ public sealed class VpnEngine : IDisposable
             token.ThrowIfCancellationRequested();
             var current = reconnect ? broker! : new BrokerClient();
             broker = current;
-            if (Volatile.Read(ref disposed) != 0) { current.Dispose(); token.ThrowIfCancellationRequested(); }
+            if (Volatile.Read(ref disposed) != 0)
+            {
+                current.Dispose();
+                token.ThrowIfCancellationRequested();
+            }
 
             void ActivateModule()
             {
                 transportModule = candidate;
                 candidate = null;
-                if (transportModule is { } module) _ = WatchModule(current, module, token);
+                if (transportModule is { } module)
+                    _ = WatchModule(current, module, token);
             }
             BrokerState state;
             string? previousProfile = ActiveProfileId;
@@ -337,7 +438,8 @@ public sealed class VpnEngine : IDisposable
                     CancellationToken BeginReplacement()
                     {
                         token.ThrowIfCancellationRequested();
-                        if (!Running) throw new InvalidOperationException("Активное подключение уже завершилось.");
+                        if (!Running)
+                            throw new InvalidOperationException("Активное подключение уже завершилось.");
                         keepOriginal = false;
                         session = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
                         token = session.Token;
@@ -360,7 +462,7 @@ public sealed class VpnEngine : IDisposable
                 }
                 token.ThrowIfCancellationRequested();
                 if (!state.Running || state.ProcessId <= 0 || state.ProcessCreatedAt <= 0 || state.ProxyPort is < 1 or > 65535 || string.IsNullOrWhiteSpace(state.ProxyUsername) ||
-                    state.ProxyUsername.Length > 128 || !BrokerWire.IsNonce(state.ProxyPassword) || string.IsNullOrWhiteSpace(state.InterfaceName))
+                    state.ProxyUsername.Length > 128 || !BrokerWire.IsNonce(state.ProxyPassword) || state.AppliedUplink is not { IsValid: true })
                     throw new InvalidDataException("Процесс VPN не сообщил действующее подключение.");
                 ActiveProfile = profile.Name;
                 ActiveProfileId = profile.Id;
@@ -371,14 +473,17 @@ public sealed class VpnEngine : IDisposable
                 UpdateSnapshot(state);
                 // Keep the new broker responsive even if flushing the old log or reaping its transport stalls.
                 _ = WatchState(current, profile.Id, token);
-                _ = WatchTraffic(current, token);
+                _ = WatchTraffic(current, profile.Id, token);
             }
             finally
             {
-                if (!keepOriginal && previousModule != null) await previousModule.DisposeAsync();
-                if (finalLogs.Length != 0 && previousProfile != null) await AppendLogs(previousProfile, finalLogs, CancellationToken.None);
+                if (!keepOriginal && previousModule != null)
+                    await previousModule.DisposeAsync();
+                if (finalLogs.Length != 0 && previousProfile != null)
+                    await AppendLogs(previousProfile, finalLogs, CancellationToken.None);
             }
-            if (state.Logs.Length != 0) await AppendLogs(profile.Id, state.Logs, token);
+            if (state.Logs.Length != 0)
+                await AppendLogs(profile.Id, state.Logs, token);
             token.ThrowIfCancellationRequested();
             Set("Проверка VPN-соединения…");
             using var client = Client();
@@ -386,7 +491,8 @@ public sealed class VpnEngine : IDisposable
             for (int attempt = 0; attempt < 2 && Running; attempt++)
             {
                 ip = await VpnConnectivity.Probe(client, token);
-                if (ip != null) break;
+                if (ip != null)
+                    break;
                 await Task.Delay(1000, token);
             }
             token.ThrowIfCancellationRequested();
@@ -394,7 +500,7 @@ public sealed class VpnEngine : IDisposable
                 throw new InvalidOperationException("VPN не прошёл проверку соединения. Проверьте сервер, интернет и журнал профиля.");
             Health = VpnHealth.Online;
             Set("Подключено  •  " + ip);
-            _ = WatchConnectivity(current, state.InterfaceName, token);
+            _ = WatchConnectivity(current, state.AppliedUplink, token);
             return true;
         }
         catch (OperationCanceledException) when (session?.IsCancellationRequested == true || lifetime.IsCancellationRequested)
@@ -415,12 +521,17 @@ public sealed class VpnEngine : IDisposable
         }
         catch
         {
-            if (!keepOriginal || !Running || session?.IsCancellationRequested == true) await StopInternal();
+            if (!keepOriginal || !Running || session?.IsCancellationRequested == true)
+                await StopInternal();
             throw;
         }
         finally
         {
-            try { if (candidate != null) await candidate.DisposeAsync(); }
+            try
+            {
+                if (candidate != null)
+                    await candidate.DisposeAsync();
+            }
             finally { Busy = stopping; gate.Release(); Changed?.Invoke(); }
         }
     }
@@ -442,11 +553,15 @@ public sealed class VpnEngine : IDisposable
                 bool preparing = true;
                 var progress = new Progress<TransferProgress>(value =>
                 {
-                    if (!preparing || token.IsCancellationRequested) return;
+                    if (!preparing || token.IsCancellationRequested)
+                        return;
                     string percent = value.TotalBytes is > 0 ? $" · {Math.Clamp(value.BytesReceived * 100d / value.TotalBytes.Value, 0, 100):0}%" : "";
                     Report("Подготовка общей базы: " + value.Item + percent);
                 });
-                try { await BaseRulePreparation.Ensure(settings, token, progress); }
+                try
+                {
+                    await BaseRulePreparation.Ensure(settings, token, progress);
+                }
                 finally { preparing = false; }
             }
             var selected = settings.Sources.FirstOrDefault(source => source.Id == profile.SourceId) ?? throw new InvalidOperationException("Выберите подключение.");
@@ -471,12 +586,14 @@ public sealed class VpnEngine : IDisposable
             var plan = await BrokerPlanBuilder.Create(settings, profile, token, module?.Transport);
             token.ThrowIfCancellationRequested();
             Directory.CreateDirectory(Store.ProfileLogs(profile.Id));
-            if (module?.HasExited == true) throw new InvalidOperationException("Модуль Outline завершился до подключения.");
+            if (module?.HasExited == true)
+                throw new InvalidOperationException("Модуль Outline завершился до подключения.");
             return (plan, module);
         }
         catch
         {
-            if (module != null) await module.DisposeAsync();
+            if (module != null)
+                await module.DisposeAsync();
             throw;
         }
         finally { preparationStatus = null; }
@@ -486,6 +603,7 @@ public sealed class VpnEngine : IDisposable
     {
         running = state.Running;
         Snapshot = state.Snapshot;
+        RunningCoreVersion = state.Running ? state.Snapshot?.Version ?? RunningCoreVersion : null;
         ControlError = state.ControlError;
     }
 
@@ -494,7 +612,8 @@ public sealed class VpnEngine : IDisposable
         UpdateSnapshot(state);
         if (state.Logs.Length > 0)
             await AppendLogs(profileId, state.Logs, token);
-        if (notify && !token.IsCancellationRequested) Changed?.Invoke();
+        if (notify && !token.IsCancellationRequested)
+            Changed?.Invoke();
     }
 
     async Task AppendLogs(string profileId, string[] lines, CancellationToken token)
@@ -521,13 +640,14 @@ public sealed class VpnEngine : IDisposable
         {
             while (!token.IsCancellationRequested && ReferenceEquals(broker, current))
             {
-                await Task.Delay(TimeSpan.FromSeconds(4), token);
-                bool includeConnections = !WindowHidden;
-                var state = await current.State(token, includeConnections);
-                if (token.IsCancellationRequested || !ReferenceEquals(broker, current)) return;
+                await refreshState.WaitAsync(TimeSpan.FromSeconds(4), token);
+                bool visible = !WindowHidden;
+                var state = await current.State(token, includeConnections: visible, totalsOnly: !ConnectionDetailsNeeded);
+                if (token.IsCancellationRequested || !ReferenceEquals(broker, current))
+                    return;
                 // Routine hidden heartbeats still drain logs. Disconnects and health
                 // transitions notify the tray through the normal lifetime paths.
-                await ApplyState(state, profileId, token, notify: includeConnections || !WindowHidden || !state.Running);
+                await ApplyState(state, profileId, token, notify: visible || !WindowHidden || !state.Running);
                 if (!state.Running)
                 {
                     await EndSession(current, token, "Соединение завершилось. Проверьте журнал.");
@@ -547,61 +667,78 @@ public sealed class VpnEngine : IDisposable
         }
     }
 
-    async Task WatchTraffic(BrokerClient current, CancellationToken token)
+    internal Task RefreshTrafficAsync(CancellationToken token) =>
+        trafficPoll?.Request().WaitAsync(token) ?? Task.CompletedTask;
+
+    async Task WatchTraffic(BrokerClient current, string profileId, CancellationToken token)
     {
+        var poll = trafficPoll = new TrafficPollSignal();
+        string? sessionId = null;
+        long sequence = 0;
         try
         {
             while (!token.IsCancellationRequested && ReferenceEquals(broker, current))
             {
+                var refresh = poll.BeginRead();
                 try
                 {
-                    var sample = await current.Traffic(token).ConfigureAwait(false);
-                    PublishTraffic(sample, token);
+                    var sample = await current.Traffic(token, sessionId, sequence).ConfigureAwait(false);
+                    if (token.IsCancellationRequested || !ReferenceEquals(broker, current))
+                        return;
+                    PublishTraffic(sample, profileId, token);
+                    sessionId = sample.SessionId;
+                    sequence = sample.Sequence;
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
                 catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or System.Text.Json.JsonException or OperationCanceledException)
                 {
-                    if (token.IsCancellationRequested || !ReferenceEquals(broker, current)) return;
+                    if (token.IsCancellationRequested || !ReferenceEquals(broker, current))
+                        return;
                     // Telemetry is optional. Health/lifecycle monitoring owns connection failures.
-                    PublishTraffic(null, token);
-                    if (current.IsClosed) return;
+                    PublishTraffic(null, profileId, token);
+                    if (current.IsClosed)
+                        return;
                 }
-                await Task.Delay(TimeSpan.FromSeconds(1), token).ConfigureAwait(false);
+                finally { refresh?.TrySetResult(); }
+                await poll.WaitAsync(WindowHidden, token).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally
+        {
+            Interlocked.CompareExchange(ref trafficPoll, null, poll);
+            poll.Stop();
+        }
     }
 
     internal static bool FailSession(CancellationTokenSource? active, CancellationToken observed, string status, ref string? failure)
     {
-        if (active == null || observed.IsCancellationRequested || active.Token != observed) return false;
+        if (active == null || observed.IsCancellationRequested || active.Token != observed)
+            return false;
         failure = status;
         active.Cancel();
         return true;
     }
 
     // Telemetry runs on the thread pool. An old response must never populate the new profile's chart.
-    void PublishTraffic(CoreTrafficSnapshot? sample, CancellationToken token)
+    void PublishTraffic(CoreTrafficSnapshot? sample, string profileId, CancellationToken token)
     {
-        lock (trafficLock)
-        {
-            if (token.IsCancellationRequested) return;
-            if (sample == null && traffic == null) return;
-            traffic = sample ?? traffic! with { HasSample = false, SampleAgeMilliseconds = long.MaxValue };
-        }
-        TrafficChanged?.Invoke();
+        if (Timeline.Publish(sample, profileId, token))
+            TrafficChanged?.Invoke();
     }
 
     async Task EndSession(BrokerClient current, CancellationToken observed, string status)
     {
         // Writing the previous heartbeat's logs can finish after a new tunnel is established.
         var failed = session;
-        if (!ReferenceEquals(broker, current) || !FailSession(failed, observed, status, ref sessionFailure)) return;
+        if (!ReferenceEquals(broker, current) || !FailSession(failed, observed, status, ref sessionFailure))
+            return;
         current.Dispose();
         await gate.WaitAsync();
         try
         {
-            if (!ReferenceEquals(broker, current) || !ReferenceEquals(session, failed)) return;
+            if (!ReferenceEquals(broker, current) || !ReferenceEquals(session, failed))
+                return;
             Busy = true;
             await StopInternal();
             Set(status);
@@ -609,7 +746,26 @@ public sealed class VpnEngine : IDisposable
         finally { Busy = stopping; Changed?.Invoke(); gate.Release(); }
     }
 
-    async Task WatchConnectivity(BrokerClient current, string originalInterface, CancellationToken token)
+    internal static async Task<Uplink?> ObserveUplink(Uplink applied, Func<Uplink> detect, CancellationToken token)
+    {
+        Uplink? Sample()
+        {
+            try
+            {
+                return detect();
+            }
+            catch (Exception) when (!token.IsCancellationRequested) { return null; }
+        }
+
+        var observed = await Task.Run(Sample, token).ConfigureAwait(false);
+        if (observed == applied)
+            return observed;
+        // The adapter and its DNS can update separately during DHCP renewal.
+        await Task.Delay(TimeSpan.FromSeconds(1), token).ConfigureAwait(false);
+        return await Task.Run(Sample, token).ConfigureAwait(false);
+    }
+
+    async Task WatchConnectivity(BrokerClient current, Uplink applied, CancellationToken token)
     {
         try
         {
@@ -617,13 +773,16 @@ public sealed class VpnEngine : IDisposable
             while (!token.IsCancellationRequested)
             {
                 await Task.Delay(TimeSpan.FromSeconds(20), token);
-                if (!ReferenceEquals(broker, current) || !Running) return;
-                bool physical = true, same = true;
-                try { same = ConfigBuilder.Detect().Name == originalInterface; }
-                catch { physical = false; }
-                string? ip = physical && same ? await VpnConnectivity.Probe(client, token) : null;
-                if (token.IsCancellationRequested || !ReferenceEquals(broker, current) || !Running) return;
-                Health = VpnConnectivity.Assess(physical, same, ip != null);
+                if (!ReferenceEquals(broker, current) || !Running)
+                    return;
+                var observed = await ObserveUplink(applied, ConfigBuilder.Detect, token);
+                if (token.IsCancellationRequested || !ReferenceEquals(broker, current) || !Running)
+                    return;
+                bool same = observed == applied;
+                string? ip = same ? await VpnConnectivity.Probe(client, token) : null;
+                if (token.IsCancellationRequested || !ReferenceEquals(broker, current) || !Running)
+                    return;
+                Health = VpnConnectivity.Assess(observed != null, same, ip != null);
                 Set(Health switch
                 {
                     VpnHealth.NoNetwork => "Нет физического подключения к сети",
@@ -646,27 +805,33 @@ public sealed class VpnEngine : IDisposable
 
     public async Task CloseConnection(string id, CancellationToken token)
     {
-        if (Busy || !Running) throw new InvalidOperationException("Дождитесь завершения операции с VPN.");
+        if (Busy || !Running)
+            throw new InvalidOperationException("Дождитесь завершения операции с VPN.");
         var current = broker ?? throw new InvalidOperationException("Движок не запущен.");
         var active = SessionToken;
-        using var command = CancellationTokenSource.CreateLinkedTokenSource(active, token);
+        var profile = ActiveProfileId;
+        Task ApplyIfCurrent(BrokerState? state) =>
+            state != null && !active.IsCancellationRequested && ReferenceEquals(broker, current) && profile != null && profile == ActiveProfileId
+                ? ApplyState(state, profile, active)
+                : Task.CompletedTask;
         try
         {
-            var state = await current.CloseConnection(id, command.Token);
-            if (!active.IsCancellationRequested && ReferenceEquals(broker, current) && ActiveProfileId is { } profile)
-                await ApplyState(state, profile, command.Token);
+            var state = await current.CloseConnection(id, active, token);
+            await ApplyIfCurrent(state);
         }
         catch (BrokerRejectedException error)
         {
-            if (!active.IsCancellationRequested && error.State != null && ActiveProfileId is { } profile)
-                await ApplyState(error.State, profile, CancellationToken.None);
+            await ApplyIfCurrent(error.State);
             throw;
         }
     }
 
     void CancelSession()
     {
-        try { session?.Cancel(); }
+        try
+        {
+            session?.Cancel();
+        }
         catch (ObjectDisposedException) { }
     }
     async Task StopInternal()
@@ -680,7 +845,10 @@ public sealed class VpnEngine : IDisposable
             Set("Отключение…");
             // An in-flight broker command can still be unwinding after IPC closes.
             // A timeout is not proof that its elevated child has actually stopped.
-            try { await old.Stop(CancellationToken.None); }
+            try
+            {
+                await old.Stop(CancellationToken.None);
+            }
             catch (Exception error) when (old.ExitConfirmed && error is (IOException or InvalidOperationException or OperationCanceledException or System.Text.Json.JsonException)) { }
             Interlocked.CompareExchange(ref broker, null, old);
         }
@@ -707,7 +875,8 @@ public sealed class VpnEngine : IDisposable
         Proxy = null;
         ProxyPort = 0;
         Snapshot = null;
-        lock (trafficLock) traffic = null;
+        RunningCoreVersion = null;
+        Timeline.Clear();
         TrafficChanged?.Invoke();
         Health = VpnHealth.Stopped;
         ControlError = "";
@@ -726,7 +895,8 @@ public sealed class VpnEngine : IDisposable
     }
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+        if (Interlocked.Exchange(ref disposed, 1) != 0)
+            return;
         AppDomain.CurrentDomain.ProcessExit -= processExit;
         lifetime.Cancel();
         CancelSession();
@@ -735,7 +905,8 @@ public sealed class VpnEngine : IDisposable
         running = false;
         Proxy = null;
         Snapshot = null;
-        lock (trafficLock) traffic = null;
+        RunningCoreVersion = null;
+        Timeline.Clear();
     }
 
     async Task WatchModule(BrokerClient current, ModuleProcess module, CancellationToken token)

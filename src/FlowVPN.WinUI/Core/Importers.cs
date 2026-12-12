@@ -11,7 +11,10 @@ public static class Importers
 {
     const int MaxOpenVpnBytes = 4 * 1024 * 1024;
     const int MaxAccessKeyLength = 65536;
-    public static IReadOnlyList<string> ShadowsocksMethods { get; } = Array.AsReadOnly<string>(
+    public static IReadOnlyList<string> ShadowsocksMethods
+    {
+        get;
+    } = Array.AsReadOnly<string>(
         ["chacha20-ietf-poly1305", "aes-128-gcm", "aes-256-gcm", "2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305"]);
     static string ReadMaterial(string path, int maxBytes)
     {
@@ -102,7 +105,8 @@ public static class Importers
         var ciphers = Value("data-ciphers");
         if (ciphers.Length > 0)
         {
-            if (ciphers.AsSpan().Count(':') >= OpenVpnSyntax.MaxCiphers) throw OpenVpnSyntax.Limit();
+            if (ciphers.AsSpan().Count(':') >= OpenVpnSyntax.MaxCiphers)
+                throw OpenVpnSyntax.Limit();
             endpoint["data_ciphers"] = Arr(ciphers.Split(':'));
         }
         if (Value("auth") != "")
@@ -113,7 +117,8 @@ public static class Importers
         foreach (var (field, material) in new[] { ("certificate", ca), ("client_certificate", cert), ("client_key", key) })
         {
             size += JsonEncodedText.Encode(material).EncodedUtf8Bytes.Length;
-            if (size > OpenVpnSyntax.MaxConfigurationSize) throw OpenVpnSyntax.Limit();
+            if (size > OpenVpnSyntax.MaxConfigurationSize)
+                throw OpenVpnSyntax.Limit();
             tls[field]![0] = material;
         }
         token.ThrowIfCancellationRequested();
@@ -152,26 +157,29 @@ public static class Importers
             foreach (string parameter in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
             {
                 int separator = parameter.IndexOf('=');
-                if (separator < 1) throw new InvalidDataException("Некорректные параметры ключа Outline.");
+                if (separator < 1)
+                    throw new InvalidDataException("Некорректные параметры ключа Outline.");
                 string key = ModuleTransport.DecodeQuery(parameter[..separator]);
-                if (!seen.Add(key)) throw new InvalidDataException("Ключ Outline содержит повторяющиеся параметры.");
-                if (key.Equals("prefix", StringComparison.OrdinalIgnoreCase)) prefix = ModuleTransport.DecodeQuery(parameter[(separator + 1)..]);
+                if (!seen.Add(key))
+                    throw new InvalidDataException("Ключ Outline содержит повторяющиеся параметры.");
+                if (key.Equals("prefix", StringComparison.OrdinalIgnoreCase))
+                    prefix = ModuleTransport.DecodeQuery(parameter[(separator + 1)..]);
                 else if (!key.Equals("outline", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("Этот ключ использует расширенные параметры транспорта, которые пока не поддерживаются.");
             }
             body = body[..qi];
         }
         body = body.TrimEnd('/');
-        if (!body.Contains('@'))
+        bool encodedBody = !body.Contains('@');
+        if (encodedBody)
             body = Base64(body);
         int at = body.LastIndexOf('@');
         if (at < 0)
             throw new Exception("В ключе Outline отсутствует адрес сервера.");
         string auth = body[..at];
-        if (!auth.Contains(':'))
-            auth = Base64(auth);
-        else
-            auth = Uri.UnescapeDataString(auth);
+        // In the original format the whole payload is Base64. Its password is already literal.
+        if (!encodedBody)
+            auth = auth.Contains(':') ? Uri.UnescapeDataString(auth) : Base64(auth);
         int colon = auth.IndexOf(':');
         if (colon < 1)
             throw new Exception("Некорректная авторизация Outline.");
@@ -222,7 +230,10 @@ public static class Importers
         }
         if (IPAddress.TryParse(host, out var ip))
             return ip.ToString();
-        try { host = new IdnMapping().GetAscii(host).ToLowerInvariant(); }
+        try
+        {
+            host = new IdnMapping().GetAscii(host).ToLowerInvariant();
+        }
         catch (ArgumentException) { throw new InvalidDataException("Некорректное доменное имя сервера."); }
         if (host.Length > 253 || Uri.CheckHostName(host) != UriHostNameType.Dns)
             throw new InvalidDataException("Некорректное доменное имя или IP-адрес сервера.");

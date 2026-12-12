@@ -22,12 +22,15 @@ internal sealed partial class FluentWindow
 
     async Task InitializePresets()
     {
-        if (!Entry.VisualTest && !settings.Profiles.Any(profile => profile.Apps.Count > 0)) return;
+        if (!Entry.VisualTest && !settings.Profiles.Any(profile => profile.Apps.Count > 0))
+            return;
         try
         {
             detectedPresets = await DiscoverPresets(windowLifetime.Token);
-            if (windowClosed) return;
-            if (CatalogRuleMigration.Apply(settings.Profiles.SelectMany(p => p.Apps), detectedPresets)) Store.Save(settings);
+            if (windowClosed)
+                return;
+            if (CatalogRuleMigration.Apply(settings.Profiles.SelectMany(p => p.Apps), detectedPresets))
+                Store.Save(settings);
             ReleaseAppCards(releaseHeaders: true); // Preserve any selection and expansion made during startup.
             BindAll();
         }
@@ -73,22 +76,39 @@ internal sealed partial class FluentWindow
     void ReleaseAppCards(bool releaseHeaders)
     {
         var list = C<ListView>("AppList");
-        if (list.Items.Count == 0) return;
-        if (page == 0) savedApplicationScroll ??= CaptureApplicationScroll(list);
+        if (list.Items.Count == 0)
+            return;
+        if (page == 0)
+            savedApplicationScroll ??= CaptureApplicationScroll(list);
         applicationScrollVersion++;
         appDetailsReleased = true;
         if (page == 0 && !releaseHeaders && !appsNeedBinding)
         {
-            // A short list has at most twelve already-decoded icons. Keeping them
-            // avoids another extraction and decode on the normal return from the tray.
-            bool keepIcons = list.ItemsSource == null;
-            foreach (var view in realizedApplicationCards) ReleaseApplicationCardAssets(view, keepIcon: keepIcons);
+            // Limit retained icons to the same budget as a short list. A virtualized
+            // list can realize many more rows than the user can see.
+            var viewport = list.ItemsSource == null ? null : ApplicationListViewport(list);
+            int remaining = MaxEagerApplicationGroups;
+            foreach (var view in realizedApplicationCards)
+            {
+                bool keep = list.ItemsSource == null;
+                if (!keep && remaining > 0 && viewport != null && view.Card.XamlRoot != null &&
+                    view.Icon.Source is Microsoft.UI.Xaml.Media.Imaging.BitmapImage { PixelWidth: > 0 and <= 96, PixelHeight: > 0 and <= 96 })
+                {
+                    double top = view.Card.TransformToVisual(viewport).TransformPoint(default).Y;
+                    keep = top < viewport.ViewportHeight && top + view.Card.ActualHeight > 0;
+                    if (keep)
+                        remaining--;
+                }
+                ReleaseApplicationCardAssets(view, keepIcon: keep);
+            }
         }
         else
         {
             ClearApplicationCards();
-            if (list.ItemsSource != null) list.ItemsSource = null;
-            else list.Items.Clear();
+            if (list.ItemsSource != null)
+                list.ItemsSource = null;
+            else
+                list.Items.Clear();
             applicationGroups = [];
             appsNeedBinding = true;
         }
@@ -96,30 +116,80 @@ internal sealed partial class FluentWindow
 
     void RestoreAppCards()
     {
-        if (page != 0) return;
-        if (appsNeedBinding) BindApplications(Profile);
+        if (page != 0)
+            return;
+        if (appsNeedBinding)
+            BindApplications(Profile);
         else if (appDetailsReleased)
         {
             appDetailsReleased = false;
-            foreach (var view in realizedApplicationCards) RestoreApplicationCardAssets(view);
+            bool virtualized = C<ListView>("AppList").ItemsSource != null;
+            foreach (var view in realizedApplicationCards)
+                if (!virtualized || view.Card.IsExpanded)
+                    RestoreApplicationCardAssets(view);
             RestoreApplicationScroll(retainedItems: true);
+            if (virtualized)
+                DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+                {
+                    if (windowClosed || inTray || appDetailsReleased || appsNeedBinding)
+                        return;
+                    foreach (var view in realizedApplicationCards)
+                        RestoreApplicationCardAssets(view);
+                });
         }
+    }
+
+    void RememberApplicationScroll()
+    {
+        applicationScrollVersion++;
+        var list = C<ListView>("AppList");
+        if (list.Items.Count > 0)
+            savedApplicationScroll ??= CaptureApplicationScroll(list);
+    }
+
+    bool SameApplicationGroups(List<ApplicationGroup> groups)
+    {
+        if (applicationGroups.Count != groups.Count)
+            return false;
+        for (int index = 0; index < groups.Count; index++)
+        {
+            var old = applicationGroups[index];
+            var next = groups[index];
+            if (old.Id != next.Id || old.Name != next.Name || old.IconPath != next.IconPath ||
+                !old.Rules.SequenceEqual(next.Rules))
+                return false;
+        }
+        return true;
     }
 
     void BindApplications(VpnProfile? profile)
     {
-        if (inTray || page != 0) { appsNeedBinding = true; return; }
-        var list = C<ListView>("AppList");
-        var groups = ApplicationGroups.Create(profile?.Apps ?? [], detectedPresets);
-        bool virtualize = groups.Count > MaxEagerApplicationGroups;
-        bool wasVirtualized = list.ItemsSource != null;
-        if (boundAppsProfileId != profile?.Id)
+        bool profileChanged = boundAppsProfileId != profile?.Id;
+        if (profileChanged)
         {
+            boundAppsProfileId = null;
+            applicationScrollVersion++;
             selectedApplications.Clear();
             expandedApplications.Clear();
             savedApplicationScroll = null;
         }
-        else if (list.Items.Count > 0 && wasVirtualized != virtualize)
+        if (inTray || page != 0)
+        {
+            appsNeedBinding = true;
+            return;
+        }
+        var list = C<ListView>("AppList");
+        var groups = ApplicationGroups.Create(profile?.Apps ?? [], detectedPresets);
+        bool virtualize = groups.Count > MaxEagerApplicationGroups;
+        bool wasVirtualized = list.ItemsSource != null;
+        if (!profileChanged && !appDetailsReleased && list.Items.Count > 0 && SameApplicationGroups(groups))
+        {
+            appsNeedBinding = false;
+            UpdateApplicationSelection();
+            RestoreApplicationScroll();
+            return;
+        }
+        if (!profileChanged && list.Items.Count > 0)
             savedApplicationScroll ??= CaptureApplicationScroll(list);
 
         appsNeedBinding = appDetailsReleased = false;
@@ -143,8 +213,10 @@ internal sealed partial class FluentWindow
         }
         else
         {
-            if (wasVirtualized) list.ItemsSource = null;
-            else list.Items.Clear();
+            if (wasVirtualized)
+                list.ItemsSource = null;
+            else
+                list.Items.Clear();
             list.ItemTemplate = null;
             list.ItemsPanel = (ItemsPanelTemplate)list.Resources["AppCardEagerPanel"];
             foreach (var group in groups)
@@ -165,7 +237,8 @@ internal sealed partial class FluentWindow
 
     void ChangeApplicationCard(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
-        if (sender.ItemsSource == null) return;
+        if (sender.ItemsSource == null)
+            return;
         var container = args.ItemContainer;
         if (args.InRecycleQueue)
         {
@@ -177,10 +250,12 @@ internal sealed partial class FluentWindow
             return;
         }
         if (windowClosed || args.Item is not ApplicationGroup group ||
-            args.Phase != 0 && !ReferenceEquals(group, sender.ItemFromContainer(container))) return;
+            args.Phase != 0 && !ReferenceEquals(group, sender.ItemFromContainer(container)))
+            return;
         if (container.ContentTemplateRoot is not Expander card)
         {
-            if (args.Phase == 0) args.RegisterUpdateCallback(ChangeApplicationCard);
+            if (args.Phase == 0)
+                args.RegisterUpdateCallback(ChangeApplicationCard);
             return;
         }
         var view = container.Tag as ApplicationCardView;
@@ -193,7 +268,8 @@ internal sealed partial class FluentWindow
             }
             container.Tag = view = CreateApplicationCardView(card);
         }
-        if (ReferenceEquals(view.Group, group)) return;
+        if (ReferenceEquals(view.Group, group))
+            return;
         ClearApplicationCard(view);
         BindApplicationCard(container, view, group);
     }
@@ -208,7 +284,8 @@ internal sealed partial class FluentWindow
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(container, group.Name + ", компонентов: " + group.Rules.Count);
         view.Group = group;
         realizedApplicationCards.Add(view);
-        if (!inTray && !appDetailsReleased) RestoreApplicationCardAssets(view);
+        if (!inTray && !appDetailsReleased)
+            RestoreApplicationCardAssets(view);
     }
 
     ApplicationCardView CreateApplicationCardView(Expander card)
@@ -217,20 +294,25 @@ internal sealed partial class FluentWindow
         view.Icon.Tag = view.Glyph;
         void SelectionChanged(object sender, RoutedEventArgs args)
         {
-            if (view.Group is not { } group) return;
-            if (view.Selection.IsChecked == true) selectedApplications.Add(group.Id);
-            else selectedApplications.Remove(group.Id);
+            if (view.Group is not { } group)
+                return;
+            if (view.Selection.IsChecked == true)
+                selectedApplications.Add(group.Id);
+            else
+                selectedApplications.Remove(group.Id);
             UpdateApplicationSelection();
         }
         view.Selection.Checked += SelectionChanged;
         view.Selection.Unchecked += SelectionChanged;
         card.RegisterPropertyChangedCallback(Expander.IsExpandedProperty, (_, _) =>
         {
-            if (view.Group is not { } group) return;
+            if (view.Group is not { } group)
+                return;
             if (card.IsExpanded)
             {
                 expandedApplications.Add(group.Id);
-                if (!inTray && !appDetailsReleased) card.Content ??= ApplicationDetails(group);
+                if (!inTray && !appDetailsReleased)
+                    card.Content ??= ApplicationDetails(group);
             }
             else
             {
@@ -241,12 +323,17 @@ internal sealed partial class FluentWindow
         return view;
     }
 
-    void UpdateApplicationSelection() => C<Button>("RemoveApps").IsEnabled =
-        selectedApplications.Count > 0 && Profile?.Mode != "all";
+    void UpdateApplicationSelection()
+    {
+        int count = selectedApplications.Count;
+        C<TextBlock>("RemoveAppsText").Text = count > 0 ? $"Убрать · {count}" : "Убрать";
+        C<Button>("RemoveApps").IsEnabled = count > 0 && Profile?.Mode != "all";
+    }
 
     void ClearApplicationCards()
     {
-        foreach (var view in realizedApplicationCards) ClearApplicationCard(view);
+        foreach (var view in realizedApplicationCards)
+            ClearApplicationCard(view);
         realizedApplicationCards.Clear();
     }
 
@@ -262,15 +349,18 @@ internal sealed partial class FluentWindow
         view.IconRequest = null;
         pendingIcon?.Cancel();
         view.Card.Content = null;
-        if (keepIcon) return;
+        if (keepIcon)
+            return;
         view.Icon.Source = null;
         view.Glyph.Visibility = Visibility.Visible;
     }
 
     void RestoreApplicationCardAssets(ApplicationCardView view)
     {
-        if (view.Group is not { } group) return;
-        if (view.Card.IsExpanded) view.Card.Content ??= ApplicationDetails(group);
+        if (view.Group is not { } group)
+            return;
+        if (view.Card.IsExpanded)
+            view.Card.Content ??= ApplicationDetails(group);
         if (group.IconPath.Length > 0 && view.Icon.Source == null && view.IconRequest == null)
             _ = LoadApplicationIcon(view, group);
     }
@@ -280,14 +370,18 @@ internal sealed partial class FluentWindow
         using var request = CancellationTokenSource.CreateLinkedTokenSource(windowLifetime.Token);
         view.IconRequest = request;
         var app = new CatalogApp { Name = group.Name, Path = group.IconPath, IconPath = group.IconPath, Rules = group.Rules };
-        try { await LoadCatalogIcons([new(app.Id, view.Icon)], [app], request.Token); }
+        try
+        {
+            await LoadCatalogIcons([new(app.Id, view.Icon)], [app], request.Token);
+        }
         finally { if (ReferenceEquals(view.IconRequest, request)) view.IconRequest = null; }
     }
 
     static ScrollViewer? ApplicationListViewport(ListView list)
     {
         for (DependencyObject? element = list.ItemsPanelRoot; element != null && element != list; element = VisualTreeHelper.GetParent(element))
-            if (element is ScrollViewer viewer) return viewer;
+            if (element is ScrollViewer viewer)
+                return viewer;
         return null;
     }
 
@@ -301,14 +395,17 @@ internal sealed partial class FluentWindow
 
     ApplicationScrollPosition? CaptureApplicationScroll(ListView list)
     {
-        if (ApplicationListViewport(list) is not { } viewer) return null;
+        if (ApplicationListViewport(list) is not { } viewer)
+            return null;
         ApplicationGroup? anchor = null;
         double anchorTop = double.PositiveInfinity;
         foreach (var view in realizedApplicationCards)
         {
-            if (view.Group == null || view.Card.XamlRoot == null) continue;
+            if (view.Group == null || view.Card.XamlRoot == null)
+                continue;
             double top = view.Card.TransformToVisual(viewer).TransformPoint(new Point()).Y;
-            if (top >= viewer.ViewportHeight || top + view.Card.ActualHeight <= 0 || top >= anchorTop) continue;
+            if (top >= viewer.ViewportHeight || top + view.Card.ActualHeight <= 0 || top >= anchorTop)
+                continue;
             anchor = view.Group;
             anchorTop = top;
         }
@@ -322,20 +419,23 @@ internal sealed partial class FluentWindow
         if (viewer == null || Math.Abs(viewer.VerticalOffset - position.ListOffset) > .5 ||
             Math.Abs(C<ScrollViewer>("MainScroll").VerticalOffset - position.PageOffset) > .5)
             return false;
-        if (position.ListOffset == 0) return true;
+        if (position.ListOffset == 0)
+            return true;
 
         int anchorIndex = ApplicationAnchorIndex(position.AnchorId);
         if (anchorIndex < 0 || ApplicationCardAt(list, anchorIndex) is not { XamlRoot: not null } card)
             return false;
         // Reattaching a detail above the viewport can move the anchor during the next layout.
         for (int i = 0; i < anchorIndex; i++)
-            if (expandedApplications.Contains(applicationGroups[i].Id)) return false;
+            if (expandedApplications.Contains(applicationGroups[i].Id))
+                return false;
         return Math.Abs(card.TransformToVisual(viewer).TransformPoint(new Point()).Y - position.AnchorTop) <= .5;
     }
 
     void RestoreApplicationScroll(bool retainedItems = false)
     {
-        if (savedApplicationScroll is not { } position) return;
+        if (savedApplicationScroll is not { } position)
+            return;
         if (retainedItems && ApplicationScrollAlreadyRestored(position))
         {
             savedApplicationScroll = null;
@@ -344,7 +444,8 @@ internal sealed partial class FluentWindow
         int version = applicationScrollVersion;
         DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
-            if (version != applicationScrollVersion || windowClosed || inTray || page != 0) return;
+            if (version != applicationScrollVersion || windowClosed || inTray || page != 0)
+                return;
             savedApplicationScroll = null;
             var list = C<ListView>("AppList");
             int anchorIndex = ApplicationAnchorIndex(position.AnchorId);
@@ -371,8 +472,14 @@ internal sealed partial class FluentWindow
         foreach (var rule in group.Rules)
         {
             var component = new Grid { ColumnSpacing = 10 };
-            component.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-            component.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            component.ColumnDefinitions.Add(new()
+            {
+                Width = new GridLength(1, GridUnitType.Star)
+            });
+            component.ColumnDefinitions.Add(new()
+            {
+                Width = GridLength.Auto
+            });
             component.Children.Add(ComponentPresentation.Create(rule));
             var remove = new Button
             {
@@ -383,7 +490,11 @@ internal sealed partial class FluentWindow
             };
             ToolTipService.SetToolTip(remove, "Убрать компонент из профиля");
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(remove, "Убрать компонент: " + rule.Name);
-            remove.Click += (_, _) => { if (Profile != null) { Profile.Apps.Remove(rule); Save(); BindProfile(); } };
+            remove.Click += (_, _) =>
+            {
+                if (Profile is { } current && current.Apps.Contains(rule))
+                    SaveProfileApps(current, current.Apps.FindAll(app => app != rule));
+            };
             Grid.SetColumn(remove, 1);
             component.Children.Add(remove);
             detail.Children.Add(component);
@@ -394,10 +505,25 @@ internal sealed partial class FluentWindow
     {
         if (Profile is not { } profile || profile.Mode == "all" || profile.Id != boundAppsProfileId)
             return;
-        foreach (var group in applicationGroups.Where(group => selectedApplications.Contains(group.Id)))
-            foreach (var rule in group.Rules)
-                profile.Apps.Remove(rule);
-        Save();
+        var removed = applicationGroups.Where(group => selectedApplications.Contains(group.Id)).SelectMany(group => group.Rules).ToHashSet();
+        if (removed.Count != 0)
+            SaveProfileApps(profile, profile.Apps.FindAll(rule => !removed.Contains(rule)));
+    }
+
+    void AddProfileApps(VpnProfile profile, IEnumerable<AppRule> rules)
+    {
+        // Merging an existing pattern can also change its group and display metadata.
+        var candidate = new VpnProfile { Apps = profile.Apps.ConvertAll(rule => rule.Copy()) };
+        ApplicationGroups.Add(candidate, rules);
+        SaveProfileApps(profile, candidate.Apps);
+    }
+
+    void SaveProfileApps(VpnProfile profile, List<AppRule> updated)
+    {
+        var previous = profile.Apps;
+        if (!TrySaveSetting(() => profile.Apps = updated, () => profile.Apps = previous))
+            return;
         BindProfile();
+        Pending(profile);
     }
 }

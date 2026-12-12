@@ -3,7 +3,10 @@ using System.Text.Json;
 
 namespace FlowVPN;
 
-public enum ConnectionInputKind { Unknown, OpenVpn, OutlineKey, DynamicOutlineKey, ShadowsocksJson }
+public enum ConnectionInputKind
+{
+    Unknown, OpenVpn, OutlineKey, DynamicOutlineKey, ShadowsocksJson
+}
 
 // Detection is deliberately pure. A pasted subscription URL is never fetched for a preview.
 public static class ConnectionInput
@@ -46,7 +49,8 @@ public static class ConnectionInput
                 return ConnectionInputKind.OpenVpn;
             int separator = line.IndexOfAny(' ', '\t');
             var directive = separator < 0 ? line : line[..separator];
-            if (directive.StartsWith("--")) directive = directive[2..];
+            if (directive.StartsWith("--"))
+                directive = directive[2..];
             if (directive.Equals("client", StringComparison.OrdinalIgnoreCase) || directive.Equals("remote", StringComparison.OrdinalIgnoreCase) ||
                 directive.Equals("proto", StringComparison.OrdinalIgnoreCase) || directive.Equals("dev", StringComparison.OrdinalIgnoreCase))
                 return ConnectionInputKind.OpenVpn;
@@ -75,7 +79,8 @@ public static class ConnectionInput
         {
             throw new InvalidDataException("JSON подключения повреждён. Проверьте синтаксис и поля server, server_port, method и password.", error);
         }
-        if (!string.IsNullOrWhiteSpace(name)) source.Name = name.Trim();
+        if (!string.IsNullOrWhiteSpace(name))
+            source.Name = name.Trim();
         token.ThrowIfCancellationRequested();
         return source;
     }

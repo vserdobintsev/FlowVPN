@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -18,10 +19,42 @@ internal sealed partial class FluentWindow
         {
             for (int attempt = 0; attempt < 100 && inTray != hidden; attempt++)
                 await Task.Delay(30);
-            if (inTray != hidden) throw new InvalidOperationException("Tray visibility change was not observed");
+            if (inTray != hidden)
+                throw new InvalidOperationException("Tray visibility change was not observed");
         }
         try
         {
+            var menu = tray.ContextMenuStrip;
+            SelectProfile(settings.Profiles.FirstOrDefault(candidate => candidate.Id != profile.Id) ?? profile);
+            SelectProfile(profile, originalPage);
+            if (!ReferenceEquals(menu, tray.ContextMenuStrip) ||
+                trayProfiles.Any(row => row.Item.Checked != (row.Profile.Id == profile.Id)))
+                throw new InvalidOperationException("Profile selection rebuilt the tray menu or left an incorrect checked item");
+            if (trayProfiles.Count > 1 && trayProfiles.Skip(1).Any(row =>
+                !ReferenceEquals(row.Item.DropDownItems[0].Image, trayProfiles[0].Item.DropDownItems[0].Image)))
+                throw new InvalidOperationException("Repeated tray commands did not share the same menu image");
+            if (AppWindow.Presenter is OverlappedPresenter presenter)
+            {
+                var previousState = presenter.State;
+                presenter.Minimize();
+                try
+                {
+                    for (int attempt = 0; attempt < 100 && !engine.WindowHidden; attempt++)
+                        await Task.Delay(30);
+                    if (inTray || !engine.WindowHidden || trafficTimer.IsEnabled)
+                        throw new InvalidOperationException("Minimizing did not suspend detailed polling and drawing");
+                }
+                finally
+                {
+                    presenter.Restore();
+                    if (previousState == OverlappedPresenterState.Maximized)
+                        presenter.Maximize();
+                }
+                for (int attempt = 0; attempt < 100 && engine.WindowHidden; attempt++)
+                    await Task.Delay(30);
+                if (engine.WindowHidden)
+                    throw new InvalidOperationException("Restoring a minimized window did not resume detailed polling");
+            }
             profile.Apps = [AppRule.File(Path.Combine(Store.Root, "tray-fixture.exe"), "Tray fixture")];
             SelectPage(0);
             var card = await WaitForApplicationCard(list);
@@ -31,8 +64,10 @@ internal sealed partial class FluentWindow
             {
                 AppWindow.Hide();
                 await WaitForVisibility(true);
-                if (cycle == 0) ReleaseTrayResources();
-                else RelieveMemoryPressure();
+                if (cycle == 0)
+                    ReleaseTrayResources();
+                else
+                    RelieveMemoryPressure();
                 if (trafficTimer.IsEnabled || !engine.WindowHidden ||
                     (cycle == 0 ? list.Items.Count != 1 || card.Content != null : list.Items.Count != 0))
                     throw new InvalidOperationException("Hidden window retained unnecessary details or drawing work");
@@ -47,7 +82,11 @@ internal sealed partial class FluentWindow
         }
         finally
         {
-            if (inTray) { Restore(); await WaitForVisibility(false); }
+            if (inTray)
+            {
+                Restore();
+                await WaitForVisibility(false);
+            }
             profile.Apps = originalApps;
             SelectPage(originalPage);
         }
@@ -81,7 +120,7 @@ internal sealed partial class FluentWindow
         var extra = Rule(MaxEagerApplicationGroups);
         try
         {
-            profile.Apps = Enumerable.Range(0, MaxEagerApplicationGroups).Select(Rule).ToList();
+            profile.Apps = [.. Enumerable.Range(0, MaxEagerApplicationGroups).Select(Rule)];
             var anchor = profile.Apps[anchorIndex];
             SelectPage(0);
             await Task.Delay(180);
@@ -131,8 +170,12 @@ internal sealed partial class FluentWindow
                 throw new InvalidOperationException("Removing a selected application after a mode change affected the wrong rules");
             File.WriteAllText(Path.Combine(folder, "application-list-mode-checks.json"), JsonSerializer.Serialize(new
             {
-                EagerThrough = MaxEagerApplicationGroups, VirtualizedFrom = MaxEagerApplicationGroups + 1,
-                ScrollPreserved = true, SelectionPreserved = true, ExpansionPreserved = true, RemovedOnlySelected = true
+                EagerThrough = MaxEagerApplicationGroups,
+                VirtualizedFrom = MaxEagerApplicationGroups + 1,
+                ScrollPreserved = true,
+                SelectionPreserved = true,
+                ExpansionPreserved = true,
+                RemovedOnlySelected = true
             }, Store.JsonOptions));
         }
         finally
@@ -158,7 +201,9 @@ internal sealed partial class FluentWindow
                 BindProfile();
                 SelectPage(0);
                 await Task.Delay(250);
-                root.UpdateLayout(); Responsive(); root.UpdateLayout();
+                root.UpdateLayout();
+                Responsive();
+                root.UpdateLayout();
                 var content = C<Grid>("AppsContent");
                 var scroll = C<ScrollViewer>("MainScroll");
                 var list = C<ListView>("AppList");
@@ -196,7 +241,14 @@ internal sealed partial class FluentWindow
                 if (list.Visibility != Visibility.Visible || list.Items.Count != 1 || list.ActualHeight <= 0 || empty.Visibility != Visibility.Collapsed ||
                     content.RowDefinitions[4].ActualHeight < list.ActualHeight - .5)
                     throw new InvalidOperationException("Populated applications did not recover after the empty state: " + height);
-                reports.Add(new { Width = 800, Height = height, EmptyText = textBounds, VisibleText = visibleText, PopulatedListHeight = list.ActualHeight });
+                reports.Add(new
+                {
+                    Width = 800,
+                    Height = height,
+                    EmptyText = textBounds,
+                    VisibleText = visibleText,
+                    PopulatedListHeight = list.ActualHeight
+                });
                 scroll.ChangeView(null, 0, null, true);
             }
             File.WriteAllText(Path.Combine(folder, "empty-applications-layout-checks.json"), JsonSerializer.Serialize(reports, Store.JsonOptions));
@@ -225,7 +277,9 @@ internal sealed partial class FluentWindow
                 root.RequestedTheme = size.Width == 800 ? ElementTheme.Dark : ElementTheme.Light;
                 SelectPage(4);
                 await Task.Delay(300);
-                root.UpdateLayout(); Responsive(); root.UpdateLayout();
+                root.UpdateLayout();
+                Responsive();
+                root.UpdateLayout();
                 var scroll = C<ScrollViewer>("ProfileSettingsScroll");
                 var mainScroll = C<ScrollViewer>("MainScroll");
                 var content = C<StackPanel>("ProfileSettingsContent");
@@ -288,7 +342,19 @@ internal sealed partial class FluentWindow
                     if (name != "ValidateButton" && action.ActualWidth > 260)
                         throw new InvalidOperationException("Profile footer action stretches unnecessarily: " + name);
                 }
-                reports.Add(new { size.Width, size.Height, ContentWidth = content.ActualWidth, TwoColumns = twoColumns, Source = sourceBounds, Routing = routeBounds, Applications = appsBounds, Sites = sitesBounds, scroll.ExtentWidth, scroll.ViewportWidth });
+                reports.Add(new
+                {
+                    size.Width,
+                    size.Height,
+                    ContentWidth = content.ActualWidth,
+                    TwoColumns = twoColumns,
+                    Source = sourceBounds,
+                    Routing = routeBounds,
+                    Applications = appsBounds,
+                    Sites = sitesBounds,
+                    scroll.ExtentWidth,
+                    scroll.ViewportWidth
+                });
                 mainScroll.ChangeView(null, mainScroll.ScrollableHeight, null, true);
                 await Task.Delay(100);
                 await CaptureElement(root, "profile-settings-bottom-" + size.Width);
@@ -351,9 +417,21 @@ internal sealed partial class FluentWindow
                             throw new InvalidOperationException("Sidebar navigation labels do not align: " + item.Button);
                         iconLeft = iconBounds.Left;
                         textLeft = textBounds.Left;
-                        measured.Add(new { Control = item.Button, item.Selected, Button = buttonBounds, Icon = iconBounds, Label = textBounds });
+                        measured.Add(new
+                        {
+                            Control = item.Button,
+                            item.Selected,
+                            Button = buttonBounds,
+                            Icon = iconBounds,
+                            Label = textBounds
+                        });
                     }
-                    reports.Add(new { Compact = narrow, Page = targetPage, Controls = measured });
+                    reports.Add(new
+                    {
+                        Compact = narrow,
+                        Page = targetPage,
+                        Controls = measured
+                    });
                 }
             }
             File.WriteAllText(Path.Combine(folder, "sidebar-navigation-checks.json"), JsonSerializer.Serialize(reports, Store.JsonOptions));
@@ -447,13 +525,13 @@ internal sealed partial class FluentWindow
             binding = true;
             foreach (int count in new[] { 10, 15 })
             {
-                settings.Profiles = Enumerable.Range(1, count).Select(i => new VpnProfile
+                settings.Profiles = [.. Enumerable.Range(1, count).Select(i => new VpnProfile
                 {
                     Name = $"{i:00} · " + (i % 3 == 0 ? "Очень длинное название профиля для проверки обрезки текста" : i % 3 == 1 ? "Работа и приложения" : "Браузеры и расширения"),
                     Icon = Icons[1 + (i - 1) % (Icons.Length - 1)].Key,
                     IconColor = (i - 1) % Palette.Length,
                     SourceId = settings.Sources.FirstOrDefault()?.Id ?? ""
-                }).ToList();
+                })];
                 settings.SelectedProfileId = settings.Profiles[^1].Id;
                 BindAll();
                 SelectPage(0);

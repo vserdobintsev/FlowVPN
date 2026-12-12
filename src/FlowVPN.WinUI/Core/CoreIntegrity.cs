@@ -19,26 +19,51 @@ internal sealed class CoreIntegrity : IDisposable
 
     public static CoreIntegrity Start(ProcessStartInfo start)
     {
-        if (start.UseShellExecute || start.Arguments.Length != 0)
-            throw new InvalidOperationException("Движок запускается напрямую с отдельными аргументами.");
+        ValidateStart(start);
         var lease = Acquire();
         try
         {
-            start.FileName = Store.Bin;
-            start.WorkingDirectory = Store.CoreDirectory;
-            start.Environment.Remove("OPENAI_API_KEY");
-            // A WinExe has no console of its own. AttachConsole/FreeConsole during
-            // a graceful stop can also leave stale std handles in the parent.
-            bool closeInput = !start.RedirectStandardInput;
-            bool discardOutput = !start.RedirectStandardOutput, discardError = !start.RedirectStandardError;
-            start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
-            lease.process = System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException("Не удалось запустить sing-box.");
-            if (closeInput) lease.process.StandardInput.Close();
-            if (discardOutput) lease.process.BeginOutputReadLine();
-            if (discardError) lease.process.BeginErrorReadLine();
+            lease.Launch(start);
             return lease;
         }
         catch { lease.Dispose(); throw; }
+    }
+
+    // The previous process and all its redirected streams must be finished. The file
+    // and directory handles stay open continuously from verification through both launches.
+    public void StartNext(ProcessStartInfo start)
+    {
+        ValidateStart(start);
+        if (!Process.HasExited)
+            throw new InvalidOperationException("Предыдущая команда движка ещё выполняется.");
+        Process.Dispose();
+        process = null;
+        Launch(start);
+    }
+
+    static void ValidateStart(ProcessStartInfo start)
+    {
+        if (start.UseShellExecute || start.Arguments.Length != 0)
+            throw new InvalidOperationException("Движок запускается напрямую с отдельными аргументами.");
+    }
+
+    void Launch(ProcessStartInfo start)
+    {
+        start.FileName = Store.Bin;
+        start.WorkingDirectory = Store.CoreDirectory;
+        start.Environment.Remove("OPENAI_API_KEY");
+        // A WinExe has no console of its own. AttachConsole/FreeConsole during
+        // a graceful stop can also leave stale std handles in the parent.
+        bool closeInput = !start.RedirectStandardInput;
+        bool discardOutput = !start.RedirectStandardOutput, discardError = !start.RedirectStandardError;
+        start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
+        process = System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException("Не удалось запустить sing-box.");
+        if (closeInput)
+            process.StandardInput.Close();
+        if (discardOutput)
+            process.BeginOutputReadLine();
+        if (discardError)
+            process.BeginErrorReadLine();
     }
 
     public static CoreIntegrity Acquire()
@@ -55,7 +80,10 @@ internal sealed class CoreIntegrity : IDisposable
                     throw new InvalidDataException("Некорректное имя файла движка.");
                 var handle = OpenChecked(Path.Combine(Store.CoreDirectory, item.Name), false);
                 FileStream file;
-                try { file = new FileStream(handle, FileAccess.Read); }
+                try
+                {
+                    file = new FileStream(handle, FileAccess.Read);
+                }
                 catch { handle.Dispose(); throw; }
                 lease.files.Add(file);
                 Verify(file, item.Value.GetString()!);
@@ -67,7 +95,11 @@ internal sealed class CoreIntegrity : IDisposable
     internal static CoreIntegrity LockDirectories(string path)
     {
         var lease = new CoreIntegrity();
-        try { lease.LockDirectoryChain(path); return lease; }
+        try
+        {
+            lease.LockDirectoryChain(path);
+            return lease;
+        }
         catch { lease.Dispose(); throw; }
     }
     void LockDirectoryChain(string path)
@@ -109,7 +141,10 @@ internal sealed class CoreIntegrity : IDisposable
         catch { handle.Dispose(); throw; }
     }
     [StructLayout(LayoutKind.Sequential)]
-    struct FileAttributeTagInfo { public FileAttributes Attributes; public uint ReparseTag; }
+    struct FileAttributeTagInfo
+    {
+        public FileAttributes Attributes; public uint ReparseTag;
+    }
     [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     static extern SafeFileHandle CreateFile(string path, uint access, FileShare share, IntPtr security, uint disposition, uint flags, IntPtr template);

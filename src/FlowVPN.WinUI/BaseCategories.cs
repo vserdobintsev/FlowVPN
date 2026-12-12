@@ -1,8 +1,8 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Markup;
-using System.ComponentModel;
 
 namespace FlowVPN;
 
@@ -15,7 +15,8 @@ internal sealed partial class FluentWindow
     void BindBaseCategories()
     {
         var saved = BaseDomainSelection.From(settings);
-        if (baseDraft == null || baseDraft.Identity == baseDraftSavedIdentity) baseDraft = saved;
+        if (baseDraft == null || baseDraft.Identity == baseDraftSavedIdentity)
+            baseDraft = saved;
         baseDraftSavedIdentity = saved.Identity;
         var combo = C<ComboBox>("DomainCategoryCombo");
         bool previous = binding;
@@ -45,24 +46,43 @@ internal sealed partial class FluentWindow
         caution.Message = string.Join(" ", new[] { privateDomains ? "Категория «Частные домены» может направить локальные адреса через VPN." : "",
             ads ? "Рекламные домены будут направляться через VPN. Это не блокировщик рекламы." : "" }.Where(s => s.Length > 0));
         var chips = C<Grid>("DomainCategoryChips");
-        chips.Children.Clear(); chips.RowDefinitions.Clear(); chips.ColumnDefinitions.Clear();
+        chips.Children.Clear();
+        chips.RowDefinitions.Clear();
+        chips.ColumnDefinitions.Clear();
         int columns = chips.ActualWidth >= 560 ? 2 : 1;
-        for (int column = 0; column < columns; column++) chips.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        for (int column = 0; column < columns; column++)
+            chips.ColumnDefinitions.Add(new()
+            {
+                Width = new(1, GridUnitType.Star)
+            });
         for (int index = 0; index < baseDraft.AdditionalCategories.Count; index++)
         {
-            if (index % columns == 0) chips.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            if (index % columns == 0)
+                chips.RowDefinitions.Add(new()
+                {
+                    Height = GridLength.Auto
+                });
             string id = baseDraft.AdditionalCategories[index];
             var content = new Grid { ColumnSpacing = 10 };
-            content.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-            content.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            content.ColumnDefinitions.Add(new()
+            {
+                Width = new(1, GridUnitType.Star)
+            });
+            content.ColumnDefinitions.Add(new()
+            {
+                Width = GridLength.Auto
+            });
             content.Children.Add(new TextBlock { Text = DomainCategories.Describe(id).Name, TextTrimming = TextTrimming.CharacterEllipsis });
             var close = new FontIcon { Glyph = "\uE711", FontSize = 12 };
-            Grid.SetColumn(close, 1); content.Children.Add(close);
+            Grid.SetColumn(close, 1);
+            content.Children.Add(close);
             var chip = new Button { Content = content, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, CornerRadius = new(8), IsEnabled = !busy };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, "Убрать категорию «" + DomainCategories.Describe(id).Name + "»");
             ToolTipService.SetToolTip(chip, DomainCategories.Describe(id).Description + "\nНажмите, чтобы убрать из выбора.");
             chip.Click += (_, _) => { baseDraft = BaseDomainSelection.Create(baseDraft!.BaseCategory, baseDraft.AdditionalCategories.Where(c => c != id)); BindBaseCategories(); };
-            Grid.SetRow(chip, index / columns); Grid.SetColumn(chip, index % columns); chips.Children.Add(chip);
+            Grid.SetRow(chip, index / columns);
+            Grid.SetColumn(chip, index % columns);
+            chips.Children.Add(chip);
         }
     }
     void HookBaseCategories()
@@ -70,7 +90,8 @@ internal sealed partial class FluentWindow
         Hook("DomainRepositoryLink", () => { Process.Start(new ProcessStartInfo(DomainRepository.Repository) { UseShellExecute = true }); return Task.CompletedTask; });
         C<ComboBox>("DomainCategoryCombo").SelectionChanged += (_, _) =>
         {
-            if (binding || switchingCategory || updating || C<ComboBox>("DomainCategoryCombo").SelectedItem is not DomainCategory chosen) return;
+            if (binding || switchingCategory || updating || C<ComboBox>("DomainCategoryCombo").SelectedItem is not DomainCategory chosen)
+                return;
             baseDraft = BaseDomainSelection.Create(chosen.Id, (baseDraft?.AdditionalCategories ?? []).Where(id => id != chosen.Id));
             BindBaseCategories();
         };
@@ -80,7 +101,8 @@ internal sealed partial class FluentWindow
         C<Grid>("DomainCategoryChips").SizeChanged += (_, _) =>
         {
             var chips = C<Grid>("DomainCategoryChips");
-            if (chips.ColumnDefinitions.Count != (chips.ActualWidth >= 560 ? 2 : 1)) BindBaseCategories();
+            if (chips.ColumnDefinitions.Count != (chips.ActualWidth >= 560 ? 2 : 1))
+                BindBaseCategories();
         };
     }
 
@@ -96,8 +118,10 @@ internal sealed partial class FluentWindow
             get => selected;
             set
             {
-                if (selected == value) return;
-                if (change(this, value)) selected = value;
+                if (selected == value)
+                    return;
+                if (change(this, value))
+                    selected = value;
                 PropertyChanged?.Invoke(this, new(nameof(Selected)));
             }
         }
@@ -106,12 +130,14 @@ internal sealed partial class FluentWindow
 
     async Task ShowAdditionalCategories()
     {
-        if (dialogOpen || updating || switchingCategory || windowClosed) return;
+        if (dialogOpen || updating || switchingCategory || windowClosed)
+            return;
         var catalog = DomainCategories.Read();
         if (!catalog.Any(c => !PrimaryDomainCategory(c.Id) && c.Id != "none"))
         {
             await RunBaseOperation(null, true, catalogOnly: true);
-            if (windowClosed) return;
+            if (windowClosed)
+                return;
             catalog = DomainCategories.Read();
         }
         var draft = baseDraft ?? BaseDomainSelection.From(settings);
@@ -137,19 +163,30 @@ internal sealed partial class FluentWindow
         var panel = new StackPanel { Spacing = 12, Width = Math.Clamp(root.ActualWidth - 180, 320, 480) };
         var search = new TextBox { PlaceholderText = "Название или категория" };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(search, "Найти дополнительную доменную категорию");
-        var group = new ComboBox { ItemsSource = CategoryFilters, DisplayMemberPath = nameof(CategoryFilter.Name), SelectedIndex = 0,
-            HorizontalAlignment = HorizontalAlignment.Left, MaxWidth = 300 };
+        var group = new ComboBox
+        {
+            ItemsSource = CategoryFilters,
+            DisplayMemberPath = nameof(CategoryFilter.Name),
+            SelectedIndex = 0,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            MaxWidth = 300
+        };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(group, "Группа доменных категорий");
         var count = new TextBlock { FontSize = 12, Opacity = .75 };
         var warning = new InfoBar { IsOpen = false, IsClosable = false, Severity = InfoBarSeverity.Warning };
-        var list = new ListView { SelectionMode = ListViewSelectionMode.None, HorizontalContentAlignment = HorizontalAlignment.Stretch, Height = Math.Clamp(root.ActualHeight - 454, 160, 380) };
-        list.ItemTemplate = (DataTemplate)XamlReader.Load("""
+        var list = new ListView
+        {
+            SelectionMode = ListViewSelectionMode.None,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Height = Math.Clamp(root.ActualHeight - 454, 160, 380),
+            ItemTemplate = (DataTemplate)XamlReader.Load("""
             <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
              <CheckBox IsChecked="{Binding Selected, Mode=TwoWay}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" MinHeight="48" AutomationProperties.Name="{Binding Name}" AutomationProperties.HelpText="{Binding SelectionHint}" Padding="0">
               <StackPanel Spacing="4" Margin="12,8,8,8"><TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"/><TextBlock Text="{Binding SelectionHint}" Visibility="{Binding HintVisibility}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/></StackPanel>
              </CheckBox>
             </DataTemplate>
-            """);
+            """)
+        };
         ContentDialog? modal = null;
         bool pickerClosed = false;
         CategoryChoice[] choices = [];
@@ -157,7 +194,7 @@ internal sealed partial class FluentWindow
         void Count()
         {
             count.Text = $"Выбрано: {selected.Count} из {BaseDomainSelection.MaxAdditionalCategories}. Изменения применяются на странице базы.";
-            if (modal != null) modal.PrimaryButtonText = selected.Count == 0 ? "Сохранить выбор" : $"Выбрать · {selected.Count}";
+            modal?.PrimaryButtonText = selected.Count == 0 ? "Сохранить выбор" : $"Выбрать · {selected.Count}";
         }
         bool Change(CategoryChoice choice, bool value)
         {
@@ -167,7 +204,10 @@ internal sealed partial class FluentWindow
                 warning.IsOpen = true;
                 return false;
             }
-            if (value) selected.Add(choice.Id); else selected.Remove(choice.Id);
+            if (value)
+                selected.Add(choice.Id);
+            else
+                selected.Remove(choice.Id);
             warning.IsOpen = false;
             Count();
             // Defer filtering until the two-way binding setter has committed the new selection.
@@ -175,9 +215,9 @@ internal sealed partial class FluentWindow
                 DispatcherQueue.TryEnqueue(() => { if (!windowClosed && !pickerClosed) Filter(); });
             return true;
         }
-        choices = catalog.Where(c => !PrimaryDomainCategory(c.Id) && c.Id != "none" && c.Id != draft.BaseCategory).Concat(selected.Select(DomainCategories.Describe))
+        choices = [.. catalog.Where(c => !PrimaryDomainCategory(c.Id) && c.Id != "none" && c.Id != draft.BaseCategory).Concat(selected.Select(DomainCategories.Describe))
             .DistinctBy(c => c.Id).OrderByDescending(c => selected.Contains(c.Id)).ThenBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase)
-            .Select(c => new CategoryChoice(c, selected.Contains(c.Id), Change)).ToArray();
+            .Select(c => new CategoryChoice(c, selected.Contains(c.Id), Change))];
         void Filter()
         {
             string query = search.Text.Trim();
@@ -193,8 +233,14 @@ internal sealed partial class FluentWindow
         search.TextChanged += (_, _) => Filter();
         group.SelectionChanged += (_, _) => Filter();
         panel.Children.Add(new TextBlock { Text = "Списки RunetFreedom дополняют основной: выбранные домены направляются через VPN для всех профилей.", TextWrapping = TextWrapping.Wrap });
-        panel.Children.Add(group); panel.Children.Add(search); panel.Children.Add(count); panel.Children.Add(warning); panel.Children.Add(list); panel.Children.Add(empty);
-        Count(); Filter();
+        panel.Children.Add(group);
+        panel.Children.Add(search);
+        panel.Children.Add(count);
+        panel.Children.Add(warning);
+        panel.Children.Add(list);
+        panel.Children.Add(empty);
+        Count();
+        Filter();
         return new(panel, search, group, list, choices, selected, dialog => { modal = dialog; dialog.Closed += (_, _) => pickerClosed = true; Count(); });
     }
 
@@ -204,7 +250,8 @@ internal sealed partial class FluentWindow
         // Bottom alignment keeps Apply visible together with the selection summary above it.
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
-            if (windowClosed || page != 1 || dialogOpen || !C<Button>("ApplyDomainCategories").IsEnabled) return;
+            if (windowClosed || page != 1 || dialogOpen || !C<Button>("ApplyDomainCategories").IsEnabled)
+                return;
             C<FrameworkElement>("BasePage").UpdateLayout();
             C<FrameworkElement>("DomainSelectionActions").StartBringIntoView(new BringIntoViewOptions
             {

@@ -31,7 +31,11 @@ internal sealed partial class FluentWindow
         timer.Stop();
         var presenter = AppWindow.Presenter as OverlappedPresenter ?? throw new InvalidOperationException("The sweep requires a desktop window.");
         bool maximized = presenter.State == OverlappedPresenterState.Maximized;
-        if (maximized) { presenter.Restore(); await Task.Delay(200); }
+        if (maximized)
+        {
+            presenter.Restore();
+            await Task.Delay(200);
+        }
         var initialSize = AppWindow.Size;
         var initialPosition = AppWindow.Position;
         int initialPage = page;
@@ -55,11 +59,14 @@ internal sealed partial class FluentWindow
         static double Dip(double value) => Math.Round(value, 2);
         bool Shown(FrameworkElement? element)
         {
-            if (element == null || !element.IsLoaded) return false;
+            if (element == null || !element.IsLoaded)
+                return false;
             for (DependencyObject? ancestor = element; ancestor != null; ancestor = VisualTreeHelper.GetParent(ancestor))
             {
-                if (ancestor is UIElement { Visibility: Visibility.Collapsed }) return false;
-                if (ReferenceEquals(ancestor, root)) return true;
+                if (ancestor is UIElement { Visibility: Visibility.Collapsed })
+                    return false;
+                if (ReferenceEquals(ancestor, root))
+                    return true;
             }
             return false;
         }
@@ -106,9 +113,12 @@ internal sealed partial class FluentWindow
             var header = overview ? AgentView<TextBlock>("OverviewTitle") : null;
             var recent = overview ? AgentView<StackPanel>("RecentChats") : null;
             var model = overview ? AgentView<TextBlock>("OverviewModel") : null;
-            if (!Shown(header)) header = null;
-            if (!Shown(recent)) recent = null;
-            if (!Shown(model)) model = null;
+            if (!Shown(header))
+                header = null;
+            if (!Shown(recent))
+                recent = null;
+            if (!Shown(model))
+                model = null;
             var open = overview ? AgentView<Button>("ExpandOverview") : null;
             var entry = open ?? agentToggle;
             var entryBox = VisualBounds(entry, root);
@@ -116,12 +126,17 @@ internal sealed partial class FluentWindow
             var hit = VisualTreeHelper.FindElementsInHostCoordinates(center, root).FirstOrDefault();
             bool hitEntry = false;
             for (DependencyObject? item = hit; item != null; item = VisualTreeHelper.GetParent(item))
-                if (ReferenceEquals(item, entry)) { hitEntry = true; break; }
+                if (ReferenceEquals(item, entry))
+                {
+                    hitEntry = true;
+                    break;
+                }
             var paneEntry = agentPane?.FindName("ExpandOverview") as Button;
             int tabEntries = new[] { agentToggle, paneEntry }.Count(b => b != null && Shown(b) && b.IsEnabled && b.IsTabStop);
             bool Available(Button? button)
             {
-                if (button == null || !button.IsEnabled || !Shown(button)) return false;
+                if (button == null || !button.IsEnabled || !Shown(button))
+                    return false;
                 var b = VisualBounds(button, root);
                 return b.Width >= 24 && b.Height >= 24 && b.Left >= box.Left - 1 && b.Top >= box.Top - 1 &&
                     b.Right <= box.Right + 1 && b.Bottom <= box.Bottom + 1;
@@ -133,7 +148,7 @@ internal sealed partial class FluentWindow
             bool fresh = overview && Available(AgentView<Button>("Fresh"));
             bool full = features.Format == "full";
             bool commands = overview ? !shortcut && canOpen && library == full && fresh == full : shortcut;
-            string actions = string.Join("|", new[] { (shortcut,"Shortcut"), (canOpen,"Open"), (library,"Library"), (fresh,"New") }
+            string actions = string.Join("|", new[] { (shortcut, "Shortcut"), (canOpen, "Open"), (library, "Library"), (fresh, "New") }
                 .Where(action => action.Item1).Select(action => action.Item2));
             double gap = root.ActualWidth - realCard.Right;
             return new(direction, target, Dip(root.ActualWidth), Dip(root.ActualHeight), Dip(sidebar.ActualWidth), Dip(page.Left), Dip(page.Right),
@@ -168,11 +183,18 @@ internal sealed partial class FluentWindow
             AppWindow.Move(new(work.X, work.Y));
             // A discovery pass locates every changing interval on the actual monitor in both directions.
             var coarse = new SortedSet<int> { low, limit };
-            void Add(int n) { if (n >= low && n <= limit) coarse.Add(n); }
-            foreach (var n in new[] { 1100, 1200, 1231, 1249, 1344, 1360, 1400, 1440, 1450, 1536, 1544, 1600, 1688, 1707, 1710, 1750, 1800 }) Add(n);
-            for (int n = 1250; n <= 1710; n += 12) Add(n);
+            void Add(int n)
+            {
+                if (n >= low && n <= limit)
+                    coarse.Add(n);
+            }
+            foreach (var n in new[] { 1100, 1200, 1231, 1249, 1344, 1360, 1400, 1440, 1450, 1536, 1544, 1600, 1688, 1707, 1710, 1750, 1800 })
+                Add(n);
+            for (int n = 1250; n <= 1710; n += 12)
+                Add(n);
             var grid = new SortedSet<int>(coarse);
-            for (int n = Math.Max(low, approachStart - 1); n <= Math.Min(limit, firstOverview + 1); n++) grid.Add(n);
+            for (int n = Math.Max(low, approachStart - 1); n <= Math.Min(limit, firstOverview + 1); n++)
+                grid.Add(n);
             async Task Probe(IEnumerable<int> path)
             {
                 int? last = null;
@@ -184,7 +206,8 @@ internal sealed partial class FluentWindow
                     if (last.HasValue && current != previous)
                         for (int j = Math.Max(low, Math.Min(last.Value, n) - 3); j <= Math.Min(limit, Math.Max(last.Value, n) + 3); j++)
                             grid.Add(j);
-                    previous = current; last = n;
+                    previous = current;
+                    last = n;
                 }
             }
             await Probe(coarse);
@@ -206,14 +229,14 @@ internal sealed partial class FluentWindow
                 }
             var grow = samples.Where(s => s.Direction == "grow").ToArray();
             var shrink = samples.Where(s => s.Direction == "shrink").ToArray();
-            static int[] Crossings(SweepRow[] run) => run.Zip(run.Skip(1))
-                .Where(pair => pair.First.Overview != pair.Second.Overview).Select(pair => pair.Second.Target).ToArray();
+            static int[] Crossings(SweepRow[] run) => [.. run.Zip(run.Skip(1))
+                .Where(pair => pair.First.Overview != pair.Second.Overview).Select(pair => pair.Second.Target)];
             int[] growthTransitions = Crossings(grow), shrinkTransitions = Crossings(shrink);
             static (string Format, bool Label, bool Model) State(SweepRow row) => (row.Format, row.EntryLabelVisible, row.ModelVisible);
-            static List<object> FormatTransitions(SweepRow[] run) => run.Zip(run.Skip(1))
+            static List<object> FormatTransitions(SweepRow[] run) => [.. run.Zip(run.Skip(1))
                 .Where(pair => State(pair.First) != State(pair.Second))
                 .Select(pair => (object)new { from = pair.First.Format, to = pair.Second.Format, target = pair.Second.Target,
-                    width = pair.Second.Width, labelVisible = pair.Second.EntryLabelVisible, modelVisible = pair.Second.ModelVisible }).ToList();
+                    width = pair.Second.Width, labelVisible = pair.Second.EntryLabelVisible, modelVisible = pair.Second.ModelVisible })];
             var formatGrowthTransitions = FormatTransitions(grow);
             var formatShrinkTransitions = FormatTransitions(shrink);
             var growingPane = grow.Zip(grow.Skip(1)).Where(p => p.First.Overview && p.Second.Overview);
@@ -222,13 +245,15 @@ internal sealed partial class FluentWindow
                 p.Second.PaneWidth < p.First.PaneWidth - 1).Select(p => p.Second.Target).ToArray();
             if (requestedShots.Count == 0)
             {
-                foreach (int n in new[] { low, 1300, 1400, 1500, limit }) requestedShots.Add(Math.Clamp(n, low, limit));
+                foreach (int n in new[] { low, 1300, 1400, 1500, limit })
+                    requestedShots.Add(Math.Clamp(n, low, limit));
                 foreach (var change in grow.Zip(grow.Skip(1)).Where(p => p.First.Format != p.Second.Format))
                     requestedShots.Add(change.Second.Target);
                 if (growthTransitions.Length != 0)
                 {
                     int first = growthTransitions[0];
-                    foreach (int n in new[] { first - 1, first, first + 12 }) requestedShots.Add(Math.Clamp(n, low, limit));
+                    foreach (int n in new[] { first - 1, first, first + 12 })
+                        requestedShots.Add(Math.Clamp(n, low, limit));
                 }
             }
             var screenshots = new List<SweepShot>();
@@ -262,11 +287,14 @@ internal sealed partial class FluentWindow
                 profileSettings.Add(new(n, Dip(root.ActualWidth), Overview(), Dip(scroll.ViewportWidth), Dip(content.ActualWidth),
                     Grid.GetColumn(routing), Dip(source.Width), Dip(route.Width), Dip(source.Left), Dip(route.Left), overlap, file));
             }
-            int[] geometryDifferences = grow.Zip(shrink.Reverse()).Where(pair =>
-                (pair.First with { Direction = "shrink" }) != pair.Second).Select(pair => pair.First.Target).ToArray();
+            int[] geometryDifferences = [.. grow.Zip(shrink.Reverse()).Where(pair =>
+                (pair.First with { Direction = "shrink" }) != pair.Second).Select(pair => pair.First.Target)];
             var tests = new List<string>();
             var issues = new List<string>();
-            void Record(bool pass, string text) { (pass ? tests : issues).Add(text); }
+            void Record(bool pass, string text)
+            {
+                (pass ? tests : issues).Add(text);
+            }
             Record(samples.Count == grid.Count * 2, "Measured every requested width in both directions");
             Record(!engine.Running && !engine.Busy, "The sweep used no VPN tunnel");
             Record(samples.All(s => s.Overview != s.Toggle), "The overview card and the standalone shortcut never appear together");
@@ -277,13 +305,19 @@ internal sealed partial class FluentWindow
             var boundary = grow.Zip(grow.Skip(1)).Where(p => !p.First.Overview && p.Second.Overview).ToArray();
             var boundaryGeometry = boundary.Select(p => new
             {
-                hiddenAt = p.First.Width, visibleAt = p.Second.Width,
-                freeBefore = Dip(p.First.Width - p.First.MainRight), columnBefore = p.First.ColumnWidth, columnAfter = p.Second.ColumnWidth,
+                hiddenAt = p.First.Width,
+                visibleAt = p.Second.Width,
+                freeBefore = Dip(p.First.Width - p.First.MainRight),
+                columnBefore = p.First.ColumnWidth,
+                columnAfter = p.Second.ColumnWidth,
                 sidebarDelta = Dip(p.Second.SidebarWidth - p.First.SidebarWidth),
-                pageLeftDelta = Dip(p.Second.MainLeft - p.First.MainLeft), pageRightDelta = Dip(p.Second.MainRight - p.First.MainRight),
-                contentRightDelta = Dip(p.Second.CardRight - p.First.CardRight), cardTopDelta = Dip(p.Second.CardTop - p.First.CardTop),
+                pageLeftDelta = Dip(p.Second.MainLeft - p.First.MainLeft),
+                pageRightDelta = Dip(p.Second.MainRight - p.First.MainRight),
+                contentRightDelta = Dip(p.Second.CardRight - p.First.CardRight),
+                cardTopDelta = Dip(p.Second.CardTop - p.First.CardTop),
                 cardHeightDelta = Dip(p.Second.CardHeight - p.First.CardHeight),
-                entryCenterXDelta = Dip(p.Second.EntryCenterX - p.First.EntryCenterX), entryCenterYDelta = Dip(p.Second.EntryCenterY - p.First.EntryCenterY)
+                entryCenterXDelta = Dip(p.Second.EntryCenterX - p.First.EntryCenterX),
+                entryCenterYDelta = Dip(p.Second.EntryCenterY - p.First.EntryCenterY)
             }).ToArray();
             Record(boundaryGeometry.All(b => Math.Abs(b.pageLeftDelta) <= 1.5 &&
                 Math.Abs(b.contentRightDelta) <= 1.5 && Math.Abs(b.sidebarDelta) <= 1.5 &&
@@ -323,11 +357,31 @@ internal sealed partial class FluentWindow
             var options = new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true };
             Store.Atomic(Path.Combine(Store.Data, "agent-overview-sweep.json"), JsonSerializer.SerializeToUtf8Bytes(new
             {
-                label = Environment.GetEnvironmentVariable("FLOWVPN_AGENT_SWEEP_LABEL") ?? "", scale, workAreaWidthPixels = work.Width,
-                workAreaHeightPixels = work.Height, low, limit, screenshotHeight = height, passed = tests.Count, tests, issues,
-                tunnelStarted = engine.Running, growthTransitions, shrinkTransitions, formatGrowthTransitions, formatShrinkTransitions,
-                geometryDifferences, nonMonotonicWidths, hiddenColumnWidths, boundaryGeometry, coveredFormats, outsideDisplayRange,
-                coverage = outsideDisplayRange.Length == 0 ? "full" : "partial", samples, screenshots, profileSettings
+                label = Environment.GetEnvironmentVariable("FLOWVPN_AGENT_SWEEP_LABEL") ?? "",
+                scale,
+                workAreaWidthPixels = work.Width,
+                workAreaHeightPixels = work.Height,
+                low,
+                limit,
+                screenshotHeight = height,
+                passed = tests.Count,
+                tests,
+                issues,
+                tunnelStarted = engine.Running,
+                growthTransitions,
+                shrinkTransitions,
+                formatGrowthTransitions,
+                formatShrinkTransitions,
+                geometryDifferences,
+                nonMonotonicWidths,
+                hiddenColumnWidths,
+                boundaryGeometry,
+                coveredFormats,
+                outsideDisplayRange,
+                coverage = outsideDisplayRange.Length == 0 ? "full" : "partial",
+                samples,
+                screenshots,
+                profileSettings
             }, options));
             WriteSweepCsv(samples, options);
         }
@@ -336,7 +390,8 @@ internal sealed partial class FluentWindow
             SelectPage(initialPage);
             AppWindow.Move(initialPosition);
             AppWindow.Resize(initialSize);
-            if (maximized) presenter.Maximize();
+            if (maximized)
+                presenter.Maximize();
         }
     }
 
@@ -346,7 +401,8 @@ internal sealed partial class FluentWindow
         foreach (var row in rows)
         {
             var fields = JsonSerializer.SerializeToElement(row, options).EnumerateObject().ToArray();
-            if (output.Length == 0) output.AppendLine(string.Join(",", fields.Select(field => field.Name)));
+            if (output.Length == 0)
+                output.AppendLine(string.Join(",", fields.Select(field => field.Name)));
             // All string columns are fixed tokens; multiple actions use a pipe.
             output.AppendLine(string.Join(",", fields.Select(field => field.Value.ValueKind == JsonValueKind.Null ? "" : field.Value.ToString())));
         }

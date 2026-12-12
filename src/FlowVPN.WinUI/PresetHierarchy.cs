@@ -23,7 +23,7 @@ internal static class PresetHierarchy
     public static string QualifiedName(PresetDefinition definition, IReadOnlyList<PresetDefinition> definitions) =>
         definition.ParentId.Length == 0 ? definition.Name : definition.Name + " · " + definitions.First(d => d.Id == definition.ParentId).Name;
     public static bool HasChildren(CatalogApp app, IEnumerable<CatalogApp> presets) => presets.Any(p => p.ParentId == app.PresetId && app.PresetId.Length > 0);
-    public static List<CatalogApp> Children(string parent, IEnumerable<CatalogApp> presets) => presets.Where(p => p.ParentId == parent).ToList();
+    public static List<CatalogApp> Children(string parent, IEnumerable<CatalogApp> presets) => [.. presets.Where(p => p.ParentId == parent)];
     public static string Context(CatalogApp app, IEnumerable<CatalogApp> presets) => presets.FirstOrDefault(p => p.PresetId == app.ParentId)?.Name ?? "";
     public static bool Matches(CatalogApp app, string query, IEnumerable<CatalogApp> presets) =>
         (app.Name + " " + Context(app, presets) + " " + app.Path + " " + string.Join(" ", app.Rules.Select(r => r.Name)))

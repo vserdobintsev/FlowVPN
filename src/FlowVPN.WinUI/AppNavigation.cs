@@ -9,6 +9,8 @@ internal sealed partial class FluentWindow
     static readonly PageInfo[] Pages = [new(0, "AppsPage"), new(1, "BasePage", true), new(2, "SourcesPage", true), new(3, "LogsPage"), new(4, "ProfileSettingsPage"), new(5, "UpdatesPage", true), new(6, "StartupPage", true), new(7, "AboutPage", true), new(8, "ProfileSetsPage", true), new(9, "ModulesPage", true), new(10, "TrafficPage")];
     static PageInfo Page(int id) => Pages.First(p => p.Id == id);
     bool navigating;
+    readonly LogTail mainLogTail = new(160), consoleLogTail = new(30);
+    string? displayedLogProfile;
     void SelectPage(int index)
     {
         if (navigating)
@@ -17,6 +19,10 @@ internal sealed partial class FluentWindow
         try
         {
             int previousPage = page;
+            if (previousPage == 0 && index != 0)
+                RememberApplicationScroll();
+            if (previousPage == 3 && index != 3)
+                ClearDisplayedLog();
             if (previousPage != index)
                 C<InfoBar>("ProfileSetupFeedback").IsOpen = false;
             page = index;
@@ -44,7 +50,8 @@ internal sealed partial class FluentWindow
             var navigation = C<NavigationView>(general ? "SettingsNavigation" : "SectionNavigation");
             navigation.SelectedItem = catalog ? null : navigation.MenuItems.OfType<NavigationViewItem>().First(item => int.TryParse(item.Tag?.ToString(), out int tag) && tag == index);
             UpdateHeading();
-            if (index == 1 && !inTray) UpdateBaseMetadata();
+            if (index == 1 && !inTray)
+                UpdateBaseMetadata();
             if (index == 5)
                 RefreshUpdates();
             if (index == 6)
@@ -78,17 +85,46 @@ internal sealed partial class FluentWindow
         Directory.CreateDirectory(folder);
         return folder;
     }
-    void UpdateLog()
+    void ClearDisplayedLog()
     {
-        C<TextBlock>("LogScope").Text = "Последние сообщения профиля «" + (Profile?.Name ?? "—") + "».";
+        displayedLogProfile = null;
+        mainLogTail.Clear();
+        consoleLogTail.Clear();
+        C<TextBox>("LogText").Text = "";
+    }
+
+    void UpdateLog(bool force = false)
+    {
+        string scope = "Последние сообщения профиля «" + (Profile?.Name ?? "—") + "».";
+        var heading = C<TextBlock>("LogScope");
+        if (heading.Text != scope)
+            heading.Text = scope;
         if (Profile == null)
         {
+            ClearDisplayedLog();
             C<TextBox>("LogText").Text = "Выберите профиль.";
             return;
         }
-        string folder = Store.ProfileLogs(Profile.Id), main = Path.Combine(folder, "sing-box.log"), console = Path.Combine(folder, "console.log");
-        C<TextBox>("LogText").Text = !File.Exists(main) && !File.Exists(console)
-            ? "У этого профиля пока нет записей. Они появятся после подключения."
-            : string.Join("\n", Store.Tail(main, 160)) + "\n\nСистемные сообщения:\n" + string.Join("\n", Store.Tail(console, 30));
+        string folder = Store.ProfileLogs(Profile.Id);
+        bool mainChanged = mainLogTail.Refresh(Path.Combine(folder, "sing-box.log"), force);
+        bool consoleChanged = consoleLogTail.Refresh(Path.Combine(folder, "console.log"), force);
+        bool sameProfile = displayedLogProfile == Profile.Id;
+        if (sameProfile && !mainChanged && !consoleChanged)
+            return;
+        displayedLogProfile = Profile.Id;
+        var box = C<TextBox>("LogText");
+        string selected = sameProfile ? box.SelectedText : "";
+        int start = box.SelectionStart;
+        box.Text = mainLogTail.Exists || consoleLogTail.Exists
+            ? mainLogTail.Text + "\n\nСистемные сообщения:\n" + consoleLogTail.Text
+            : "У этого профиля пока нет записей. Они появятся после подключения.";
+        if (selected.Length > 0)
+        {
+            string displayed = box.Text;
+            if (start > displayed.Length || !displayed.AsSpan(start).StartsWith(selected, StringComparison.Ordinal))
+                start = displayed.IndexOf(selected, StringComparison.Ordinal);
+            if (start >= 0)
+                box.Select(start, selected.Length);
+        }
     }
 }

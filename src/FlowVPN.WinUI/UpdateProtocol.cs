@@ -107,6 +107,10 @@ internal static class UpdateProtocol
         string hash = Convert.ToHexString(SHA256.HashData(stream));
         if (!hash.Equals(release.Sha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Контрольная сумма пакета не совпадает.");
+        ValidateManifest(stream, release);
+    }
+    internal static void ValidateManifest(Stream stream, UpdateRelease release)
+    {
         stream.Position = 0;
         using var zip = new ZipArchive(stream, ZipArchiveMode.Read, true);
         var manifests = zip.Entries.Where(e => e.FullName.Equals("AppxManifest.xml", StringComparison.OrdinalIgnoreCase)).ToArray();

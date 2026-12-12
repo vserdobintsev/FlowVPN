@@ -17,12 +17,13 @@ import (
 )
 
 var (
-	ipHelper       = windows.NewLazySystemDLL("iphlpapi.dll")
-	getTCPTable    = ipHelper.NewProc("GetExtendedTcpTable")
-	getUDPTable    = ipHelper.NewProc("GetExtendedUdpTable")
-	errOwnership   = errors.New("cannot establish local socket ownership")
-	tcpTableBuffer ownerTableBuffer
-	udpTableBuffer ownerTableBuffer
+	ipHelper               = windows.NewLazySystemDLL("iphlpapi.dll")
+	getTCPTable            = ipHelper.NewProc("GetExtendedTcpTable")
+	getUDPTable            = ipHelper.NewProc("GetExtendedUdpTable")
+	errOwnership           = errors.New("cannot establish local socket ownership")
+	tcpTableBuffer         ownerTableBuffer
+	udpTableBuffer         ownerTableBuffer
+	udpParallelTableBuffer ownerTableBuffer
 )
 
 func elevated() bool {
@@ -64,8 +65,8 @@ type ownerTableBuffer struct {
 
 const maxOwnerTableBytes = 8 * 1024 * 1024
 
-// The caller holds buffer.mu through lookup. Reuse one bounded buffer per table,
-// perform one native snapshot per packet, and never cache an ownership decision.
+// The caller holds buffer.mu through lookup. Reuse bounded buffers, perform
+// a fresh native snapshot per packet and never cache an ownership decision.
 func ownerTable(proc *windows.LazyProc, class uintptr, buffer *ownerTableBuffer) ([]byte, error) {
 	if len(buffer.bytes) == 0 {
 		buffer.bytes = make([]byte, 4096)
@@ -129,9 +130,15 @@ func tcpOwnerFromTable(table []byte, client, server netip.AddrPort) (uint32, err
 }
 
 func udpOwnedBy(address netip.AddrPort, pid uint32) bool {
-	udpTableBuffer.mu.Lock()
-	defer udpTableBuffer.mu.Unlock()
-	table, err := ownerTable(getUDPTable, 1, &udpTableBuffer) // UDP_TABLE_OWNER_PID
+	// Only allocate the second snapshot on contention. Limit native lookups
+	// to two at a time even when many associations are active.
+	buffer := &udpTableBuffer
+	if !buffer.mu.TryLock() {
+		buffer = &udpParallelTableBuffer
+		buffer.mu.Lock()
+	}
+	defer buffer.mu.Unlock()
+	table, err := ownerTable(getUDPTable, 1, buffer) // UDP_TABLE_OWNER_PID
 	return err == nil && udpOwnerFromTable(table, address, pid)
 }
 
@@ -146,8 +153,11 @@ func udpOwnerFromTable(table []byte, address netip.AddrPort, pid uint32) bool {
 	found := false
 	for i := 0; i < count; i++ {
 		row := table[4+i*12 : 4+(i+1)*12]
+		if binary.BigEndian.Uint16(row[4:6]) != address.Port() {
+			continue
+		}
 		endpoint := tableAddress(row[:8])
-		if endpoint.Port() != address.Port() || (!endpoint.Addr().IsUnspecified() && endpoint.Addr() != address.Addr()) {
+		if !endpoint.Addr().IsUnspecified() && endpoint.Addr() != address.Addr() {
 			continue
 		}
 		if binary.LittleEndian.Uint32(row[8:12]) != pid {

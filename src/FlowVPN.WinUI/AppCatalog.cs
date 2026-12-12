@@ -148,6 +148,6 @@ internal static class AppCatalog
                 rule.IconPath = app.IconPath.Length > 0 ? app.IconPath : app.Path;
             }
         bool Covered(CatalogApp a) => bundled.Any(b => b.Rules.Any(rule => (b.SuggestedPatterns == null || b.SuggestedPatterns.Contains(rule.Pattern)) && System.Text.RegularExpressions.Regex.IsMatch(a.Path, rule.Pattern)));
-        return bundled.Concat(apps.Values.Where(a => !Covered(a))).OrderByDescending(a => a.Running).ThenBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        return [.. bundled.Concat(apps.Values.Where(a => !Covered(a))).OrderByDescending(a => a.Running).ThenBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase)];
     }
 }

@@ -13,7 +13,8 @@ internal static class TrafficHistoryChecks
         check(history.Gap(time.AddSeconds(1)) && !history.Gap(time.AddSeconds(2)) && !history.Copy()[1].Available, "An outage adds one explicit gap instead of zero samples");
         check(history.Add(2, time.AddSeconds(3), 10, 20) && !TrafficHistory.Continuous(history.Copy()[1], history.Copy()[2]), "Fresh samples resume after an outage without bridging it");
         var paused = history.Copy();
-        for (int i = 3; i < 1200; i++) history.Add(i, time.AddSeconds(i + 1), i, i * 2);
+        for (int i = 3; i < 1200; i++)
+            history.Add(i, time.AddSeconds(i + 1), i, i * 2);
         check(history.Count == TrafficHistory.Capacity && history.Copy()[0].At == time.AddSeconds(301) && history.Copy()[^1].At == time.AddSeconds(1200), "Traffic ring keeps the newest 900 ordered samples");
         var expected = history.Copy();
         foreach (var (from, through) in new[] { (0, 2), (300, 301), (885, 945), (1140, 1200), (1200, 5000), (1300, 1400), (1200, 1199) })
@@ -25,10 +26,12 @@ internal static class TrafficHistoryChecks
                 "Live and paused chart windows preserve inclusive boundaries across ring wrap: " + (from, through));
         }
         var before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 32; i++) GC.KeepAlive(history.Copy());
+        for (int i = 0; i < 32; i++)
+            GC.KeepAlive(history.Copy());
         long fullBytes = GC.GetAllocatedBytesForCurrentThread() - before;
         before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 32; i++) GC.KeepAlive(history.Window(time.AddSeconds(1140), time.AddSeconds(1200)));
+        for (int i = 0; i < 32; i++)
+            GC.KeepAlive(history.Window(time.AddSeconds(1140), time.AddSeconds(1200)));
         long windowBytes = GC.GetAllocatedBytesForCurrentThread() - before;
         check(windowBytes < fullBytes / 8, $"One-minute chart allocates less than one eighth of a full ring copy ({windowBytes} vs {fullBytes} bytes per 32 renders)");
         check(TrafficHistory.Nearest([], time) == -1 && TrafficHistory.Nearest(expected, time) == 0 &&
@@ -49,6 +52,10 @@ internal static class TrafficHistoryChecks
         var addresses = TrafficConnectionGroups.Build(connections, TrafficGrouping.Address, TrafficSort.Total, "");
         check(addresses.Count == 2 && addresses[0].Connections.Count == 2 && addresses[1].Name == "192.0.2.3", "Address grouping merges domain case and retains IP-only connections");
         check(TrafficConnectionGroups.Build(connections, TrafficGrouping.Application, TrafficSort.Total, "192.0.2.2").Single().Connections.Single().Id == "2", "Connection search includes destination IPs");
+        check(TrafficConnectionGroups.Build(connections, TrafficGrouping.Application, TrafficSort.Total, "BROWSER").Single().Connections.Count == 2,
+            "Single-term search includes application paths without regard to case");
+        check(TrafficConnectionGroups.Build(connections, TrafficGrouping.Address, TrafficSort.Total, "example.org 192.0.2.2").Single().Connections.Single().Id == "2",
+            "Phrases can span the host and destination IP fields");
         check(TrafficConnectionGroups.Sum(long.MaxValue - 1, 8) == long.MaxValue, "Large active traffic totals saturate instead of overflowing");
         check(TrafficConnectionGroups.Build([], TrafficGrouping.Address, TrafficSort.Uploaded, "").Count == 0, "Empty connection snapshots remain empty rather than preserving closed sockets");
     }

@@ -1,6 +1,6 @@
 module github.com/vserdobintsev/FlowVPN/modules/outline-transport
 
-go 1.27.4
+go 1.27.5
 
 require (
 	golang.getoutline.org/sdk v0.1.0

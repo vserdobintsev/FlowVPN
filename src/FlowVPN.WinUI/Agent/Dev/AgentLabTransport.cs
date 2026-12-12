@@ -6,7 +6,10 @@ using System.Text.Json;
 
 namespace FlowVPN;
 
-internal enum AgentLabScenario { Reply, Slow, RateLimit, Quota, Disconnect, Tool, Attachments }
+internal enum AgentLabScenario
+{
+    Reply, Slow, RateLimit, Quota, Disconnect, Tool, Attachments
+}
 
 internal sealed record AgentLabOption(AgentLabScenario Value, string Title, string Prompt)
 {
@@ -42,15 +45,31 @@ internal sealed class AgentLabTransport : HttpMessageHandler
     private AgentLabScenario scenario;
     private bool armed = true;
     private string domain = NewDomain();
-    internal AgentLabScenario Selected { get { lock (gate) return scenario; } }
+    internal AgentLabScenario Selected
+    {
+        get
+        {
+            lock (gate)
+                return scenario;
+        }
+    }
     internal void Select(AgentLabScenario value)
     {
-        if (!Enum.IsDefined(value)) throw new ArgumentOutOfRangeException(nameof(value));
-        lock (gate) { scenario = value; armed = true; domain = NewDomain(); }
+        if (!Enum.IsDefined(value))
+            throw new ArgumentOutOfRangeException(nameof(value));
+        lock (gate)
+        {
+            scenario = value;
+            armed = true;
+            domain = NewDomain();
+        }
     }
     private static string NewDomain() => "demo-" + Guid.NewGuid().ToString("N")[..10] + ".example";
     private static HttpResponseMessage Json(object body, HttpStatusCode status = HttpStatusCode.OK) =>
-        new(status) { Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json") };
+        new(status)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json")
+        };
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
@@ -59,28 +78,56 @@ internal sealed class AgentLabTransport : HttpMessageHandler
         if (target is not { IsAbsoluteUri: true } || target.Scheme != "https" || !target.IsDefaultPort ||
             target.UserInfo.Length > 0 || target.Query.Length > 0 || target.Fragment.Length > 0 ||
             target.Host is not ("primary.flowvpn-agent.invalid" or "reserve.flowvpn-agent.invalid"))
-            return Json(new { error = new { code = "lab_destination_unavailable" } }, HttpStatusCode.Forbidden);
+            return Json(new
+            {
+                error = new
+                {
+                    code = "lab_destination_unavailable"
+                }
+            }, HttpStatusCode.Forbidden);
         bool primary = target.Host == "primary.flowvpn-agent.invalid";
         if (request.Headers.Authorization?.Scheme != "Bearer" ||
             request.Headers.Authorization.Parameter != (primary ? AgentLabFixtures.PrimaryKey : AgentLabFixtures.SecondaryKey))
-            return Json(new { error = new { code = "invalid_api_key" } }, HttpStatusCode.Unauthorized);
+            return Json(new
+            {
+                error = new
+                {
+                    code = "invalid_api_key"
+                }
+            }, HttpStatusCode.Unauthorized);
         if (request.Method == HttpMethod.Get && target.AbsolutePath == "/v1/models")
-            return Json(new { data = new[] { new { id = AgentLabFixtures.Model }, new { id = AgentLabFixtures.TextModel } } });
+            return Json(new
+            {
+                data = new[] { new { id = AgentLabFixtures.Model }, new { id = AgentLabFixtures.TextModel } }
+            });
         bool responses = target.AbsolutePath == "/v1/responses";
         if (request.Method != HttpMethod.Post || !responses && target.AbsolutePath != "/v1/chat/completions" || request.Content == null)
-            return Json(new { error = new { code = "not_found" } }, HttpStatusCode.NotFound);
+            return Json(new
+            {
+                error = new
+                {
+                    code = "not_found"
+                }
+            }, HttpStatusCode.NotFound);
         using var doc = JsonDocument.Parse(await request.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false));
         var root = doc.RootElement;
         string? model = Field(root, "model");
         if (model is not (AgentLabFixtures.Model or AgentLabFixtures.TextModel))
-            return Json(new { error = new { code = "model_not_found" } }, HttpStatusCode.NotFound);
+            return Json(new
+            {
+                error = new
+                {
+                    code = "model_not_found"
+                }
+            }, HttpStatusCode.NotFound);
         var input = root.GetProperty(responses ? "input" : "messages");
         var instruction = responses ? Field(root, "instructions") : Field(input[0], "content");
         if (instruction?.StartsWith(FluentWindow.ConversationMetadataTask, StringComparison.Ordinal) == true)
             return MetadataReply(responses);
         var last = input[input.GetArrayLength() - 1];
         bool receipt = Field(last, "role") == "tool" || Field(last, "type") == "function_call_output";
-        if (receipt) return Reply(responses, [Receipt(Field(last, responses ? "output" : "content"))]);
+        if (receipt)
+            return Reply(responses, [Receipt(Field(last, responses ? "output" : "content"))]);
 
         AgentLabScenario selected;
         bool first;
@@ -95,8 +142,15 @@ internal sealed class AgentLabTransport : HttpMessageHandler
         if (first && selected is AgentLabScenario.RateLimit or AgentLabScenario.Quota)
         {
             bool rate = selected == AgentLabScenario.RateLimit;
-            var rejected = Json(new { error = new { code = rate ? "rate_limit_exceeded" : "insufficient_quota" } }, HttpStatusCode.TooManyRequests);
-            if (rate) rejected.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(5));
+            var rejected = Json(new
+            {
+                error = new
+                {
+                    code = rate ? "rate_limit_exceeded" : "insufficient_quota"
+                }
+            }, HttpStatusCode.TooManyRequests);
+            if (rate)
+                rejected.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(5));
             return rejected;
         }
         if (selected == AgentLabScenario.Disconnect && first)
@@ -109,7 +163,13 @@ internal sealed class AgentLabTransport : HttpMessageHandler
         }
         var (text, images) = Contents(last);
         if (images > 0 && model == AgentLabFixtures.TextModel)
-            return Json(new { error = new { code = "unsupported_input" } }, HttpStatusCode.BadRequest);
+            return Json(new
+            {
+                error = new
+                {
+                    code = "unsupported_input"
+                }
+            }, HttpStatusCode.BadRequest);
         if (selected == AgentLabScenario.Attachments)
         {
             int attachments = 0;
@@ -134,21 +194,26 @@ internal sealed class AgentLabTransport : HttpMessageHandler
 
     private static bool HasDomainTool(JsonElement tool)
     {
-        if (Field(tool, "name") == "vpn_add_domain") return true;
-        if (tool.TryGetProperty("function", out var f) && Field(f, "name") == "vpn_add_domain") return true;
+        if (Field(tool, "name") == "vpn_add_domain")
+            return true;
+        if (tool.TryGetProperty("function", out var f) && Field(f, "name") == "vpn_add_domain")
+            return true;
         return tool.TryGetProperty("tools", out var nested) && nested.EnumerateArray().Any(HasDomainTool);
     }
 
     private static (string Text, int Images) Contents(JsonElement message)
     {
         var content = message.GetProperty("content");
-        if (content.ValueKind == JsonValueKind.String) return (content.GetString() ?? "", 0);
+        if (content.ValueKind == JsonValueKind.String)
+            return (content.GetString() ?? "", 0);
         int count = 0;
         var text = new StringBuilder();
         foreach (var piece in content.EnumerateArray())
         {
-            if (Field(piece, "type") is "image_url" or "input_image") count++;
-            else text.Append(Field(piece, "text"));
+            if (Field(piece, "type") is "image_url" or "input_image")
+                count++;
+            else
+                text.Append(Field(piece, "text"));
         }
         return (text.ToString(), count);
     }
@@ -174,10 +239,25 @@ internal sealed class AgentLabTransport : HttpMessageHandler
     private static HttpResponseMessage CallTool(bool responses, string currentDomain)
     {
         string id = "lab-" + Guid.NewGuid().ToString("N");
-        string args = JsonSerializer.Serialize(new { profile_id = AgentLabFixtures.PrimaryProfile, domain = currentDomain });
-        string frame = responses ? Event(new { type = "response.completed", response = new { status = "completed", output = new[]
-            { new { type = "function_call", call_id = id, name = "vpn_add_domain", arguments = args } } } }) :
-            Choice(new { tool_calls = new[] { new { index = 0, id, type = "function", function = new { name = "vpn_add_domain", arguments = args } } } }, "tool_calls");
+        string args = JsonSerializer.Serialize(new
+        {
+            profile_id = AgentLabFixtures.PrimaryProfile,
+            domain = currentDomain
+        });
+        string frame = responses ? Event(new
+        {
+            type = "response.completed",
+            response = new
+            {
+                status = "completed",
+                output = new[]
+            { new { type = "function_call", call_id = id, name = "vpn_add_domain", arguments = args } }
+            }
+        }) :
+            Choice(new
+            {
+                tool_calls = new[] { new { index = 0, id, type = "function", function = new { name = "vpn_add_domain", arguments = args } } }
+            }, "tool_calls");
         return Frames([frame, "data: [DONE]\n\n"], 0, false);
     }
 
@@ -187,15 +267,28 @@ internal sealed class AgentLabTransport : HttpMessageHandler
         if (!disconnect)
         {
             object[] output = [new { type = "message", role = "assistant", content = new[] { new { type = "output_text", text = string.Concat(pieces) } } }];
-            frames.Add(responses ? Event(new { type = "response.completed", response = new { status = "completed", output } })
-                : Choice(new { }, "stop") + "data: [DONE]\n\n");
+            frames.Add(responses ? Event(new
+            {
+                type = "response.completed",
+                response = new
+                {
+                    status = "completed",
+                    output
+                }
+            })
+                : Choice(new
+                {
+                }, "stop") + "data: [DONE]\n\n");
         }
         return Frames(frames, delay, disconnect);
     }
 
     private static string Event(object o) => "data: " + JsonSerializer.Serialize(o) + "\n\n";
     private static string Choice(object delta, string? finish = null) =>
-        Event(new { choices = new[] { new { index = 0, delta, finish_reason = finish } } });
+        Event(new
+        {
+            choices = new[] { new { index = 0, delta, finish_reason = finish } }
+        });
     private static HttpResponseMessage Frames(IReadOnlyList<string> frames, int delay, bool disconnect)
     {
         var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new LabStream(frames, delay, disconnect)) };
@@ -211,8 +304,13 @@ internal sealed class AgentLabTransport : HttpMessageHandler
         public override bool CanSeek => false;
         public override bool CanWrite => false;
         public override long Length => throw new NotSupportedException();
-        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-        public override void Flush() { }
+        public override long Position
+        {
+            get => throw new NotSupportedException(); set => throw new NotSupportedException();
+        }
+        public override void Flush()
+        {
+        }
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
@@ -222,15 +320,18 @@ internal sealed class AgentLabTransport : HttpMessageHandler
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
         {
             ct.ThrowIfCancellationRequested();
-            if (buffer.Length == 0) return 0;
+            if (buffer.Length == 0)
+                return 0;
             if (pending.IsEmpty)
             {
                 if (index == frames.Count)
                 {
-                    if (disconnect) throw new IOException("Разрыв тестового потока.");
+                    if (disconnect)
+                        throw new IOException("Разрыв тестового потока.");
                     return 0;
                 }
-                if (index > 0 && delay > 0) await Task.Delay(delay, ct).ConfigureAwait(false);
+                if (index > 0 && delay > 0)
+                    await Task.Delay(delay, ct).ConfigureAwait(false);
                 pending = Encoding.UTF8.GetBytes(frames[index++]);
             }
             int count = Math.Min(pending.Length, buffer.Length);

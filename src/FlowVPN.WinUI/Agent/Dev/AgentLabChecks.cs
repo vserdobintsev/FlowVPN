@@ -76,14 +76,18 @@ internal static class AgentLabChecks
 
     private static async Task<AgentProviderException> Expect(AgentProviderError kind, Func<Task> action)
     {
-        try { await action(); }
+        try
+        {
+            await action();
+        }
         catch (AgentProviderException ex) when (ex.Kind == kind) { return ex; }
         throw new InvalidOperationException("Expected fixture error " + kind);
     }
 
     private static void Check(bool condition, string description)
     {
-        if (!condition) throw new InvalidOperationException(description);
+        if (!condition)
+            throw new InvalidOperationException(description);
     }
 }
 #endif

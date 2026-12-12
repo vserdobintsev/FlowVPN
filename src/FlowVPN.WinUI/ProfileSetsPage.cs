@@ -53,7 +53,8 @@ internal sealed partial class FluentWindow
 
     void ReleaseSetCards()
     {
-        if (setCardsReleased) return;
+        if (setCardsReleased)
+            return;
         setCardsReleased = true;
         DisposeProfileSets();
         sets.CardIcons = sets.MemberIcons = null;
@@ -64,9 +65,11 @@ internal sealed partial class FluentWindow
 
     void RestoreSetCards()
     {
-        if (!setCardsReleased || inTray) return;
+        if (!setCardsReleased || inTray)
+            return;
         setCardsReleased = false;
-        if (sets.Loaded) BindProfileSets();
+        if (sets.Loaded)
+            BindProfileSets();
     }
 
     void HookProfileSets()
@@ -129,13 +132,15 @@ internal sealed partial class FluentWindow
         sets.Search.TextChanged += (_, _) => { if (!sets.Binding) BuildProfileSetCards(); };
         sets.Operation.SelectionChanged += (_, _) =>
         {
-            if (sets.Binding) return;
+            if (sets.Binding)
+                return;
             sets.BaseId = null;
             RefreshProfileSetResult();
         };
         sets.Base.SelectionChanged += (_, _) =>
         {
-            if (sets.Binding) return;
+            if (sets.Binding)
+                return;
             sets.BaseId = (sets.Base.SelectedItem as ComboBoxItem)?.Tag as string;
             RefreshProfileSetResult();
         };
@@ -160,7 +165,8 @@ internal sealed partial class FluentWindow
 
     async Task RefreshProfileSets()
     {
-        if (sets.Busy || windowClosed) return;
+        if (sets.Busy || windowClosed)
+            return;
         sets.Busy = true;
         sets.Refresh.IsEnabled = false;
         sets.Compose.IsEnabled = false;
@@ -171,14 +177,16 @@ internal sealed partial class FluentWindow
         try
         {
             var fresh = await DiscoverPresets(windowLifetime.Token);
-            if (windowClosed) return;
+            if (windowClosed)
+                return;
             int selectedCount = sets.Selected.Count;
             detectedPresets = fresh;
             BindProfileSets();
             sets.Loaded = true;
             if (sets.Selected.Count < selectedCount)
                 SetCatalogStatus("Некоторые наборы изменились", "Проверьте выбор: обновлённые или удалённые наборы больше не участвуют в композиции.", InfoBarSeverity.Warning);
-            else sets.Status.IsOpen = false;
+            else
+                sets.Status.IsOpen = false;
         }
         catch (OperationCanceledException) when (windowLifetime.IsCancellationRequested) { }
         catch (Exception)
@@ -215,7 +223,8 @@ internal sealed partial class FluentWindow
 
     void BuildProfileSetCards()
     {
-        if (setCardsReleased) return;
+        if (setCardsReleased)
+            return;
         sets.CardIcons?.Cancel();
         sets.CardIcons?.Dispose();
         sets.CardIcons = CancellationTokenSource.CreateLinkedTokenSource(windowLifetime.Token);
@@ -266,10 +275,13 @@ internal sealed partial class FluentWindow
         {
             if (sets.Composing)
             {
-                if (button.IsChecked == true) sets.Selected.Add(entry.Id);
-                else sets.Selected.Remove(entry.Id);
+                if (button.IsChecked == true)
+                    sets.Selected.Add(entry.Id);
+                else
+                    sets.Selected.Remove(entry.Id);
             }
-            else sets.ViewedId = entry.Id;
+            else
+                sets.ViewedId = entry.Id;
             UpdateSetCardSelection();
             RefreshProfileSetResult();
         };
@@ -292,7 +304,8 @@ internal sealed partial class FluentWindow
 
     void SetComposition(bool enabled)
     {
-        if (sets.Binding) return;
+        if (sets.Binding)
+            return;
         sets.Composing = enabled;
         sets.Selected.Clear();
         sets.BaseId = null;
@@ -321,7 +334,7 @@ internal sealed partial class FluentWindow
         string instruction = "";
         if (sets.Composing)
         {
-            var operation = (sets.Operation.SelectedItem as ComboBoxItem)?.Tag is ProfileSetOperation selected ? selected : ProfileSetOperation.Union;
+            var operation = sets.Operation.SelectedItem is ComboBoxItem { Tag: ProfileSetOperation selected } ? selected : ProfileSetOperation.Union;
             sets.OperationHint.Text = operation switch
             {
                 ProfileSetOperation.Intersection => "Только приложения, которые есть в каждом наборе.",
@@ -336,23 +349,31 @@ internal sealed partial class FluentWindow
                 foreach (var operand in sets.Entries.Where(item => sets.Selected.Contains(item.Id)))
                     sets.Base.Items.Add(new ComboBoxItem { Content = operand.Name, Tag = operand.Id });
                 sets.Base.SelectedItem = sets.Base.Items.OfType<ComboBoxItem>().FirstOrDefault(item => (string)item.Tag == sets.BaseId);
-                if (sets.Base.SelectedItem == null) sets.BaseId = null;
+                if (sets.Base.SelectedItem == null)
+                    sets.BaseId = null;
                 sets.Base.Visibility = operation == ProfileSetOperation.Difference ? Visibility.Visible : Visibility.Collapsed;
             }
             finally { sets.Binding = false; }
-            if (sets.Selected.Count < 2) instruction = "Выберите не меньше двух наборов для композиции.";
-            else if (operation == ProfileSetOperation.Difference && sets.BaseId == null) instruction = "Выберите исходный набор: из него будут вычтены приложения остальных.";
-            try { sets.Result = instruction.Length > 0 ? [] : ProfileSetCatalog.Evaluate(sets.Entries, sets.Selected, operation, sets.BaseId); }
+            if (sets.Selected.Count < 2)
+                instruction = "Выберите не меньше двух наборов для композиции.";
+            else if (operation == ProfileSetOperation.Difference && sets.BaseId == null)
+                instruction = "Выберите исходный набор: из него будут вычтены приложения остальных.";
+            try
+            {
+                sets.Result = instruction.Length > 0 ? [] : ProfileSetCatalog.Evaluate(sets.Entries, sets.Selected, operation, sets.BaseId);
+            }
             catch (InvalidDataException exception) { sets.Result = []; instruction = exception.Message; }
         }
-        else sets.Result = entry?.PresetIds ?? [];
+        else
+            sets.Result = entry?.PresetIds ?? [];
         ShowProfileSetMembers(sets.Result, instruction);
         UpdateSetSaveButton();
     }
 
     void ShowProfileSetMembers(IEnumerable<string> ids, string instruction)
     {
-        if (setCardsReleased) return;
+        if (setCardsReleased)
+            return;
         sets.MemberIcons?.Cancel();
         sets.MemberIcons?.Dispose();
         sets.MemberIcons = CancellationTokenSource.CreateLinkedTokenSource(windowLifetime.Token);
@@ -384,12 +405,16 @@ internal sealed partial class FluentWindow
 
     void SaveComposedSet()
     {
-        if (!sets.Save.IsEnabled) return;
+        if (!sets.Save.IsEnabled)
+            return;
         int originalCount = settings.ApplicationSets.Count;
         try
         {
             var saved = ProfileSetCatalog.Create(settings, sets.Name.Text, sets.Result);
-            try { Store.Save(settings); }
+            try
+            {
+                Store.Save(settings);
+            }
             catch { settings.ApplicationSets.RemoveRange(originalCount, settings.ApplicationSets.Count - originalCount); throw; }
             sets.Composing = false;
             sets.Selected.Clear();
@@ -416,7 +441,8 @@ internal sealed partial class FluentWindow
     {
         var entry = sets.Entries.FirstOrDefault(item => item.Id == sets.ViewedId && item.IsCustom);
         var saved = settings.ApplicationSets.FirstOrDefault(item => item.Id == entry?.CustomSetId);
-        if (saved == null) return;
+        if (saved == null)
+            return;
         var name = new TextBox { Header = "Название набора", Text = saved.Name, MaxLength = ProfileSetCatalog.MaximumNameLength, MinWidth = 300 };
         var error = new InfoBar { Severity = InfoBarSeverity.Error, IsClosable = false };
         var form = new StackPanel { Spacing = 12 };
@@ -454,15 +480,22 @@ internal sealed partial class FluentWindow
     async Task DeleteProfileSet()
     {
         var entry = sets.Entries.FirstOrDefault(item => item.Id == sets.ViewedId && item.IsCustom);
-        if (entry == null) return;
-        if (await Dialog("Удалить набор?", new TextBlock { Text = $"«{entry.Name}» будет удалён из библиотеки. Уже созданные профили сохранят свой состав.", TextWrapping = TextWrapping.Wrap, MaxWidth = 420 }, "Удалить") != ContentDialogResult.Primary || windowClosed) return;
+        if (entry == null)
+            return;
+        if (await Dialog("Удалить набор?", new TextBlock { Text = $"«{entry.Name}» будет удалён из библиотеки. Уже созданные профили сохранят свой состав.", TextWrapping = TextWrapping.Wrap, MaxWidth = 420 }, "Удалить") != ContentDialogResult.Primary || windowClosed)
+            return;
         int index = settings.ApplicationSets.FindIndex(item => item.Id == entry.CustomSetId);
-        if (index < 0) return;
+        if (index < 0)
+            return;
         var saved = settings.ApplicationSets[index];
         try
         {
-            if (!ProfileSetCatalog.Delete(settings, saved.Id)) return;
-            try { Store.Save(settings); }
+            if (!ProfileSetCatalog.Delete(settings, saved.Id))
+                return;
+            try
+            {
+                Store.Save(settings);
+            }
             catch { settings.ApplicationSets.Insert(index, saved); throw; }
             BindProfileSets();
             SetCatalogStatus("Набор удалён", $"«{saved.Name}» удалён из библиотеки.");
@@ -473,7 +506,10 @@ internal sealed partial class FluentWindow
     static string ProfileSetError(Exception exception) => exception is InvalidDataException ? exception.Message : "Не удалось сохранить настройки. Проверьте доступ к папке данных и повторите попытку.";
     async Task RunProfileSetAction(Func<Task> action)
     {
-        try { await action(); }
+        try
+        {
+            await action();
+        }
         catch (Exception exception) { if (!windowClosed) SetCatalogError(exception); }
     }
     void SetCatalogError(Exception exception) => SetCatalogStatus("Не удалось сохранить набор", ProfileSetError(exception), InfoBarSeverity.Error);
@@ -494,9 +530,11 @@ internal sealed partial class FluentWindow
             sets.Layout.ColumnDefinitions.Clear();
             sets.Layout.RowDefinitions.Clear();
             sets.Layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            if (columns == 2) sets.Layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            if (columns == 2)
+                sets.Layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             sets.Layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            if (columns == 1) sets.Layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            if (columns == 1)
+                sets.Layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Grid.SetColumn(sets.Detail, columns == 2 ? 1 : 0);
             Grid.SetRow(sets.Detail, columns == 2 ? 0 : 1);
         }
@@ -508,7 +546,8 @@ internal sealed partial class FluentWindow
     void ArrangeProfileSetCards()
     {
         int columns = sets.Cards.ActualWidth >= 520 ? 2 : 1;
-        if (sets.CardColumns == columns) return;
+        if (sets.CardColumns == columns)
+            return;
         sets.CardColumns = columns;
         sets.Cards.ColumnDefinitions.Clear();
         sets.Cards.RowDefinitions.Clear();
@@ -516,7 +555,8 @@ internal sealed partial class FluentWindow
             sets.Cards.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         for (int index = 0; index < sets.Cards.Children.Count; index++)
         {
-            if (index % columns == 0) sets.Cards.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            if (index % columns == 0)
+                sets.Cards.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Grid.SetColumn((FrameworkElement)sets.Cards.Children[index], index % columns);
             Grid.SetRow((FrameworkElement)sets.Cards.Children[index], index / columns);
         }

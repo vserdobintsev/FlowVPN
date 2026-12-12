@@ -11,7 +11,10 @@ internal sealed class PresetDefinition
     public string ParentId { get; set; } = "";
     public List<string> LegacyGroupIds { get; set; } = [];
     public string ProfileIcon { get; set; } = "network";
-    public bool RecommendedProfile { get; set; }
+    public bool RecommendedProfile
+    {
+        get; set;
+    }
     public List<PresetComponent> Components { get; set; } = [];
     public List<string> IconFiles { get; set; } = [];
 }
@@ -48,7 +51,7 @@ internal sealed record DetectedComponent(AppRule Rule, string Executable, bool S
 internal sealed record DetectedPreset(PresetDefinition Definition, List<DetectedComponent> Components)
 {
     public string Id => "preset:" + Definition.Id;
-    public List<AppRule> Rules => Components.Where(c => c.Available).Select(c => c.Rule).ToList();
+    public List<AppRule> Rules => [.. Components.Where(c => c.Available).Select(c => c.Rule)];
     public string Executable => Components.FirstOrDefault(c => c.Available)?.Executable ?? "";
     public bool Available => Components.Any(c => c.Available);
     public CatalogApp ToApp() => new()
@@ -134,7 +137,7 @@ internal static class AppPresets
                     foreach (string path in PresetDiscovery.Directories(template))
                     {
                         var executables = component.Recursive && component.FileOnly ? PresetDiscovery.Executables(path, component.Executable)
-                            : new[] { FindExecutable(path, component.Executable, component.Recursive || component.Executable.Length == 0) };
+                            : [FindExecutable(path, component.Executable, component.Recursive || component.Executable.Length == 0)];
                         foreach (string exe in executables.DefaultIfEmpty(""))
                         {
                             var rule = PresetDiscovery.Rule(template, path, exe, component);
@@ -246,7 +249,7 @@ internal static class ApplicationGroups
                 group.IconPath = icon;
             group.Rules.Add(rule);
         }
-        return groups.Values.ToList();
+        return [.. groups.Values];
     }
     public static void Add(VpnProfile profile, IEnumerable<AppRule> rules)
     {

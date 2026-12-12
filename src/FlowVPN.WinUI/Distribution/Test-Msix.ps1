@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory)][string]$PackagePath,
     [ValidateSet('Release','Preview')][string]$ExpectedMode = 'Release',
     [version]$ExpectedVersion,
-    [switch]$AllowUnsigned
+    [switch]$AllowUnsigned,
+    [string]$CoreLock = (Join-Path $PSScriptRoot '..\engine.lock.json')
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -100,15 +101,18 @@ try {
     if (!$zip.GetEntry('Markdig.dll') -or !$zip.GetEntry('licenses/Markdig.txt')) { throw 'The chat Markdown renderer or its license is missing' }
     if (!$zip.GetEntry('licenses/models.dev.txt')) { throw 'The models.dev catalog license is missing' }
     $runtimeConfig = [Text.Encoding]::UTF8.GetString((Read-ZipBytes $zip.GetEntry('FlowVPN.runtimeconfig.json'))) | ConvertFrom-Json
-    if ($runtimeConfig.runtimeOptions.configProperties.'System.StartupHookProvider.IsSupported' -ne $false) { throw 'Managed startup hooks must be disabled before the application entry point' }
-    $lock = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\engine.lock.json') -Raw | ConvertFrom-Json
-    foreach ($file in $lock.Files.PSObject.Properties) {
-        $entry = $zip.GetEntry('core/' + $file.Name)
-        if (!$entry) { throw "Bundled engine file is missing: $($file.Name)" }
-        $stream = $entry.Open()
-        try { if ([Convert]::ToHexString($sha.ComputeHash($stream)) -ne $file.Value) { throw "Bundled engine lock mismatch: $($file.Name)" } }
-        finally { $stream.Dispose() }
+    $runtimeLock = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../../tools/dotnet-runtime.lock.json') -Raw | ConvertFrom-Json -AsHashtable
+    foreach ($name in $runtimeLock.frameworks.Keys) {
+        $included = @($runtimeConfig.runtimeOptions.includedFrameworks | Where-Object name -eq $name)
+        if ($included.Count -ne 1 -or $included[0].version -ne $runtimeLock.version) { throw "Unexpected bundled runtime version for $name" }
+        $pin = $runtimeLock.frameworks[$name]
+        $runtimeStream = $zip.GetEntry($pin.file).Open()
+        try {
+            if ([Convert]::ToHexString($sha.ComputeHash($runtimeStream)) -ne $pin.fileSha256) { throw "Bundled runtime file mismatch: $($pin.file)" }
+        } finally { $runtimeStream.Dispose() }
     }
+    if ($runtimeConfig.runtimeOptions.configProperties.'System.StartupHookProvider.IsSupported' -ne $false) { throw 'Managed startup hooks must be disabled before the application entry point' }
+    $lock = & (Join-Path $PSScriptRoot 'Test-PackagedCore.ps1') -Archive $zip -CoreLock $CoreLock
     $report = [ordered]@{
         Package = [IO.Path]::GetFileName($PackagePath)
         SizeBytes = (Get-Item -LiteralPath $PackagePath).Length
@@ -124,6 +128,7 @@ try {
         ForbiddenPrivateFileNamesFound = $privateFiles.Count
         PrivateFileScanNote = 'Checks file-name patterns, not the semantic content of every file.'
         HasDotNetRuntime = $true
+        DotNetRuntimeVersion = $runtimeLock.version
         ManagedStartupHooksDisabled = $true
         AgentBuildBoundaryVerified = $agentBoundary.AgentBuildBoundaryVerified
         BundledEngineLockVerified = $true

@@ -2,9 +2,9 @@
 
 Нативный необязательный адаптер FlowVPN для Windows x64. Использует закреплённый Outline SDK, принимает аутентифицированный SOCKS5 на `127.0.0.1` и отправляет TCP/UDP через Shadowsocks. TUN, маршруты, системный DNS и настройки прокси не изменяет.
 
-Версия 1.0.2 собрана на Go 1.27.4 с Outline SDK v0.1.0. Размер EXE составляет 3 952 640 байт, SHA-256 — `fe8b51d9117a844ef7abbdf1179b9e7c23a971944996a731ffba4e3548c26369`. Для установки нужна версия FlowVPN, в каталоге которой закреплён этот модуль. [Выпуск 1.0.2](https://github.com/vserdobintsev/FlowVPN/releases/tag/outline-transport-v1.0.2).
+Кандидат 1.0.3 собран на Go 1.27.5 с Outline SDK v0.1.0. Размер и SHA-256 проверенного EXE закреплены в [каталоге FlowVPN](../../src/FlowVPN.WinUI/modules.lock.json). Обе стороны TCP-потока и UDP-ассоциации используют общий тайм-аут простоя. После закрытия одной стороны TCP действует отдельный конечный срок.
 
-Исходный архив включает локальную копию закреплённых Go-модулей для автономной сборки. [Архив исходников](https://github.com/vserdobintsev/FlowVPN/releases/download/outline-transport-v1.0.2/flowvpn-outline-transport-1.0.2-source.zip) · [Архив лицензий](https://github.com/vserdobintsev/FlowVPN/releases/download/outline-transport-v1.0.2/flowvpn-outline-transport-1.0.2-licenses.zip).
+Публикуемый комплект модуля включает автономные исходники, лицензии и контрольные суммы. [Предыдущий выпуск 1.0.2](https://github.com/vserdobintsev/FlowVPN/releases/tag/outline-transport-v1.0.2).
 
 ## Совместимость
 

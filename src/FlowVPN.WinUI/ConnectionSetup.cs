@@ -32,9 +32,14 @@ internal sealed partial class FluentWindow
         var hidden = new PasswordBox { Header = "Ключ или конфигурация", MaxLength = MaxConnectionText, PasswordRevealMode = PasswordRevealMode.Hidden };
         var editor = new TextBox
         {
-            Header = "Ключ или конфигурация", AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap,
-            FontFamily = new FontFamily("Consolas"), MinHeight = 170, MaxHeight = 260,
-            MaxLength = MaxConnectionText, Visibility = Visibility.Collapsed
+            Header = "Ключ или конфигурация",
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.NoWrap,
+            FontFamily = new FontFamily("Consolas"),
+            MinHeight = 170,
+            MaxHeight = 260,
+            MaxLength = MaxConnectionText,
+            Visibility = Visibility.Collapsed
         };
         ScrollViewer.SetVerticalScrollBarVisibility(editor, ScrollBarVisibility.Auto);
         ScrollViewer.SetHorizontalScrollBarVisibility(editor, ScrollBarVisibility.Auto);
@@ -60,8 +65,7 @@ internal sealed partial class FluentWindow
             detection = CancellationTokenSource.CreateLinkedTokenSource(windowLifetime.Token);
             var token = detection.Token;
             string snapshot = input;
-            if (activeDialog != null)
-                activeDialog.IsPrimaryButtonEnabled = false;
+            activeDialog?.IsPrimaryButtonEnabled = false;
             try
             {
                 await Task.Delay(250, token);
@@ -77,8 +81,7 @@ internal sealed partial class FluentWindow
                     ConnectionInputKind.OutlineKey or ConnectionInputKind.ShadowsocksJson => "Формат распознан. Параметры будут проверены при добавлении; VPN сейчас не запускается.",
                     _ => "Вставьте ключ или полную конфигурацию. Если у вас только адрес, порт и пароль, откройте «Параметры сервера…»."
                 };
-                if (activeDialog != null)
-                    activeDialog.IsPrimaryButtonEnabled = kind != ConnectionInputKind.Unknown;
+                activeDialog?.IsPrimaryButtonEnabled = kind != ConnectionInputKind.Unknown;
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception)
@@ -94,7 +97,11 @@ internal sealed partial class FluentWindow
         {
             input = value;
             synchronizing = true;
-            try { hidden.Password = value; editor.Text = value; }
+            try
+            {
+                hidden.Password = value;
+                editor.Text = value;
+            }
             finally { synchronizing = false; }
             DetectInput();
         }
@@ -129,7 +136,11 @@ internal sealed partial class FluentWindow
         void UpdateReveal()
         {
             synchronizing = true;
-            try { hidden.Password = input; editor.Text = input; }
+            try
+            {
+                hidden.Password = input;
+                editor.Text = input;
+            }
             finally { synchronizing = false; }
             hidden.Visibility = reveal.IsChecked == true ? Visibility.Collapsed : Visibility.Visible;
             editor.Visibility = reveal.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
@@ -275,7 +286,10 @@ internal sealed partial class FluentWindow
         using var picker = new WinForms.OpenFileDialog
         {
             Filter = "Конфигурации и ключи (*.ovpn;*.conf;*.txt;*.json)|*.ovpn;*.conf;*.txt;*.json|Все файлы (*.*)|*.*",
-            Multiselect = true, CheckFileExists = true, RestoreDirectory = true, Title = "Выберите файлы подключений"
+            Multiselect = true,
+            CheckFileExists = true,
+            RestoreDirectory = true,
+            Title = "Выберите файлы подключений"
         };
         if (picker.ShowDialog(new HwndOwner(this)) != WinForms.DialogResult.OK)
             return;
@@ -294,7 +308,10 @@ internal sealed partial class FluentWindow
             foreach (string path in paths)
             {
                 var kind = ConnectionInputKind.Unknown;
-                try { kind = await Task.Run(() => ConnectionInput.DetectFileAsync(path, windowLifetime.Token), windowLifetime.Token); }
+                try
+                {
+                    kind = await Task.Run(() => ConnectionInput.DetectFileAsync(path, windowLifetime.Token), windowLifetime.Token);
+                }
                 catch (OperationCanceledException) when (windowLifetime.IsCancellationRequested) { return; }
                 catch (Exception) { }
                 if (windowClosed)
@@ -319,13 +336,16 @@ internal sealed partial class FluentWindow
                 foreach (var row in selected)
                 {
                     token.ThrowIfCancellationRequested();
-                    try { sources.Add(await Task.Run(() => ConnectionInput.ImportFileAsync(row.Path, token: token), token)); }
+                    try
+                    {
+                        sources.Add(await Task.Run(() => ConnectionInput.ImportFileAsync(row.Path, token: token), token));
+                    }
                     catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                     catch (Exception) { failures.Add(Path.GetFileName(row.Path)); }
                 }
                 if (sources.Count == 0)
                     throw new InvalidDataException("Не удалось проверить файлы: " + string.Join(", ", failures.Take(8)) + ". Проверьте конфигурации и связанные сертификаты.");
-                return sources.ToArray();
+                return [.. sources];
             });
             if (result.Sources is { Length: > 0 } && !windowClosed)
                 await SaveConnections(result.Sources, unreadable.Concat(failures).ToArray());
@@ -348,7 +368,10 @@ internal sealed partial class FluentWindow
         importingConnections = true;
         C<Button>("AddConnectionButton").IsEnabled = false;
         C<Button>("ImportClientsButton").IsEnabled = false;
-        try { await action(); }
+        try
+        {
+            await action();
+        }
         catch (OperationCanceledException) when (windowClosed) { }
         finally
         {

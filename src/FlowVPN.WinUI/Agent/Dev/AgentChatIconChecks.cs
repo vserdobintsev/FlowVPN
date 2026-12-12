@@ -26,7 +26,11 @@ internal sealed partial class FluentWindow
             "The metadata instruction lists each ID with its meaning within a compact prompt");
         check(all.All(i =>
         {
-            string json = JsonSerializer.Serialize(new { icon = i.Id, title = "Проверка маршрута" });
+            string json = JsonSerializer.Serialize(new
+            {
+                icon = i.Id,
+                title = "Проверка маршрута"
+            });
             return TryReadConversationMetadata(json, out string title, out string id) && title == "Проверка маршрута" && id == i.Id;
         }), "Every catalog ID is accepted with a valid Unicode title in either JSON property order");
         string[] rejected =

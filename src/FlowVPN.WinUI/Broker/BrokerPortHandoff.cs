@@ -29,7 +29,8 @@ internal static class BrokerPortHandoff
                 // If cleanup fails, the exception propagates before a replacement can start.
                 await stop();
                 token.ThrowIfCancellationRequested();
-                if (attempt == MaximumAttempts) throw;
+                if (attempt == MaximumAttempts)
+                    throw;
             }
         }
     }
@@ -44,9 +45,13 @@ internal static class BrokerPortHandoff
             while (true)
             {
                 var socket = new TcpListener(IPAddress.Loopback, 0) { ExclusiveAddressUse = true };
-                try { socket.Start(); }
+                try
+                {
+                    socket.Start();
+                }
                 catch { socket.Dispose(); throw; }
-                if (usedPorts.Add(((IPEndPoint)socket.LocalEndpoint).Port)) return socket;
+                if (usedPorts.Add(((IPEndPoint)socket.LocalEndpoint).Port))
+                    return socket;
                 skipped.Add(socket);
             }
         }

@@ -26,7 +26,7 @@
     <ApplicationIcon>Assets/FlowVPN.ico</ApplicationIcon>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
     <Configurations>Debug;Release;AgentDev;MsixRelease;MsixPreview</Configurations>
-    <Version>1.7.0</Version>
+    <Version>1.7.1</Version>
     <FlowVPNPackageMode>Portable</FlowVPNPackageMode>
     <Authors>Владислав Сердобинцев</Authors>
     <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
@@ -77,12 +77,11 @@
     <ApplicationDefinition Include="App.xaml" />
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
     <PackageReference Include="Markdig" Version="1.6.0" />
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.0" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.0" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.2957" />
     <!-- WinAppSDK otherwise resolves these dependencies at its minimum supported versions. -->
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools.MSIX" Version="1.7.261119100" />
-    <PackageReference Include="System.Numerics.Tensors" Version="11.0.0" />
     <EmbeddedResource Include="Interface.xml" />
     <ProjectReference Include="../FlowVPN.Agent/FlowVPN.Agent.csproj" />
     <EmbeddedResource Include="AppPresets.json" />

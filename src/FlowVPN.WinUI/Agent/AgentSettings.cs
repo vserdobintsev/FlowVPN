@@ -6,10 +6,24 @@ namespace FlowVPN;
 
 internal sealed partial class FluentWindow
 {
+    ToggleSwitch? historyConfirmationToggle;
+
+    void SetHistoryConfirmation(bool enabled)
+    {
+        if (settings.ConfirmAgentHistoryTransfer == enabled)
+            return;
+        settings.ConfirmAgentHistoryTransfer = enabled;
+        try { Store.Save(settings); }
+        catch { settings.ConfirmAgentHistoryTransfer = !enabled; throw; }
+        if (historyConfirmationToggle is { } toggle)
+            toggle.IsOn = enabled;
+    }
+
     TextBlock AgentSettingText(string text, bool secondary = false)
     {
         var label = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
-        if (secondary) label.Style = (Style)root.Resources["Muted"];
+        if (secondary)
+            label.Style = (Style)root.Resources["Muted"];
         return label;
     }
 
@@ -42,8 +56,10 @@ internal sealed partial class FluentWindow
 
     ScrollViewer AgentSettingsScroll(UIElement child, bool fromAgentChat) => new()
     {
-        Content = child, MinWidth = fromAgentChat ? 0 : Math.Clamp(root.ActualWidth - 160, 160, 408),
-        MaxWidth = 474, Padding = new Thickness(0, 0, 6, 2),
+        Content = child,
+        MinWidth = fromAgentChat ? 0 : Math.Clamp(root.ActualWidth - 160, 160, 408),
+        MaxWidth = 474,
+        Padding = new Thickness(0, 0, 6, 2),
         MaxHeight = Math.Clamp(root.ActualHeight - 230, 180, 610),
         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -78,6 +94,22 @@ internal sealed partial class FluentWindow
         var panel = new StackPanel { Spacing = 12 };
         panel.Children.Add(header);
         panel.Children.Add(manage);
+        var confirm = new ToggleSwitch
+        {
+            Header = "Подтверждать передачу истории при смене подключения",
+            IsOn = settings.ConfirmAgentHistoryTransfer,
+            OnContent = "Спрашивать", OffContent = "Разрешать автоматически",
+            Visibility = manage.Visibility
+        };
+        ToolTipService.SetToolTip(confirm, "Спрашивать перед передачей сохранённых сообщений и вложений другому аккаунту, провайдеру или через другой маршрут.");
+        confirm.Loaded += (_, _) => { historyConfirmationToggle = confirm; confirm.IsOn = settings.ConfirmAgentHistoryTransfer; };
+        confirm.Unloaded += (_, _) => { if (historyConfirmationToggle == confirm) historyConfirmationToggle = null; };
+        confirm.Toggled += async (_, _) =>
+        {
+            try { SetHistoryConfirmation(confirm.IsOn); }
+            catch { confirm.IsOn = settings.ConfirmAgentHistoryTransfer; await Message("Не удалось сохранить настройку подтверждений."); }
+        };
+        panel.Children.Add(confirm);
         var frame = (Border)Microsoft.UI.Xaml.Markup.XamlReader.Load("""
             <Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
@@ -86,13 +118,17 @@ internal sealed partial class FluentWindow
             """);
         frame.Child = panel;
         frame.Tag = "agent-module";
-        frame.SizeChanged += (_, _) => manage.Margin = new Thickness(frame.ActualWidth >= 360 ? 54 : 0, 0, 0, 0);
+        frame.SizeChanged += (_, _) => confirm.Margin = manage.Margin = new Thickness(frame.ActualWidth >= 360 ? 54 : 0, 0, 0, 0);
         toggle.Toggled += async (_, _) =>
         {
-            if (toggle.IsOn == settings.AgentEnabled) return;
+            if (toggle.IsOn == settings.AgentEnabled)
+                return;
             bool previous = settings.AgentEnabled;
             settings.AgentEnabled = toggle.IsOn;
-            try { Store.Save(settings); }
+            try
+            {
+                Store.Save(settings);
+            }
             catch
             {
                 settings.AgentEnabled = previous;
@@ -100,7 +136,7 @@ internal sealed partial class FluentWindow
                 await Message("Не удалось сохранить настройку ИИ-агента.");
                 return;
             }
-            manage.Visibility = toggle.IsOn ? Visibility.Visible : Visibility.Collapsed;
+            confirm.Visibility = manage.Visibility = toggle.IsOn ? Visibility.Visible : Visibility.Collapsed;
             AgentSettingsChanged();
         };
         return frame;
@@ -108,7 +144,8 @@ internal sealed partial class FluentWindow
 
     async Task OpenAgentAccountsAsync(bool fromAgentChat = false)
     {
-        if (dialogOpen || windowClosed || !settings.AgentEnabled) return;
+        if (dialogOpen || windowClosed || !settings.AgentEnabled)
+            return;
         try
         {
             while (!windowClosed && settings.AgentEnabled)
@@ -131,8 +168,14 @@ internal sealed partial class FluentWindow
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                     var content = new Grid { ColumnSpacing = 10 };
-                    content.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-                    content.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+                    content.ColumnDefinitions.Add(new()
+                    {
+                        Width = GridLength.Auto
+                    });
+                    content.ColumnDefinitions.Add(new()
+                    {
+                        Width = new GridLength(1, GridUnitType.Star)
+                    });
                     content.Children.Add(AgentSettingsIcon(account.ProviderId == "chatgpt" ? "\uE77B" : "\uE774", 32));
                     var labels = new StackPanel { Spacing = 2 };
                     Grid.SetColumn(labels, 1);
@@ -145,10 +188,13 @@ internal sealed partial class FluentWindow
                     var provider = account.ProviderId == "chatgpt" ? "Подписка ChatGPT" : Uri.TryCreate(account.BaseUrl, UriKind.Absolute, out var uri) ? uri.Host : account.ProviderId;
                     string route = account.VpnProfileId == null ? "Системный маршрут" : "VPN · " + (settings.Profiles.FirstOrDefault(p => p.Id == account.VpnProfileId)?.Name ?? "Профиль удалён");
                     var details = new List<string>();
-                    if (!account.Enabled) details.Add("Выключено");
-                    if (account.FromEnvironment) details.Add("Из окружения");
+                    if (!account.Enabled)
+                        details.Add("Выключено");
+                    if (account.FromEnvironment)
+                        details.Add("Из окружения");
                     details.Add(provider);
-                    if (account.ModelId.Length > 0) details.Add(account.ModelId);
+                    if (account.ModelId.Length > 0)
+                        details.Add(account.ModelId);
                     string description = string.Join(" · ", details);
                     foreach (string line in new[] { description, route })
                     {
@@ -179,11 +225,16 @@ internal sealed partial class FluentWindow
                     add = result == ContentDialogResult.Primary;
                 }
                 finally { agentAccountsDialog = null; }
-                if (windowClosed || !settings.AgentEnabled) return;
-                if (remove != null) await RemoveAgentAccountAsync(remove, fromAgentChat);
-                else if (restore) AgentAccounts.RestoreEnvironment();
-                else if (add || edit != null) await EditAgentAccountAsync(edit, fromAgentChat: fromAgentChat);
-                else return;
+                if (windowClosed || !settings.AgentEnabled)
+                    return;
+                if (remove != null)
+                    await RemoveAgentAccountAsync(remove, fromAgentChat);
+                else if (restore)
+                    AgentAccounts.RestoreEnvironment();
+                else if (add || edit != null)
+                    await EditAgentAccountAsync(edit, fromAgentChat: fromAgentChat);
+                else
+                    return;
             }
         }
         catch (OperationCanceledException) when (windowClosed || windowLifetime.IsCancellationRequested) { }
@@ -200,7 +251,8 @@ internal sealed partial class FluentWindow
             : chatGpt ? "FlowVPN выйдет из этого подключения ChatGPT и удалит сохранённый доступ с компьютера."
             : "Сохранённый ключ этого подключения будет удалён из FlowVPN.";
         if (await Dialog(question, AgentSettingText("«" + account.Name + "». " + detail), account.FromEnvironment ? "Скрыть" : "Удалить",
-            cancellation: windowLifetime.Token, fromAgentChat: fromAgentChat) != ContentDialogResult.Primary || windowClosed) return;
+            cancellation: windowLifetime.Token, fromAgentChat: fromAgentChat) != ContentDialogResult.Primary || windowClosed)
+            return;
         if (!chatGpt)
         {
             AgentAccounts.Delete(account.Id);
@@ -208,9 +260,13 @@ internal sealed partial class FluentWindow
         }
         string? saved;
         await agentRefreshGate.WaitAsync(windowLifetime.Token);
-        try { saved = AgentAccounts.Delete(account.Id); }
+        try
+        {
+            saved = AgentAccounts.Delete(account.Id);
+        }
         finally { agentRefreshGate.Release(); }
-        if (string.IsNullOrEmpty(saved)) return;
+        if (string.IsNullOrEmpty(saved))
+            return;
         bool revoked = await TryRevokeAgentSessionAsync(account.VpnProfileId, saved);
         if (!revoked && !windowClosed)
             await Message("Доступ удалён с этого компьютера. Связаться с OpenAI для отзыва разрешения не удалось. Проверьте подключённые приложения в настройках ChatGPT.", "Выход из ChatGPT", fromAgentChat: fromAgentChat);

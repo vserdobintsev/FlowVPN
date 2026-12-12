@@ -4,10 +4,10 @@ namespace FlowVPN;
 
 internal static class PresetDiscovery
 {
-    public static List<DetectedComponent> NormalizeComponents(IEnumerable<DetectedComponent> components) => components
+    public static List<DetectedComponent> NormalizeComponents(IEnumerable<DetectedComponent> components) => [.. components
         .GroupBy(c => c.Rule.Pattern, StringComparer.OrdinalIgnoreCase).Select(g => g.FirstOrDefault(c => c.Available) ?? g.First())
         .GroupBy(c => c.Available ? c.Executable + "|" + c.Rule.ComponentRole : c.Rule.Pattern, StringComparer.OrdinalIgnoreCase)
-        .Select(g => g.OrderByDescending(c => c.Rule.Path.Contains('*')).First()).ToList();
+        .Select(g => g.OrderByDescending(c => c.Rule.Path.Contains('*')).First())];
     internal sealed record Registration(string Name, string Directory);
     public static List<string> AppPaths(string executable, string productContains)
     {
@@ -30,7 +30,7 @@ internal static class PresetDiscovery
                     result.Add(Path.GetDirectoryName(path)!);
                 }
                 catch { }
-        return result.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return [.. result.Distinct(StringComparer.OrdinalIgnoreCase)];
     }
     public static List<Registration> Registrations()
     {
@@ -57,7 +57,7 @@ internal static class PresetDiscovery
                     }
                 }
                 catch { }
-        return result.Distinct().ToList();
+        return [.. result.Distinct()];
     }
     // Expand only explicitly named directory segments; never scan an entire drive or follow junction trees.
     public static IEnumerable<string> Directories(string template)
@@ -128,13 +128,13 @@ internal static class PresetDiscovery
         {
             if (!LocalPathPolicy.TryDirectory(directory, out string localDirectory))
                 return [];
-            return Directory.GetFiles(localDirectory, name, new EnumerationOptions
+            return [.. Directory.GetFiles(localDirectory, name, new EnumerationOptions
             {
                 RecurseSubdirectories = true,
                 IgnoreInaccessible = true,
                 AttributesToSkip = FileAttributes.ReparsePoint,
                 MaxRecursionDepth = 10
-            }).Where(path => LocalPathPolicy.TryFile(path, out _, allowLocalLinks: false)).ToArray();
+            }).Where(path => LocalPathPolicy.TryFile(path, out _, allowLocalLinks: false))];
         }
         catch { return []; }
     }

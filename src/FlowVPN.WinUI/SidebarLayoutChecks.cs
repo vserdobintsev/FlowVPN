@@ -31,7 +31,9 @@ internal sealed partial class FluentWindow
             {
                 AppWindow.Resize(new((int)(width * scale), (int)(840 * scale)));
                 await Task.Delay(180);
-                root.UpdateLayout(); Responsive(); root.UpdateLayout();
+                root.UpdateLayout();
+                Responsive();
+                root.UpdateLayout();
                 double actualWidth = root.ActualWidth;
                 double sidebar = C<ColumnDefinition>("SidebarColumn").ActualWidth;
                 var scroll = C<ScrollViewer>("MainScroll");
@@ -69,10 +71,18 @@ internal sealed partial class FluentWindow
                         throw new InvalidOperationException("Expanded profile labels did not recover after compact mode");
                     // A TextBlock may keep its natural text width once the name fits;
                     // measure the available row, and check trimming independently.
-                    if (width == 1180 && !baselineWidths.ContainsKey(fixture[index].Id)) baselineWidths.Add(fixture[index].Id, normal.ActualWidth);
+                    if (width == 1180 && !baselineWidths.ContainsKey(fixture[index].Id))
+                        baselineWidths.Add(fixture[index].Id, normal.ActualWidth);
                     if (actualWidth >= 1500 && (title.IsTextTrimmed || normal.ActualWidth < baselineWidths[fixture[index].Id] + 70))
                         throw new InvalidOperationException($"A typical profile name cannot use the wider sidebar: {fixture[index].Name}; row={normal.ActualWidth}; trimmed={title.IsTextTrimmed}");
-                    labels.Add(new { title.Text, Width = title.ActualWidth, RowWidth = normal.ActualWidth, Trimmed = title.IsTextTrimmed, Bounds = VisualBounds(title, root) });
+                    labels.Add(new
+                    {
+                        title.Text,
+                        Width = title.ActualWidth,
+                        RowWidth = normal.ActualWidth,
+                        Trimmed = title.IsTextTrimmed,
+                        Bounds = VisualBounds(title, root)
+                    });
                 }
                 var commands = C<StackPanel>("SidebarCommands");
                 double commandWidth = commands.ActualWidth;
@@ -99,8 +109,19 @@ internal sealed partial class FluentWindow
                         }
                     }
                 }
-                reports.Add(new { RequestedWidth = width, ActualWidth = actualWidth, SidebarWidth = sidebar, Commands = commandBounds, Compact = compact, Main = mainBounds, Card = cardBounds, Labels = labels });
-                if (step++ < 5) await CaptureElement(root, "sidebar-width-" + width);
+                reports.Add(new
+                {
+                    RequestedWidth = width,
+                    ActualWidth = actualWidth,
+                    SidebarWidth = sidebar,
+                    Commands = commandBounds,
+                    Compact = compact,
+                    Main = mainBounds,
+                    Card = cardBounds,
+                    Labels = labels
+                });
+                if (step++ < 5)
+                    await CaptureElement(root, "sidebar-width-" + width);
                 previousWidth = actualWidth;
                 previousSidebar = sidebar;
             }

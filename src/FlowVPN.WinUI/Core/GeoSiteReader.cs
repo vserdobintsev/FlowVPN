@@ -43,7 +43,8 @@ public static class GeoSiteReader
         var categories = ReadEntries(root, selected, (kind, value) =>
         {
             var term = new DomainTerm(kind, value);
-            if (uniqueTerms.Add(term)) terms.Add(term);
+            if (uniqueTerms.Add(term))
+                terms.Add(term);
             return terms.Count;
         }, token);
         return new(categories, terms);
@@ -111,14 +112,15 @@ public static class GeoSiteReader
                 }
                 if (type is < 0 or > 3 || value.Length is 0 or > 16384)
                     throw new InvalidDataException("Неизвестный формат доменного правила GeoSite.");
-                if (type == (int)DomainTermKind.Exact || type == (int)DomainTermKind.Suffix) value = DomainCoverage.Normalize(value);
+                if (type == (int)DomainTermKind.Exact || type == (int)DomainTermKind.Suffix)
+                    value = DomainCoverage.Normalize(value);
                 if (add((DomainTermKind)type, value) > 2_000_000)
                     throw new InvalidDataException("Слишком много записей в категории GeoSite.");
             }
         }
         if (categories.Count == 0 || !wanted.IsSubsetOf(categories))
             throw new InvalidDataException("Выбранной категории нет в каталоге GeoSite.");
-        return categories.OrderBy(c => c, StringComparer.Ordinal).ToArray();
+        return [.. categories.OrderBy(c => c, StringComparer.Ordinal)];
     }
 
     // Nested protobuf messages are offsets, including when a category name follows its domains.
@@ -146,8 +148,8 @@ public static class GeoSiteReader
         readonly StreamWindow? window = window;
         readonly int end = end;
         int position = start;
-        public bool End => position == end;
-        ReadOnlySpan<byte> Slice(int offset, int count) =>
+        public readonly bool End => position == end;
+        readonly ReadOnlySpan<byte> Slice(int offset, int count) =>
             window == null ? data.Slice(offset, count) : window.Slice(offset, count);
         public ulong Number()
         {

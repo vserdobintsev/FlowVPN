@@ -26,8 +26,7 @@ public static class Native
         try
         {
             Marshal.Copy(bytes, 0, b.data, bytes.Length);
-            Blob result;
-            bool ok = protect ? CryptProtectData(ref b, "FlowVPN", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 1, out result) : CryptUnprotectData(ref b, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 1, out result);
+            bool ok = protect ? CryptProtectData(ref b, "FlowVPN", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 1, out Blob result) : CryptUnprotectData(ref b, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 1, out result);
             if (!ok)
                 throw new Win32Exception(Marshal.GetLastWin32Error());
             try
@@ -92,8 +91,10 @@ public static class Native
         {
             var b = new System.Text.StringBuilder(initialCapacity);
             var n = b.Capacity;
-            if (QueryFullProcessImageName(h, 0, b, ref n)) return b.ToString();
-            if (Marshal.GetLastWin32Error() != 122) return null; // ERROR_INSUFFICIENT_BUFFER
+            if (QueryFullProcessImageName(h, 0, b, ref n))
+                return b.ToString();
+            if (Marshal.GetLastWin32Error() != 122)
+                return null; // ERROR_INSUFFICIENT_BUFFER
             n = b.EnsureCapacity(32768);
             return QueryFullProcessImageName(h, 0, b, ref n) ? b.ToString() : null;
         }

@@ -9,12 +9,16 @@ namespace FlowVPN;
 
 internal sealed partial class FluentWindow
 {
-    async Task CheckAgentWorkspace(Action<bool,string> check)
+    async Task CheckAgentWorkspace(Action<bool, string> check)
     {
         async Task WaitFor(Func<bool> ready)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
-            while (!ready()) { root.UpdateLayout(); await Task.Delay(25, timeout.Token); }
+            while (!ready())
+            {
+                root.UpdateLayout();
+                await Task.Delay(25, timeout.Token);
+            }
         }
         async Task Press(Button button)
         {

@@ -115,7 +115,7 @@ jobs:
           dotnet build ./src/FlowVPN.WinUI/FlowVPN.WinUI.csproj -c AgentDev --no-restore
           if ($LASTEXITCODE -ne 0) { throw 'AgentDev build failed' }
           ./tools/Test-AgentBuildBoundary.ps1 -AssemblyDirectory "$bin/AgentDev/$target" -ExpectDevelopment
-      - name: Проверить каталог и сценарии агента без окна и VPN
+      - name: Проверить контракты агента и восстановление архива в новом процессе без окна и VPN
         if: matrix.mode == 'Release'
         timeout-minutes: 4
         shell: pwsh
@@ -127,14 +127,20 @@ jobs:
           $start.CreateNoWindow = $true
           $start.RedirectStandardError = $true
           foreach ($arg in @('--agent-contract-checks', '--root', $dir)) { $start.ArgumentList.Add($arg) }
-          $process = [Diagnostics.Process]::Start($start)
-          try {
-            $errors = $process.StandardError.ReadToEndAsync()
-            if (!$process.WaitForExit(120000)) { $process.Kill($true); throw 'Agent contract checks timed out' }
-            if ($process.ExitCode -ne 0) { throw ("Agent contract checks failed: " + $errors.GetAwaiter().GetResult()) }
-          } finally { $process.Dispose() }
+          foreach ($phase in 'write', 'restore') {
+            if ($phase -eq 'restore') { $start.ArgumentList.Add('--read-chat-archive') }
+            $process = [Diagnostics.Process]::Start($start)
+            try {
+              $errors = $process.StandardError.ReadToEndAsync()
+              if (!$process.WaitForExit(120000)) { $process.Kill($true); throw "Agent contract checks timed out during $phase" }
+              if ($process.ExitCode -ne 0) { throw ("Agent contract checks failed during $phase. " + $errors.GetAwaiter().GetResult()) }
+            } finally { $process.Dispose() }
+          }
           $result = Get-Content -LiteralPath (Join-Path $dir 'agent-contract-checks.json') -Raw | ConvertFrom-Json
           if (!$result.catalog -or !$result.providers -or !$result.scenarios) { throw 'Missing completed agent contract checks' }
+          $archive = Get-Content -LiteralPath (Join-Path $dir 'agent-archive-checks.json') -Raw | ConvertFrom-Json
+          if (!$archive.restored -or $archive.writerPid -ne $result.writerPid) { throw 'Missing completed archive restore checks' }
+          Copy-Item -LiteralPath (Join-Path $dir 'agent-contract-checks.json'),(Join-Path $dir 'agent-archive-checks.json') -Destination outputs/FlowVPN-MSIX
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: FlowVPN-${{ matrix.mode }}-verification

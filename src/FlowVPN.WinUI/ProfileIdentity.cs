@@ -11,12 +11,15 @@ internal sealed partial class FluentWindow
 
     async Task NewProfile()
     {
-        if (dialogOpen || windowClosed) return;
+        if (dialogOpen || windowClosed)
+            return;
         string name = "Новый профиль";
         var existingNames = settings.Profiles.Select(p => p.Name).ToHashSet(StringComparer.CurrentCultureIgnoreCase);
-        for (int suffix = 2; existingNames.Contains(name); suffix++) name = $"Новый профиль ({suffix})";
+        for (int suffix = 2; existingNames.Contains(name); suffix++)
+            name = $"Новый профиль ({suffix})";
         var profile = new VpnProfile { Name = name, SourceId = PreferredProfileSource()?.Id ?? "" };
-        if (await ShowProfileIdentity(profile, creating: true) is not { } identity) return;
+        if (await ShowProfileIdentity(profile, creating: true) is not { } identity)
+            return;
 
         profile.Name = identity.Name;
         profile.Icon = identity.Icon;
@@ -30,12 +33,16 @@ internal sealed partial class FluentWindow
 
     async Task EditProfileIdentity(VpnProfile profile)
     {
-        if (await ShowProfileIdentity(profile, creating: false) is not { } identity || !settings.Profiles.Contains(profile)) return;
+        if (await ShowProfileIdentity(profile, creating: false) is not { } identity || !settings.Profiles.Contains(profile))
+            return;
         var previous = new ProfileIdentity(profile.Name, profile.Icon, profile.IconColor);
         profile.Name = identity.Name;
         profile.Icon = identity.Icon;
         profile.IconColor = identity.IconColor;
-        try { Store.Save(settings); }
+        try
+        {
+            Store.Save(settings);
+        }
         catch
         {
             profile.Name = previous.Name;

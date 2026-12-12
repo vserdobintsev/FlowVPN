@@ -1,8 +1,8 @@
-using Microsoft.UI.Xaml;
+using System.Runtime.InteropServices;
 using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Win32.SafeHandles;
-using System.Runtime.InteropServices;
 using Windows.System;
 
 namespace FlowVPN;
@@ -10,7 +10,8 @@ namespace FlowVPN;
 internal sealed partial class FluentWindow
 {
     readonly CancellationTokenSource windowLifetime = new();
-    bool windowClosed, ticking;
+    bool windowClosed;
+    Task? appUpdateTask, rulesUpdateTask;
     bool inTray, monitoringMemoryPressure, refreshBaseOnRestore, refreshStateOnRestore;
     SafeWaitHandle? lowMemorySignal;
     bool lowMemoryObserved;
@@ -36,31 +37,47 @@ internal sealed partial class FluentWindow
 
     void WindowActivityChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
-        if (windowClosed || !args.DidVisibilityChange) return;
+        if (windowClosed)
+            return;
         bool hidden = !sender.IsVisible;
-        if (inTray == hidden) return;
+        bool inactive = hidden || sender.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+        if (inTray == hidden && engine.WindowHidden == inactive)
+            return;
         inTray = hidden;
-        engine.WindowHidden = inTray;
-        if (inTray)
+        engine.WindowHidden = inactive;
+        updateAgentStreamVisibility?.Invoke();
+        if (inactive)
         {
+            trafficTimer.Stop();
+            timer.Interval = TimeSpan.FromMinutes(1);
+            if (!inTray)
+            {
+                trayIdleTimer.Stop();
+                return;
+            }
             activeAgentDialog?.Hide();
             DismissAgentPermission();
-            trafficTimer.Stop();
-            // Keep scheduled updates alive without waking the UI every four seconds.
-            timer.Interval = TimeSpan.FromMinutes(1);
-            if (HighMemoryUsage()) ReleaseTrayResources(underPressure: true);
-            else trayIdleTimer.Start();
+            if (HighMemoryUsage())
+                ReleaseTrayResources(underPressure: true);
+            else
+                trayIdleTimer.Start();
             return;
         }
         trayIdleTimer.Stop();
         DomainRepository.CacheCoverage = true;
+        RestoreAgentTranscriptAfterTray();
         timer.Interval = TimeSpan.FromSeconds(4);
-        if (refreshBaseOnRestore) UpdateBase();
+        if (refreshBaseOnRestore)
+            UpdateBase();
         RestoreAppCards();
-        if (page == 3) UpdateLog();
-        if (page == 8) RestoreSetCards();
-        if (refreshStateOnRestore) UpdateState();
-        else UpdateTrafficPage();
+        if (page == 3)
+            UpdateLog();
+        if (page == 8)
+            RestoreSetCards();
+        if (refreshStateOnRestore)
+            UpdateState();
+        else
+            UpdateTrafficPage();
     }
 
     static bool MemoryMonitoringUnavailable(Exception error) =>
@@ -70,7 +87,10 @@ internal sealed partial class FluentWindow
     {
         if (!monitoringMemoryPressure)
             return lowMemorySignal is { IsInvalid: false } signal && QueryMemoryResourceNotification(signal, out bool low) && low;
-        try { return MemoryManager.AppMemoryUsageLevel is AppMemoryUsageLevel.High or AppMemoryUsageLevel.OverLimit; }
+        try
+        {
+            return MemoryManager.AppMemoryUsageLevel is AppMemoryUsageLevel.High or AppMemoryUsageLevel.OverLimit;
+        }
         catch (Exception error) when (MemoryMonitoringUnavailable(error)) { return false; }
     }
 
@@ -87,15 +107,18 @@ internal sealed partial class FluentWindow
     {
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (windowClosed || !HighMemoryUsage()) return;
+            if (windowClosed || !HighMemoryUsage())
+                return;
             RelieveMemoryPressure();
         });
     }
 
     void RelieveMemoryPressure()
     {
-        if (inTray) ReleaseTrayResources(underPressure: true);
-        else ReleaseCaches();
+        if (inTray)
+            ReleaseTrayResources(underPressure: true);
+        else
+            ReleaseCaches();
     }
 
     static void ReleaseCaches()
@@ -107,7 +130,8 @@ internal sealed partial class FluentWindow
     void ReportBackgroundError(string area, Exception error)
     {
         var key = (area, error.GetType(), error.HResult);
-        if (key == lastBackgroundError && System.Diagnostics.Stopwatch.GetElapsedTime(lastErrorTimestamp) < TimeSpan.FromMinutes(5)) return;
+        if (key == lastBackgroundError && System.Diagnostics.Stopwatch.GetElapsedTime(lastErrorTimestamp) < TimeSpan.FromMinutes(5))
+            return;
         lastBackgroundError = key;
         lastErrorTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
         try
@@ -126,13 +150,39 @@ internal sealed partial class FluentWindow
     void ReleaseTrayResources(bool underPressure = false)
     {
         trayIdleTimer.Stop();
-        if (!inTray || windowClosed) return;
+        if (!inTray || windowClosed)
+            return;
         DomainRepository.CacheCoverage = false;
         ReleaseAppCards(underPressure);
         ReleaseSetCards();
         ReleaseTrafficVisuals();
-        C<TextBox>("LogText").Text = "";
+        // Ordinary restores should keep the measured transcript. Removing already viewed
+        // rows saves little resident memory and forces a new layout on the first frame.
+        if (underPressure)
+            ReleaseAgentTranscriptForTray();
+        ClearDisplayedLog();
         ReleaseCaches();
+    }
+
+    Task RunStartupUiCheck()
+    {
+#if !FLOWVPN_PACKAGE
+        if (Entry.AppCardCount > 0)
+            return MeasureAppCardPerformance(Entry.AppCardCount);
+        if (Entry.TrayPerformanceTest)
+            return MeasureTrayPerformance();
+#endif
+        if (!Entry.ReleaseUiTest)
+            return VisualChecks();
+#if FLOWVPN_AGENT_DEV
+        if (Entry.AgentLabRestore)
+            return VerifyAgentChatRestore();
+        if (Entry.AgentLabOverviewSweep)
+            return VerifyAgentOverviewSweep();
+        if (Entry.AgentLabVerify)
+            return VerifyAgentDevelopmentBuild();
+#endif
+        return ReleaseUiChecks();
     }
 
     async void OnRootLoaded(object sender, RoutedEventArgs args)
@@ -145,24 +195,7 @@ internal sealed partial class FluentWindow
             try
             {
                 await startupPresets;
-#if !FLOWVPN_PACKAGE
-                if (Entry.AppCardCount > 0)
-                    await MeasureAppCardPerformance(Entry.AppCardCount);
-                else if (Entry.TrayPerformanceTest)
-                    await MeasureTrayPerformance();
-                else
-#endif
-                if (Entry.ReleaseUiTest)
-#if FLOWVPN_AGENT_DEV
-                    if (Entry.AgentLabRestore) await VerifyAgentChatRestore();
-                    else if (Entry.AgentLabOverviewSweep) await VerifyAgentOverviewSweep();
-                    else if (Entry.AgentLabVerify) await VerifyAgentDevelopmentBuild();
-                    else await ReleaseUiChecks();
-#else
-                    await ReleaseUiChecks();
-#endif
-                else
-                    await VisualChecks();
+                await RunStartupUiCheck();
             }
             catch (Exception e)
             {
@@ -181,17 +214,24 @@ internal sealed partial class FluentWindow
             SelectPage(0);
         if (!windowClosed && !Entry.Preview && !Entry.ReleaseUiTest && !Entry.VisualTest && BaseRefreshSchedule.OnStartup(settings))
             await UpdateRules(false);
-        if (!Entry.VisualTest && !Entry.ReleaseUiTest) await startupPresets;
+        if (!Entry.VisualTest && !Entry.ReleaseUiTest)
+            await startupPresets;
     }
 
-    void EngineChanged() => DispatcherQueue.TryEnqueue(() => { if (!windowClosed) UpdateState(); });
+    void EngineChanged() => DispatcherQueue.TryEnqueue(() =>
+    {
+        agentConnections.Clear(stoppedRouteOnly: true);
+        if (!windowClosed)
+            UpdateState();
+    });
 
     void CloseResources(object sender, WindowEventArgs args)
     {
         windowClosed = true;
         DomainRepository.CacheCoverage = true;
         AppWindow.Changed -= WindowActivityChanged;
-        if (monitoringMemoryPressure) MemoryManager.AppMemoryUsageIncreased -= MemoryPressureChanged;
+        if (monitoringMemoryPressure)
+            MemoryManager.AppMemoryUsageIncreased -= MemoryPressureChanged;
         lowMemorySignal?.Dispose();
         trayIdleTimer.Stop();
         DisposeOperations();
@@ -215,31 +255,32 @@ internal sealed partial class FluentWindow
         trayImages.Clear();
     }
 
-    async void BackgroundTick(object? sender, object args)
+    void BackgroundTick(object? sender, object args)
     {
-        if (ticking || windowClosed)
+        if (windowClosed)
             return;
-        ticking = true;
         try
         {
             if (lowMemorySignal != null)
             {
                 bool low = HighMemoryUsage();
-                if (low && !lowMemoryObserved) RelieveMemoryPressure();
+                if (low && !lowMemoryObserved)
+                    RelieveMemoryPressure();
                 lowMemoryObserved = low;
             }
-            if (!inTray) UpdateState();
+            if (!engine.WindowHidden)
+                UpdateState();
             ScheduleAgentCatalog();
-            await BackgroundAppUpdate();
-            if (windowClosed)
-                return;
-            if (!inTray && page == 3)
+            if (!engine.WindowHidden && page == 3)
                 UpdateLog();
-            if (!Entry.Preview && BaseRefreshSchedule.AfterConnection(settings) && engine.Running && !engine.Busy && !preparingConnection && baseRefresh.Active == null
+            if (appUpdateTask is not { IsCompleted: false })
+                appUpdateTask = ObserveBackgroundUpdate(BackgroundAppUpdate(), "app-update");
+            if (rulesUpdateTask is not { IsCompleted: false } && !Entry.Preview && BaseRefreshSchedule.AfterConnection(settings)
+                && engine.Running && !engine.Busy && !preparingConnection && baseRefresh.Active == null
                 && DateTime.Now > nextUpdate && BaseCheckDue())
             {
                 nextUpdate = DateTime.Now.AddMinutes(30);
-                await UpdateRules(false);
+                rulesUpdateTask = ObserveBackgroundUpdate(UpdateRules(false), "rules-update");
             }
         }
         catch (OperationCanceledException) when (windowClosed) { }
@@ -247,6 +288,19 @@ internal sealed partial class FluentWindow
         {
             ReportBackgroundError("background", e);
         }
-        finally { ticking = false; }
+    }
+
+    async Task ObserveBackgroundUpdate(Task update, string area)
+    {
+        try
+        {
+            await update;
+        }
+        catch (OperationCanceledException) when (windowClosed) { }
+        catch (Exception error)
+        {
+            if (!windowClosed)
+                ReportBackgroundError(area, error);
+        }
     }
 }

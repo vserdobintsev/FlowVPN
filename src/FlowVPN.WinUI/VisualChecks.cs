@@ -12,12 +12,25 @@ internal sealed partial class FluentWindow
 {
     string? visualDialogName;
     Exception? visualDialogError;
-    void ReviewDialog(ContentDialog dialog, Action? beforeCapture = null)
+    void ReviewDialog(ContentDialog dialog, Action? beforeCapture = null, Func<Task>? afterCapture = null)
     {
         if (!Entry.VisualTest || visualDialogName == null)
             return;
         string name = visualDialogName;
-        dialog.Opened += async (_, _) => { try { await Task.Delay(700); dialog.UpdateLayout(); beforeCapture?.Invoke(); await CaptureElement(dialog, name); } catch (Exception e) { visualDialogError = e; } finally { dialog.Hide(); } };
+        dialog.Opened += async (_, _) =>
+        {
+            try
+            {
+                await Task.Delay(700);
+                dialog.UpdateLayout();
+                beforeCapture?.Invoke();
+                await CaptureElement(dialog, name);
+                if (afterCapture != null)
+                    await afterCapture();
+            }
+            catch (Exception error) { visualDialogError = error; }
+            finally { dialog.Hide(); }
+        };
     }
     async Task CaptureElement(UIElement element, string name)
     {
@@ -46,6 +59,8 @@ internal sealed partial class FluentWindow
         // not a partially transparent frame of its entrance animation.
         motion.TestEnabled = false;
         File.Delete(Path.Combine(Store.Data, "visual-error.txt"));
+        CheckTrafficRowReuse();
+        await CheckSettingsWriteRecovery();
         await FeatureChecks.Run(detectedPresets);
         await UpdateChecks.Run();
         var reports = new List<object>();
@@ -100,8 +115,8 @@ internal sealed partial class FluentWindow
                 {
                     Name = name,
                     Inside = inside,
-                    X = point.X,
-                    Y = point.Y,
+                    point.X,
+                    point.Y,
                     Width = element.ActualWidth,
                     Height = element.ActualHeight
                 });
@@ -144,7 +159,7 @@ internal sealed partial class FluentWindow
             });
         File.WriteAllText(Path.Combine(folder, "catalog-checks.json"), JsonSerializer.Serialize(new
         {
-            Count = catalog.Count,
+            catalog.Count,
             Running = catalog.Count(a => a.Running),
             Known = known
         }, Store.JsonOptions));
@@ -154,7 +169,7 @@ internal sealed partial class FluentWindow
             var bytes = await AppIcons.Load(app);
             iconDiagnostics.Add(new
             {
-                Name = app.Name,
+                app.Name,
                 Exe = Path.GetFileName(app.Path),
                 Available = bytes != null,
                 Hash = bytes == null ? "" : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes))
@@ -228,6 +243,12 @@ internal sealed partial class FluentWindow
         visualDialogName = "core-connections";
         await ShowCoreConnections();
         visualDialogName = "domains";
+        if (!TryMergeDomains(["old.example"], ["old.example", "NEW.example", "extra.example"], ["new.example"], out var merged) ||
+            !merged.SequenceEqual(["new.example", "extra.example"]) ||
+            TryMergeDomains(["old.example"], ["other.example"], ["manual.example"], out _))
+            throw new InvalidOperationException("Domain edits must retain independent additions, manual removals and reject concurrent deletions.");
+        await EditDomains();
+        visualDialogName = "domains-large";
         await EditDomains();
         if (Profile is { } domainProfile)
         {
@@ -284,6 +305,70 @@ internal sealed partial class FluentWindow
         }
         if (visualDialogError != null)
             throw visualDialogError;
+    }
+
+    async Task CheckSettingsWriteRecovery()
+    {
+        int previousPage = page;
+        bool original = settings.AutoUpdateRules;
+        var toggle = C<ToggleSwitch>("AutoUpdateSwitch");
+        try
+        {
+            SelectPage(1);
+            Store.Save(settings);
+            byte[] before = File.ReadAllBytes(Store.SettingsPath);
+            visualDialogName = "settings-write-recovery";
+            using (var reader = new FileStream(Store.SettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                toggle.IsOn = !original;
+                for (int i = 0; i < 100 && !dialogOpen; i++)
+                    await Task.Delay(25);
+                if (!dialogOpen || toggle.IsOn != original || settings.AutoUpdateRules != original ||
+                    !File.ReadAllBytes(Store.SettingsPath).AsSpan().SequenceEqual(before))
+                    throw new InvalidOperationException("An unsuccessful settings write must restore the toggle and preserve the saved file.");
+                for (int i = 0; i < 160 && dialogOpen; i++)
+                    await Task.Delay(25);
+                if (dialogOpen || windowClosed)
+                    throw new InvalidOperationException("The window must remain available after dismissing the write error.");
+            }
+            visualDialogName = null;
+            toggle.IsOn = !original;
+            if (settings.AutoUpdateRules == original || Store.Load().AutoUpdateRules == original)
+                throw new InvalidOperationException("Retrying the toggle after the file lock is released must persist the change.");
+        }
+        finally
+        {
+            visualDialogName = null;
+            toggle.IsOn = original;
+            SelectPage(previousPage);
+        }
+    }
+
+    static void CheckTrafficRowReuse()
+    {
+        var first = new CoreConnection("a", "first.example", "app.exe", "vpn", 10, 20);
+        var second = first with
+        {
+            Id = "b",
+            Host = "second.example"
+        };
+        var duplicate = second with
+        {
+            Host = "third.example"
+        };
+        var row = new TrafficGroupRow { Group = new("app", "App", "", 0, 0, [first, second, duplicate]) };
+        FillTrafficGroup(row, TrafficGrouping.Application);
+        var firstControl = row.Connections.Children[0];
+        var secondControl = (StackPanel)row.Connections.Children[1];
+        row.Group = row.Group with
+        {
+            Connections = [second with { Downloaded = 123 }, first]
+        };
+        FillTrafficGroup(row, TrafficGrouping.Application);
+        if (row.Items.Count != 2 || row.Connections.Children.Count != 2 ||
+            row.Connections.Children[0] != secondControl || row.Connections.Children[1] != firstControl ||
+            !((TextBlock)secondControl.Children[1]).Text.Contains("123", StringComparison.Ordinal))
+            throw new InvalidOperationException("Traffic refresh must retain controls, reorder them, remove departed connections and update counters.");
     }
 
     async Task CheckProfileActions(double scale, string folder)

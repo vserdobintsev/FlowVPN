@@ -17,7 +17,13 @@ internal sealed partial class FluentWindow
             var bounds = VisualBounds(combo, parent);
             if (bounds.Width <= 100 || bounds.Width > maximum + 1 || bounds.Left < -1 || bounds.Right > parent.ActualWidth + 1 || Math.Abs(bounds.Left) > 1)
                 throw new InvalidOperationException("Settings selector width or alignment differs: " + name);
-            reports.Add(new { Control = name, Width = bounds.Width, Cap = maximum, ParentWidth = parent.ActualWidth });
+            reports.Add(new
+            {
+                Control = name,
+                bounds.Width,
+                Cap = maximum,
+                ParentWidth = parent.ActualWidth
+            });
         }
         try
         {
@@ -29,7 +35,9 @@ internal sealed partial class FluentWindow
                 {
                     SelectPage(spec.Page);
                     await Task.Delay(200);
-                    root.UpdateLayout(); Responsive(); root.UpdateLayout();
+                    root.UpdateLayout();
+                    Responsive();
+                    root.UpdateLayout();
                     var content = C<StackPanel>(spec.Name + "Content");
                     var scroll = C<ScrollViewer>(spec.Name + "Scroll");
                     var bounds = VisualBounds(content, scroll);
@@ -60,7 +68,8 @@ internal sealed partial class FluentWindow
                             {
                                 checkingUpdate = busy;
                                 RefreshUpdates();
-                                lastCheck.Text = "Проверочная дата"; source.Text = "Проверочный источник";
+                                lastCheck.Text = "Проверочная дата";
+                                source.Text = "Проверочный источник";
                                 lastCheck.Visibility = source.Visibility = Visibility.Visible;
                                 root.UpdateLayout();
                                 var statusContent = C<StackPanel>("UpdateStatusContent");
@@ -72,9 +81,23 @@ internal sealed partial class FluentWindow
                             }
                         }
                         finally { checkingUpdate = previousChecking; RefreshUpdates(); root.UpdateLayout(); }
-                        reports.Add(new { Section = "UpdateDetails", WindowWidth = width, VersionsWidth = versions.ActualWidth, SideBySide = sideBySide, Gap = sideBySide ? 32 : 16, StatusAlignment = true });
+                        reports.Add(new
+                        {
+                            Section = "UpdateDetails",
+                            WindowWidth = width,
+                            VersionsWidth = versions.ActualWidth,
+                            SideBySide = sideBySide,
+                            Gap = sideBySide ? 32 : 16,
+                            StatusAlignment = true
+                        });
                     }
-                    reports.Add(new { Section = spec.Name, WindowWidth = width, ContentWidth = bounds.Width, scroll.ViewportWidth });
+                    reports.Add(new
+                    {
+                        Section = spec.Name,
+                        WindowWidth = width,
+                        ContentWidth = bounds.Width,
+                        scroll.ViewportWidth
+                    });
                 }
                 SelectPage(1);
                 await Task.Delay(200);
@@ -82,7 +105,9 @@ internal sealed partial class FluentWindow
                 CheckSelector("DomainCategoryCombo", (FrameworkElement)C<ComboBox>("DomainCategoryCombo").Parent, 420);
                 SelectPage(0);
                 await Task.Delay(200);
-                root.UpdateLayout(); Responsive(); root.UpdateLayout();
+                root.UpdateLayout();
+                Responsive();
+                root.UpdateLayout();
                 CheckSelector("ModeCombo", C<Grid>("AppsContent"), 560);
                 CheckSelector("SourceCombo", C<Grid>("SourceGrid"), 560);
             }

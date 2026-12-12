@@ -27,10 +27,10 @@ internal sealed partial class FluentWindow
             _ => ""
         };
         root.UpdateLayout();
-        return AgentView<StackPanel>("Transcript").Children.Select(row =>
+        return [.. AgentView<StackPanel>("Transcript").Children.Select(row =>
             string.Join("\n", VisualDescendants<TextBlock>(row).Select(label =>
                 label.Inlines.Count > 0 ? string.Concat(label.Inlines.Select(InlineText)) : label.Text)
-                .Where(text => text.Length > 0))).ToArray();
+                .Where(text => text.Length > 0)))];
     }
 
     static DateTime RestoreProcessStarted()
@@ -73,7 +73,8 @@ internal sealed partial class FluentWindow
         var tests = new List<string>();
         void Check(bool condition, string name)
         {
-            if (!condition) throw new InvalidOperationException(name);
+            if (!condition)
+                throw new InvalidOperationException(name);
             tests.Add(name);
         }
         Check(Entry.Preview && Entry.AgentLabRestore && !engine.Running && !engine.Busy, "Restore uses an isolated preview process");
@@ -82,6 +83,7 @@ internal sealed partial class FluentWindow
         Check(expected.ProcessId != Environment.ProcessId || expected.ProcessStarted != RestoreProcessStarted(), "A different process opened the same archive");
         Check(AgentChatIsVisible && CurrentAgentConversationId == expected.Active && conversationTabs.SequenceEqual(expected.Open),
             "Startup restored the selected conversation and ordered open tabs");
+        await LoadAgentConversations().WaitAsync(TimeSpan.FromSeconds(10));
         root.UpdateLayout();
         var available = AgentPaneBounds(root.ActualWidth);
         Check(settings.AgentPaneWidth == expected.PaneWidth && Store.Load().AgentPaneWidth == expected.PaneWidth &&
@@ -121,7 +123,11 @@ internal sealed partial class FluentWindow
             "Returning from the new chat preserves the draft's original destination");
         Store.Atomic(Path.Combine(Store.Data, "agent-restore-checks.json"), JsonSerializer.SerializeToUtf8Bytes(new
         {
-            passed = tests.Count, tests, tunnelStarted = engine.Running, writerProcess = expected.ProcessId, readerProcess = Environment.ProcessId
+            passed = tests.Count,
+            tests,
+            tunnelStarted = engine.Running,
+            writerProcess = expected.ProcessId,
+            readerProcess = Environment.ProcessId
         }, Store.JsonOptions));
     }
 }

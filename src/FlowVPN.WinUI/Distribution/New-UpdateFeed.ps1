@@ -9,7 +9,8 @@ param(
  [uri]$PackageUri,
  [uri]$AppInstallerUri,
  [uri]$FeedUri,
- [string]$PublicCertificate
+ [string]$PublicCertificate,
+ [string]$CoreLock = (Join-Path $PSScriptRoot '..\engine.lock.json')
 )
 $ErrorActionPreference='Stop'
 foreach($uri in @($BaseUri,$PackageUri,$AppInstallerUri,$FeedUri)){
@@ -49,11 +50,7 @@ try {
  $minimum=([version]$manifest.Package.Dependencies.TargetDeviceFamily.MinVersion).Build
  $defer=$manifest.SelectSingleNode('//*[local-name()="UpdateWhileInUse"]')
  if(!$defer -or $defer.InnerText -ne 'defer'){throw 'Safe update deferral is missing from the manifest'}
- $lock=Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\engine.lock.json') -Raw | ConvertFrom-Json
- foreach($entry in $lock.Files.PSObject.Properties) {
-   $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData((Read-Entry ('core/'+$entry.Name))))
-   if($hash -ne $entry.Value){throw "Bundled engine file does not match the compatibility lock: $($entry.Name)"}
- }
+ $lock = & (Join-Path $PSScriptRoot 'Test-PackagedCore.ps1') -Archive $zip -CoreLock $CoreLock
 } finally {$zip.Dispose()}
 $fileName=[IO.Path]::GetFileName($PackagePath)
 $resolvedPackageUri=if($PackageUri){$PackageUri}else{[uri]::new($base,"packages/$fileName")}

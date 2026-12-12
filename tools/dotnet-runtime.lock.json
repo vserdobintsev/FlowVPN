@@ -1,0 +1,15 @@
+{
+  "version": "11.0.1",
+  "frameworks": {
+    "Microsoft.NETCore.App": {
+      "packageSha256": "1078cb1b159bb7936fd5671ec9ff73f9352f55efb74a49c4672391f7167e9746",
+      "file": "coreclr.dll",
+      "fileSha256": "f0420c9cac0f66e069539df07783beea3a64a08d15fe064a1754832265601308"
+    },
+    "Microsoft.WindowsDesktop.App": {
+      "packageSha256": "ab05ab0c5f99d3a5c38944507719e5e2440c9cdd0263f87c0228d4dbfa415adb",
+      "file": "System.Windows.Forms.dll",
+      "fileSha256": "4f7826f150110cf49e5c2c27cd709386829fc6198bf7fa89df9f2c5aa1e7bdf4"
+    }
+  }
+}

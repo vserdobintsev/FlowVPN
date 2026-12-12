@@ -11,7 +11,9 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,7 +25,8 @@ const (
 	handshakeTimeout  = 10 * time.Second
 	idleTimeout       = 2 * time.Minute
 	streamIdleTimeout = 10 * time.Minute
-	maxDatagram       = 16*1024 - 512 // Room for the SDK's salt, tag and SOCKS address.
+	maxDatagram       = 16*1024 - 512       // Room for the SDK's salt, tag and SOCKS address.
+	maxUDPHeader      = 3 + 1 + 1 + 255 + 2 // RSV/FRAG, ATYP, longest domain and port.
 )
 
 var errSocks = errors.New("invalid SOCKS request")
@@ -115,7 +118,7 @@ func (s *server) handle(client *net.TCPConn) {
 	if _, err := io.ReadFull(client, header[:]); err != nil || header[0] != 5 || header[2] != 0 {
 		return
 	}
-	address, _, err := readAddress(client)
+	address, err := readAddress(client)
 	if err != nil {
 		reply(client, 8, 0)
 		return
@@ -149,7 +152,7 @@ func (s *server) handle(client *net.TCPConn) {
 			reply(client, 2, 0)
 			return
 		}
-		s.serveUDP(client, owner)
+		s.serveUDP(client, owner, idleTimeout)
 	default:
 		reply(client, 7, 0)
 	}
@@ -164,7 +167,7 @@ func (s *server) authenticate(client net.Conn) bool {
 	if _, err := io.ReadFull(client, methods); err != nil {
 		return false
 	}
-	if !bytes.Contains(methods, []byte{2}) {
+	if bytes.IndexByte(methods, 2) < 0 {
 		client.Write([]byte{5, 255})
 		return false
 	}
@@ -204,12 +207,11 @@ func reply(writer io.Writer, code byte, port int) error {
 	return err
 }
 
-func readAddress(reader io.Reader) (string, []byte, error) {
+func readAddress(reader io.Reader) (string, error) {
 	var first [1]byte
 	if _, err := io.ReadFull(reader, first[:]); err != nil {
-		return "", nil, err
+		return "", err
 	}
-	raw := []byte{first[0]}
 	var host string
 	switch first[0] {
 	case 1, 4:
@@ -219,93 +221,120 @@ func readAddress(reader io.Reader) (string, []byte, error) {
 		}
 		body := make([]byte, size)
 		if _, err := io.ReadFull(reader, body); err != nil {
-			return "", nil, err
+			return "", err
 		}
 		address, ok := netip.AddrFromSlice(body)
 		if !ok {
-			return "", nil, errSocks
+			return "", errSocks
 		}
 		host = address.String()
-		raw = append(raw, body...)
 	case 3:
 		if _, err := io.ReadFull(reader, first[:]); err != nil || first[0] == 0 {
-			return "", nil, errSocks
+			return "", errSocks
 		}
 		body := make([]byte, int(first[0]))
 		if _, err := io.ReadFull(reader, body); err != nil {
-			return "", nil, err
+			return "", err
 		}
 		for _, b := range body {
-			if b < 33 || b > 126 || bytes.ContainsRune([]byte("[]:/\\@?#"), rune(b)) {
-				return "", nil, errSocks
+			if b < 33 || b > 126 || strings.IndexByte("[]:/\\@?#", b) >= 0 {
+				return "", errSocks
 			}
 		}
 		host = string(body)
-		raw = append(raw, first[0])
-		raw = append(raw, body...)
 	default:
-		return "", nil, errSocks
+		return "", errSocks
 	}
 	var port [2]byte
 	if _, err := io.ReadFull(reader, port[:]); err != nil {
-		return "", nil, err
+		return "", err
 	}
-	raw = append(raw, port[:]...)
-	return net.JoinHostPort(host, strconv.Itoa(int(binary.BigEndian.Uint16(port[:])))), raw, nil
+	return net.JoinHostPort(host, strconv.Itoa(int(binary.BigEndian.Uint16(port[:])))), nil
 }
 
 func relayStream(client *net.TCPConn, upstream transport.StreamConn) {
 	relayStreamWithTimeouts(client, upstream, streamIdleTimeout, dialTimeout)
 }
 
-// Serialize deadline updates with the half-close transition. An atomic timestamp
-// alone would still let an in-flight SetReadDeadline overwrite the shorter limit.
-type relayDeadlines struct {
-	mu     sync.Mutex
-	cutoff time.Time
+// An Outline stream may be midway through decoding an AEAD frame. Interrupt the
+// underlying sockets only at the true shared deadline: retrying a timed-out SDK
+// Read can discard the already consumed part of the frame.
+type relayWatchdog struct {
+	mu         sync.Mutex
+	timer      *time.Timer
+	idle       time.Duration
+	until      time.Time
+	halfClosed bool
+	stopped    bool
 }
 
-func (d *relayDeadlines) read(connection net.Conn, idle time.Duration) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	deadline := time.Now().Add(idle)
-	if !d.cutoff.IsZero() && d.cutoff.Before(deadline) {
-		deadline = d.cutoff
-	}
-	connection.SetReadDeadline(deadline)
+func watchRelay(idle time.Duration, closeSockets func()) *relayWatchdog {
+	w := &relayWatchdog{idle: idle, until: time.Now().Add(idle)}
+	w.mu.Lock()
+	w.timer = time.AfterFunc(idle, func() {
+		w.mu.Lock()
+		if w.stopped {
+			w.mu.Unlock()
+			return
+		}
+		if remaining := time.Until(w.until); remaining > 0 {
+			w.timer.Reset(remaining)
+			w.mu.Unlock()
+			return
+		}
+		w.stopped = true
+		w.mu.Unlock()
+		closeSockets()
+	})
+	w.mu.Unlock()
+	return w
 }
 
-func (d *relayDeadlines) write(connection net.Conn) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	deadline := time.Now().Add(dialTimeout)
-	if !d.cutoff.IsZero() && d.cutoff.Before(deadline) {
-		deadline = d.cutoff
-	}
-	connection.SetWriteDeadline(deadline)
+func (w *relayWatchdog) stop() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.stopped = true
+	w.timer.Stop()
 }
 
-func (d *relayDeadlines) halfClose(client, upstream net.Conn, timeout time.Duration) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if !d.cutoff.IsZero() {
-		return
+func (w *relayWatchdog) beginWrite(connection interface{ SetWriteDeadline(time.Time) error }) error {
+	w.mu.Lock()
+	now := time.Now()
+	if w.stopped || !now.Before(w.until) {
+		w.mu.Unlock()
+		return os.ErrDeadlineExceeded
 	}
-	d.cutoff = time.Now().Add(timeout)
-	client.SetDeadline(d.cutoff)
-	upstream.SetDeadline(d.cutoff)
+	if !w.halfClosed {
+		w.until = now.Add(w.idle)
+	}
+	w.mu.Unlock()
+	return connection.SetWriteDeadline(now.Add(dialTimeout))
+}
+
+func (w *relayWatchdog) halfClose(timeout time.Duration) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.stopped && !w.halfClosed {
+		w.halfClosed = true
+		w.until = time.Now().Add(timeout)
+		w.timer.Reset(timeout)
+	}
 }
 
 func relayStreamWithTimeouts(client *net.TCPConn, upstream transport.StreamConn, idle, halfClose time.Duration) {
 	results := make(chan error, 2)
-	var deadlines relayDeadlines
+	finish := func() { client.Close(); upstream.Close() }
+	watchdog := watchRelay(idle, finish)
+	defer watchdog.stop()
 	copyOne := func(dst net.Conn, src net.Conn, closeWrite func() error) {
 		buffer := make([]byte, 32*1024)
 		for {
-			deadlines.read(src, idle)
 			n, err := src.Read(buffer)
 			if n > 0 {
-				deadlines.write(dst)
+				if err := watchdog.beginWrite(dst); err != nil {
+					results <- err
+					return
+				}
 				if written, writeErr := dst.Write(buffer[:n]); writeErr != nil {
 					results <- writeErr
 					return
@@ -317,13 +346,12 @@ func relayStreamWithTimeouts(client *net.TCPConn, upstream transport.StreamConn,
 			if err != nil {
 				if errors.Is(err, io.EOF) {
 					// Start the shared budget at EOF, before an SDK CloseWrite can flush pending bytes.
-					deadlines.halfClose(client, upstream, halfClose)
-					deadlines.write(dst)
-					closeWrite()
-					results <- nil
-				} else {
-					results <- err
+					watchdog.halfClose(halfClose)
+					if err = watchdog.beginWrite(dst); err == nil {
+						err = closeWrite()
+					}
 				}
+				results <- err
 				return
 			}
 		}
@@ -331,17 +359,12 @@ func relayStreamWithTimeouts(client *net.TCPConn, upstream transport.StreamConn,
 	go copyOne(upstream, client, upstream.CloseWrite)
 	go copyOne(client, upstream, client.CloseWrite)
 	if err := <-results; err != nil {
-		client.Close()
-		upstream.Close()
-	} else {
-		// Permit a final response after half-close without keeping a dead peer
-		// alive for the full idle timeout.
-		deadlines.halfClose(client, upstream, halfClose)
+		finish()
 	}
 	<-results
 }
 
-func (s *server) serveUDP(control *net.TCPConn, owner uint32) {
+func (s *server) serveUDP(control *net.TCPConn, owner uint32, idle time.Duration) {
 	local, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		reply(control, 1, 0)
@@ -365,13 +388,15 @@ func (s *server) serveUDP(control *net.TCPConn, owner uint32) {
 	var endpoint netip.AddrPort
 	var workers sync.WaitGroup
 	finish := func() { local.Close(); upstream.Close(); control.Close() }
+	watchdog := watchRelay(idle, finish)
+	defer watchdog.stop()
 	workers.Add(2)
 	go func() {
 		defer workers.Done()
 		defer finish()
-		buffer := make([]byte, maxDatagram+263)
+		// One extra byte lets us reject oversized packets even with a full header.
+		buffer := make([]byte, maxUDPHeader+maxDatagram+1)
 		for {
-			local.SetReadDeadline(time.Now().Add(idleTimeout))
 			n, from, err := local.ReadFromUDPAddrPort(buffer)
 			if err != nil {
 				return
@@ -380,7 +405,7 @@ func (s *server) serveUDP(control *net.TCPConn, owner uint32) {
 				continue
 			}
 			reader := bytes.NewReader(buffer[3:n])
-			address, _, err := readAddress(reader)
+			address, err := readAddress(reader)
 			if err != nil || reader.Len() > maxDatagram {
 				continue
 			}
@@ -408,7 +433,9 @@ func (s *server) serveUDP(control *net.TCPConn, owner uint32) {
 			if err != nil {
 				continue
 			}
-			upstream.SetWriteDeadline(time.Now().Add(dialTimeout))
+			if watchdog.beginWrite(upstream) != nil {
+				return
+			}
 			if _, err = upstream.WriteTo(buffer[n-reader.Len():n], destination); err != nil {
 				return
 			}
@@ -417,11 +444,9 @@ func (s *server) serveUDP(control *net.TCPConn, owner uint32) {
 	go func() {
 		defer workers.Done()
 		defer finish()
-		buffer := make([]byte, maxDatagram)
-		packetBuffer := make([]byte, 3+259+maxDatagram)
+		var buffer udpReplyBuffer
 		for {
-			upstream.SetReadDeadline(time.Now().Add(idleTimeout))
-			n, from, err := upstream.ReadFrom(buffer)
+			n, from, err := upstream.ReadFrom(buffer[maxUDPHeader:])
 			if err != nil {
 				return
 			}
@@ -431,14 +456,13 @@ func (s *server) serveUDP(control *net.TCPConn, owner uint32) {
 			if !destination.IsValid() || !udpOwnedBy(destination, owner) {
 				continue
 			}
-			header, err := encodeAddress(from.String())
+			packet, err := buffer.packet(from.String(), n)
 			if err != nil {
 				continue
 			}
-			packet := packetBuffer[:3+len(header)+n]
-			copy(packet[3:], header)
-			copy(packet[3+len(header):], buffer[:n])
-			local.SetWriteDeadline(time.Now().Add(dialTimeout))
+			if watchdog.beginWrite(local) != nil {
+				return
+			}
 			if _, err = local.WriteToUDPAddrPort(packet, destination); err != nil {
 				return
 			}
@@ -450,7 +474,14 @@ func (s *server) serveUDP(control *net.TCPConn, owner uint32) {
 	workers.Wait()
 }
 
-func encodeAddress(address string) ([]byte, error) {
+// The payload always starts at maxUDPHeader. Prepend the variable-length header
+// immediately before it so even a large datagram needs no second payload copy.
+type udpReplyBuffer [maxUDPHeader + maxDatagram]byte
+
+func (b *udpReplyBuffer) packet(address string, n int) ([]byte, error) {
+	if n < 0 || n > maxDatagram {
+		return nil, errSocks
+	}
 	host, portText, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, errSocks
@@ -459,18 +490,25 @@ func encodeAddress(address string) ([]byte, error) {
 	if err != nil || port < 1 || port > 65535 {
 		return nil, errSocks
 	}
-	var result []byte
+	var packet []byte
 	if ip, err := netip.ParseAddr(host); err == nil {
-		if ip.Is4() {
-			result = append([]byte{1}, ip.AsSlice()...)
-		} else {
-			result = append([]byte{4}, ip.AsSlice()...)
+		raw := ip.AsSlice()
+		packet = b[maxUDPHeader-(3+1+len(raw)+2) : maxUDPHeader+n]
+		packet[3] = 1
+		if ip.Is6() {
+			packet[3] = 4
 		}
+		copy(packet[4:], raw)
 	} else {
 		if len(host) == 0 || len(host) > 255 {
 			return nil, errSocks
 		}
-		result = append([]byte{3, byte(len(host))}, host...)
+		packet = b[maxUDPHeader-(3+2+len(host)+2) : maxUDPHeader+n]
+		packet[3], packet[4] = 3, byte(len(host))
+		copy(packet[5:], host)
 	}
-	return append(result, byte(port>>8), byte(port)), nil
+	// A previous, longer address may overlap the reserved bytes and FRAG.
+	clear(packet[:3])
+	binary.BigEndian.PutUint16(b[maxUDPHeader-2:maxUDPHeader], uint16(port))
+	return packet, nil
 }

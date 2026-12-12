@@ -7,7 +7,7 @@ namespace FlowVPN;
 
 internal sealed partial class FluentWindow
 {
-    static readonly (string Key, string Name, string Glyph)[] Icons ={
+    static readonly (string Key, string Name, string Glyph)[] Icons = [
   ("auto","Автоматически","\uE713"),("code","Терминал","\uE756"),("browser","Браузер","\uE774"),
   ("chat","Сообщения","\uE8F2"),("network","Сеть / VPN","\uE705"),("rules","Правила","\uE8FD"),
   ("cloud","Облако","\uE753"),("game","Игры","\uE7FC"),("star","Избранное","\uE734"),
@@ -19,8 +19,8 @@ internal sealed partial class FluentWindow
   ("download","Загрузки","\uE896"),("upload","Передача","\uE898"),("folder","Файлы","\uE8B7"),
   ("wifi","Wi-Fi","\uE701"),("ethernet","Ethernet","\uE839"),("lock","Приватность","\uE72E"),
   ("key","Доступ","\uE8D7"),("bolt","Молния","\uE945"),("location","Место","\uE707"),
-  ("world","Весь мир","\uE909"),("heart","Личное","\uEB51"),("clock","Время","\uE917")};
-    static readonly (string Name, byte R, byte G, byte B)[] Palette ={
+  ("world","Весь мир","\uE909"),("heart","Личное","\uEB51"),("clock","Время","\uE917")];
+    static readonly (string Name, byte R, byte G, byte B)[] Palette = [
   ("Бирюзовый",78,210,183),("Голубой",108,179,255),("Лавандовый",189,159,255),
   ("Янтарный",247,189,94),("Розовый",245,143,181),("Серебристый",184,199,215),
   ("Мятный",139,231,201),("Изумрудный",52,211,153),("Зелёный",111,207,111),
@@ -28,7 +28,7 @@ internal sealed partial class FluentWindow
   ("Апельсиновый",255,164,82),("Коралловый",255,139,118),("Красный",247,112,125),
   ("Малиновый",238,106,159),("Фуксия",226,123,218),("Фиолетовый",168,134,249),
   ("Сиреневый",206,171,239),("Синий",124,153,246),("Небесный",95,204,242),
-  ("Аквамарин",89,220,223),("Песочный",211,185,148),("Жемчужный",224,229,235)};
+  ("Аквамарин",89,220,223),("Песочный",211,185,148),("Жемчужный",224,229,235)];
     readonly List<(string Id, Ellipse Dot)> profileDots = [];
     readonly Dictionary<string, TextBlock> profileSourceLabels = [];
     string IconKey(VpnProfile p)
@@ -86,10 +86,10 @@ internal sealed partial class FluentWindow
     }
     void UpdateProfileDots()
     {
-        foreach (var item in profileDots)
+        foreach (var (profileId, dot) in profileDots)
         {
-            item.Dot.Visibility = engine.Running && engine.ActiveProfileId == item.Id ? Visibility.Visible : Visibility.Collapsed;
-            item.Dot.Fill = engine.Healthy ? Color(0, 145, 125) : Color(210, 135, 35);
+            dot.Visibility = engine.Running && engine.ActiveProfileId == profileId ? Visibility.Visible : Visibility.Collapsed;
+            dot.Fill = engine.Healthy ? Color(0, 145, 125) : Color(210, 135, 35);
         }
     }
 }

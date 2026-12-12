@@ -28,13 +28,16 @@ internal static class ProfileValidator
         {
             // Diagnostic endpoints are never dialed. This preserves the actual SOCKS routing shape
             // while checking the typed module options without downloading or starting its executable.
-            ModuleId = required, ProtocolVersion = 1, InterfaceName = uplink.Name, Port = 15877,
+            ModuleId = required,
+            ProtocolVersion = 1,
+            InterfaceName = uplink.Name,
+            Port = 15877,
             Username = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),
             Password = Convert.ToHexString(RandomNumberGenerator.GetBytes(32))
         };
         var plan = await BrokerPlanBuilder.Create(snapshot.Settings, snapshot.Profile, token, transport).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         using var control = new CoreControl(15876);
-        return BrokerConfig.Build(plan, uplink, 15876, control, new ProxyAccess());
+        return BrokerConfig.BuildForSerialization(plan, uplink, 15876, control, new ProxyAccess());
     }
 }

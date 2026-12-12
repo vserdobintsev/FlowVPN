@@ -32,7 +32,7 @@ internal static class PresetProfileFactory
     public static ProfileCreationResult CreateSelected(Settings settings, string sourceId, IEnumerable<string> selectedIds,
         IReadOnlyCollection<DetectedPreset> freshPresets)
     {
-        string[] selected = selectedIds.Take(MaximumSuggestions).Distinct(StringComparer.Ordinal).ToArray();
+        string[] selected = [.. selectedIds.Take(MaximumSuggestions).Distinct(StringComparer.Ordinal)];
         if (!settings.Sources.Any(source => source.Id == sourceId))
             return new(0, 0, selected.Length, SourceMissing: true);
 
@@ -61,7 +61,7 @@ internal static class PresetProfileFactory
                 SourceId = sourceId,
                 Mode = "include",
                 Icon = suggestion.Icon,
-                Apps = suggestion.Apps.Select(rule => rule.Copy()).ToList()
+                Apps = [.. suggestion.Apps.Select(rule => rule.Copy())]
             };
             settings.Profiles.Add(profile);
             settings.SelectedProfileId = profile.Id;

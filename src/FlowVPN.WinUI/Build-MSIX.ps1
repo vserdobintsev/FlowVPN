@@ -15,7 +15,7 @@ if ($DotNetPath) {
     if (!(Test-Path -LiteralPath $dotnet -PathType Leaf)) { throw 'DotNetPath must identify the dotnet executable' }
 } else {
     $dotnet = Join-Path $workspace 'work\desktop-build\sdk\dotnet.exe'
-    if (!(Test-Path -LiteralPath $dotnet -PathType Leaf)) { $dotnet = (Get-Command dotnet -CommandType Application -ErrorAction Stop).Source }
+    if (!(Test-Path -LiteralPath $dotnet -PathType Leaf)) { $dotnet = (Get-Command dotnet -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source }
 }
 if ([string]::IsNullOrWhiteSpace($env:DOTNET_CLI_HOME)) { $env:DOTNET_CLI_HOME = Join-Path $workspace 'work\desktop-build\cli' }
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
@@ -63,6 +63,12 @@ function Build-Configuration([string]$Name, [string[]]$Options = @()) {
 $variant = if ($Preview) { 'Preview' } else { 'Release' }
 $configuration = 'Msix' + $variant
 $generated = Join-Path $workspace ('work\msix-generated\' + $configuration + '\' + [guid]::NewGuid().ToString('N'))
+trap {
+    if ($generated -and [IO.Directory]::Exists($generated)) {
+        Write-Warning "MSIX staging files for this failed run were retained at $generated"
+    }
+    break
+}
 $output = Join-Path $workspace 'outputs\FlowVPN-MSIX'
 $manifestName = if ($Preview) { 'Package.Preview.appxmanifest' } else { 'Package.appxmanifest' }
 [xml]$manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot $manifestName)
@@ -110,6 +116,11 @@ $final = Join-Path $output ("{0}-{1}-x64{2}.msix" -f $packageName, $packageVersi
 $stagedPackage = Join-Path $generated ([IO.Path]::GetFileName($final))
 Copy-Item -LiteralPath $packages[0].FullName -Destination $stagedPackage
 if (!$Unsigned) {
+    if (!$Preview) {
+        $scanner = (Get-Command govulncheck -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+        & (Join-Path $workspace 'tools/Test-ReleaseGoBinaries.ps1') -PackagePath $stagedPackage -Govulncheck $scanner `
+            -CoreLock (Join-Path $PSScriptRoot 'engine.lock.json') -ModuleLock (Join-Path $PSScriptRoot 'modules.lock.json')
+    }
     $password = $null
     try {
         $password = Read-SigningPassword $passwordFile
@@ -131,7 +142,13 @@ if (!$Unsigned) {
     $payloadCheck
 }
 # Expose the final artifact only after its signature and payload checks have passed.
-Copy-Item -LiteralPath $stagedPackage -Destination $final -Force
+$incoming = Join-Path $output ([guid]::NewGuid().ToString('N') + '.tmp')
+try {
+    [IO.File]::Copy($stagedPackage, $incoming)
+    [IO.File]::Move($incoming, $final, $true)
+} finally {
+    [IO.File]::Delete($incoming)
+}
 Copy-Item -LiteralPath (Join-Path $generated 'package-checks.json') -Destination $output -Force
 if ($FeedBaseUri) {
     $channel = if ($Preview) { 'preview' } else { 'stable' }
@@ -140,4 +157,9 @@ if ($FeedBaseUri) {
     else { $feedArguments.PublicCertificate = Join-Path $PSScriptRoot 'Assets\FlowVPN.cer' }
     & (Join-Path $PSScriptRoot 'Distribution\New-UpdateFeed.ps1') @feedArguments
 }
+$stagingParent = [IO.Path]::GetFullPath((Join-Path $workspace "work/msix-generated/$configuration"))
+$staging = Get-Item -LiteralPath $generated -Force
+if ($staging.Parent.FullName -ne $stagingParent -or $staging.Name -cnotmatch '\A[0-9a-f]{32}\z' -or
+    $staging.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected package staging directory' }
+Remove-Item -LiteralPath $staging.FullName -Recurse -Force
 Write-Output "Package ready: $final"

@@ -43,14 +43,18 @@ internal sealed partial class FluentWindow
             using var client = DeveloperAvatarCache.CreateClient();
             var cache = new DeveloperAvatarCache(Path.Combine(Store.Data, "appearance"), client);
             var cached = await Task.Run(() => cache.ReadAsync(token), token);
-            if (cached.Image != null) await ShowDeveloperAvatar(cached.Image, token);
+            if (cached.Image != null)
+                await ShowDeveloperAvatar(cached.Image, token);
             // Automated UI fixtures must remain deterministic and must not contact GitHub.
-            if (Entry.VisualTest || Entry.ReleaseUiTest) return;
+            if (Entry.VisualTest || Entry.ReleaseUiTest)
+                return;
 #if FLOWVPN_AGENT_DEV
-            if (Entry.AgentLab) return;
+            if (Entry.AgentLab)
+                return;
 #endif
             var updated = await cache.RefreshAsync(cached, token);
-            if (updated != null) await ShowDeveloperAvatar(updated, token);
+            if (updated != null)
+                await ShowDeveloperAvatar(updated, token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch
@@ -61,7 +65,8 @@ internal sealed partial class FluentWindow
 
     async Task ShowDeveloperAvatar(byte[] bytes, CancellationToken token)
     {
-        if (windowClosed || token.IsCancellationRequested) return;
+        if (windowClosed || token.IsCancellationRequested)
+            return;
         using var stream = new InMemoryRandomAccessStream();
         using (var writer = new DataWriter(stream.GetOutputStreamAt(0)))
         {
@@ -71,6 +76,7 @@ internal sealed partial class FluentWindow
         stream.Seek(0);
         var bitmap = new BitmapImage { DecodePixelWidth = 128, DecodePixelHeight = 128 };
         await bitmap.SetSourceAsync(stream).AsTask(token);
-        if (!windowClosed && !token.IsCancellationRequested) C<PersonPicture>("DeveloperAvatar").ProfilePicture = bitmap;
+        if (!windowClosed && !token.IsCancellationRequested)
+            C<PersonPicture>("DeveloperAvatar").ProfilePicture = bitmap;
     }
 }

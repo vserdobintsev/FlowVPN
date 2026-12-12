@@ -6,12 +6,14 @@ internal sealed partial class FluentWindow
     void BuildTray()
     {
         var menu = new WinForms.ContextMenuStrip { ImageScalingSize = new System.Drawing.Size(20, 20) };
-        var images = new List<System.Drawing.Image>();
+        var images = new Dictionary<(string Glyph, int Color), System.Drawing.Image>();
         System.Drawing.Image Icon(string glyph, int color = -1)
         {
+            if (images.TryGetValue((glyph, color), out var cached))
+                return cached;
             var image = TrayArt.Glyph(glyph, color < 0 ? System.Drawing.Color.FromArgb(0, 128, 116)
                 : System.Drawing.Color.FromArgb(Palette[color].R, Palette[color].G, Palette[color].B));
-            images.Add(image);
+            images.Add((glyph, color), image);
             return image;
         }
         WinForms.ToolStripMenuItem Add(WinForms.ToolStripItemCollection parent, string label, string glyph, Func<Task> action)
@@ -65,7 +67,7 @@ internal sealed partial class FluentWindow
         foreach (var image in trayImages)
             image.Dispose();
         trayImages.Clear();
-        trayImages.AddRange(images);
+        trayImages.AddRange(images.Values);
         menu.Opening += (_, _) => SetTrayState();
         SetTrayState();
     }

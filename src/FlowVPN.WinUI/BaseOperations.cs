@@ -1,5 +1,5 @@
-using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 
 namespace FlowVPN;
 
@@ -14,10 +14,14 @@ internal sealed partial class FluentWindow
 
     async Task<BaseRefreshResult> ExecuteBaseOperation(BaseDomainSelection? selection, bool show, bool catalogOnly, bool missingOnly)
     {
-        if (windowClosed) return new(null, Canceled: true);
+        if (windowClosed)
+            return new(null, Canceled: true);
         bool switching = selection != null;
         bool selectionCommitted = false;
-        if (switching) switchingCategory = true; else updating = true;
+        if (switching)
+            switchingCategory = true;
+        else
+            updating = true;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(windowLifetime.Token);
         var savedSelection = BaseDomainSelection.From(settings);
         var requested = selection ?? savedSelection;
@@ -28,25 +32,39 @@ internal sealed partial class FluentWindow
         C<Button>("UpdateRulesButton").IsEnabled = false;
         C<ComboBox>("DomainCategoryCombo").IsEnabled = false;
         BindBaseCategories();
-        if (switching) C<TextBlock>("DomainCategoryHint").Text = "Проверяем сохранённые списки…";
+        if (switching)
+            C<TextBlock>("DomainCategoryHint").Text = "Проверяем сохранённые списки…";
         try
         {
             using var client = engine.Running ? engine.Client() : BoundedHttp.Client(TimeSpan.FromSeconds(45));
             bool changed = await Task.Run(async () =>
             {
-                if (catalogOnly) { await DomainCategories.Update(client, cancellation.Token, progress); return false; }
-                if (missingOnly) { await BaseRulePreparation.EnsureMissing(client, requested.Categories, cancellation.Token, progress); return true; }
-                if (switching) return await DomainRepository.Update(client, requested.Categories, cancellation.Token, progress, protectedCategories: savedSelection.Categories);
+                if (catalogOnly)
+                {
+                    await DomainCategories.Update(client, cancellation.Token, progress);
+                    return false;
+                }
+                if (missingOnly)
+                {
+                    await BaseRulePreparation.EnsureMissing(client, requested.Categories, cancellation.Token, progress);
+                    return true;
+                }
+                if (switching)
+                    return await DomainRepository.Update(client, requested.Categories, cancellation.Token, progress, protectedCategories: savedSelection.Categories);
                 bool updated = await RuleRepository.Update(client, cancellation.Token, progress);
                 return await DomainRepository.Update(client, requested.Categories, cancellation.Token, progress, checkRevision: true) || updated;
             }, cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
-            if (windowClosed) return new(identity, Canceled: true);
+            if (windowClosed)
+                return new(identity, Canceled: true);
             if (switching)
             {
                 cancellation.Token.ThrowIfCancellationRequested();
                 requested.ApplyTo(settings);
-                try { Store.Save(settings); }
+                try
+                {
+                    Store.Save(settings);
+                }
                 catch { savedSelection.ApplyTo(settings); throw; }
                 selectionCommitted = true;
                 Pending();
@@ -84,7 +102,10 @@ internal sealed partial class FluentWindow
         }
         finally
         {
-            if (switching) switchingCategory = false; else updating = false;
+            if (switching)
+                switchingCategory = false;
+            else
+                updating = false;
             if (!windowClosed)
             {
                 C<Button>("UpdateRulesButton").IsEnabled = true;
@@ -118,34 +139,44 @@ internal sealed partial class FluentWindow
             bool needsCheck = baseRefresh.NeedsCheck(settings, selection.RuleIdentity, BaseCheckDue);
             var active = baseRefresh.Active;
             bool missing = BaseRulePreparation.Missing(selection.Categories) != (false, false);
-            if (!needsCheck && !missing && (active == null || (!BaseRefreshSchedule.OnStartup(settings) && !switchingCategory))) return true;
+            if (!needsCheck && !missing && (active == null || (!BaseRefreshSchedule.OnStartup(settings) && !switchingCategory)))
+                return true;
 
             // Cancel only this connection's wait. A shared transfer can still serve the settings page.
             var result = await (active ?? RunBaseOperation(null, false, missingOnly: !needsCheck)).WaitAsync(token);
             token.ThrowIfCancellationRequested();
-            if (windowClosed || result.Canceled) return false;
-            if (result.RuleIdentity != selection.RuleIdentity || selection.RuleIdentity != BaseDomainSelection.From(settings).RuleIdentity) continue;
+            if (windowClosed || result.Canceled)
+                return false;
+            if (result.RuleIdentity != selection.RuleIdentity || selection.RuleIdentity != BaseDomainSelection.From(settings).RuleIdentity)
+                continue;
             if (result.Error == null)
             {
-                if (result.MissingOnly && needsCheck) continue;
+                if (result.MissingOnly && needsCheck)
+                    continue;
                 return true;
             }
 
             bool canUseSaved = await BaseRulePreparation.ValidSavedRules(selection, token);
             token.ThrowIfCancellationRequested();
-            if (windowClosed) return false;
-            if (selection.RuleIdentity != BaseDomainSelection.From(settings).RuleIdentity) continue;
+            if (windowClosed)
+                return false;
+            if (selection.RuleIdentity != BaseDomainSelection.From(settings).RuleIdentity)
+                continue;
             Restore();
             string hint = canUseSaved ? "Проверка сохранённых файлов прошла успешно. Часть правил уже могла обновиться. Подключиться с этими правилами?" :
                 "Проверенной копии для выбранных списков пока нет.";
             var choice = await Dialog("Не удалось обновить базу перед подключением", new TextBlock
             {
-                Text = result.Error + "\n\n" + hint, TextWrapping = TextWrapping.Wrap, MaxWidth = 440
+                Text = result.Error + "\n\n" + hint,
+                TextWrapping = TextWrapping.Wrap,
+                MaxWidth = 440
             }, "Повторить", configure: dialog => dialog.SecondaryButtonText = canUseSaved ? "Использовать сохранённую" : "", cancellation: token);
-            if (choice == ContentDialogResult.None || windowClosed || token.IsCancellationRequested) return false;
+            if (choice == ContentDialogResult.None || windowClosed || token.IsCancellationRequested)
+                return false;
             if (choice == ContentDialogResult.Secondary && canUseSaved &&
                 await BaseRulePreparation.ValidSavedRules(selection, token) &&
-                selection.RuleIdentity == BaseDomainSelection.From(settings).RuleIdentity) return true;
+                selection.RuleIdentity == BaseDomainSelection.From(settings).RuleIdentity)
+                return true;
         }
         return !windowClosed && !token.IsCancellationRequested;
     }

@@ -30,10 +30,17 @@ internal sealed partial class FluentWindow
                 settings.ProfileOnboardingCompleted != completed ||
                 !settings.Profiles.Select(p => (p.Name, p.SourceId, p.Icon, p.IconColor)).SequenceEqual(identities))
                 throw new InvalidOperationException("Canceling profile creation changed saved profile state");
-            if (visualDialogError != null) throw new InvalidOperationException("Profile creation dialog check failed", visualDialogError);
+            if (visualDialogError != null)
+                throw new InvalidOperationException("Profile creation dialog check failed", visualDialogError);
             File.WriteAllText(Path.Combine(Store.Root, "design-preview", "profile-identity-checks.json"),
-                JsonSerializer.Serialize(new { PrefilledIdentity = true, SharedDialog = true, CancelPreservesProfiles = true,
-                    CancelPreservesSelection = true, CancelPreservesOnboarding = true }, Store.JsonOptions));
+                JsonSerializer.Serialize(new
+                {
+                    PrefilledIdentity = true,
+                    SharedDialog = true,
+                    CancelPreservesProfiles = true,
+                    CancelPreservesSelection = true,
+                    CancelPreservesOnboarding = true
+                }, Store.JsonOptions));
         }
         finally { visualDialogName = previousDialogName; }
     }

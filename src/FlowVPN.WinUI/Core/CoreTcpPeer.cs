@@ -38,7 +38,8 @@ internal sealed record CoreTcpPeer(int ProcessId, long CreatedAt)
             {
                 token.ThrowIfCancellationRequested();
                 int? owner = TcpOwners.LookupConnection(port, clientPort);
-                if (owner == ProcessId) return new NetworkStream(socket, ownsSocket: true);
+                if (owner == ProcessId)
+                    return new NetworkStream(socket, ownsSocket: true);
                 if (owner is > 0 || attempt == 5)
                     throw new IOException("Не удалось подтвердить владельца локального соединения VPN.");
                 // Windows may publish the accepted connection shortly after the handshake.
@@ -55,9 +56,12 @@ internal sealed record CoreTcpPeer(int ProcessId, long CreatedAt)
         {
             token.ThrowIfCancellationRequested();
             var listeners = TcpOwners.InspectListeners(ProcessId, controlPort, proxyPort);
-            if (listeners == TcpOwners.Listeners.Conflict) throw new CorePortConflictException();
-            if (process.HasExited) throw new CoreExitedBeforeReadyException();
-            if (listeners == TcpOwners.Listeners.Ready) return;
+            if (listeners == TcpOwners.Listeners.Conflict)
+                throw new CorePortConflictException();
+            if (process.HasExited)
+                throw new CoreExitedBeforeReadyException();
+            if (listeners == TcpOwners.Listeners.Ready)
+                return;
             if (Stopwatch.GetElapsedTime(started) >= TimeSpan.FromSeconds(12))
                 throw new IOException("Движок не открыл локальные порты вовремя.");
             await Task.Delay(80, token).ConfigureAwait(false);
@@ -77,8 +81,12 @@ internal sealed record CoreTcpPeer(int ProcessId, long CreatedAt)
     static extern bool GetExitCodeProcess(SafeProcessHandle handle, out uint exitCode);
 }
 
-internal sealed class CorePortConflictException() : IOException("Один из локальных портов VPN уже занят.") { }
-internal sealed class CoreExitedBeforeReadyException(Exception? inner = null) : IOException("Движок завершился до открытия локальных портов.", inner) { }
+internal sealed class CorePortConflictException() : IOException("Один из локальных портов VPN уже занят.")
+{
+}
+internal sealed class CoreExitedBeforeReadyException(Exception? inner = null) : IOException("Движок завершился до открытия локальных портов.", inner)
+{
+}
 
 internal static class TcpOwners
 {
@@ -99,12 +107,16 @@ internal static class TcpOwners
         {
             foreach (var row in rows)
                 if (row.State == 5 && row.LocalAddress == Loopback && (ushort)row.LocalPort == local &&
-                    row.RemoteAddress == Loopback && (ushort)row.RemotePort == remote) return row.Pid;
+                    row.RemoteAddress == Loopback && (ushort)row.RemotePort == remote)
+                    return row.Pid;
             return null;
         });
     }
 
-    internal enum Listeners { Pending, Ready, Conflict }
+    internal enum Listeners
+    {
+        Pending, Ready, Conflict
+    }
 
     public static Listeners InspectListeners(int pid, int controlPort, int proxyPort)
     {
@@ -114,11 +126,15 @@ internal static class TcpOwners
             bool hasControl = false, hasProxy = false;
             foreach (var row in rows)
             {
-                if (row.State != 2 || (row.LocalAddress != Loopback && row.LocalAddress != 0)) continue;
+                if (row.State != 2 || (row.LocalAddress != Loopback && row.LocalAddress != 0))
+                    continue;
                 uint port = (ushort)row.LocalPort;
-                if (port != control && port != proxy) continue;
-                if (row.Pid != pid) return Listeners.Conflict;
-                if (row.LocalAddress != Loopback) continue;
+                if (port != control && port != proxy)
+                    continue;
+                if (row.Pid != pid)
+                    return Listeners.Conflict;
+                if (row.LocalAddress != Loopback)
+                    continue;
                 hasControl |= port == control;
                 hasProxy |= port == proxy;
             }

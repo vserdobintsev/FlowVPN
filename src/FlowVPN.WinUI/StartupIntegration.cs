@@ -91,7 +91,7 @@ internal sealed partial class FluentWindow
     void HookStartup()
     {
         C<ToggleSwitch>("StartupTraySwitch").IsOn = settings.StartInTray;
-        C<ToggleSwitch>("StartupTraySwitch").Toggled += (_, _) => { settings.StartInTray = C<ToggleSwitch>("StartupTraySwitch").IsOn; Store.Save(settings); };
+        HookSavedToggle("StartupTraySwitch", () => settings.StartInTray, value => settings.StartInTray = value);
         C<ToggleSwitch>("StartupSwitch").Toggled += async (_, _) =>
         {
             if (bindingStartup || changingStartup || Entry.VisualTest)

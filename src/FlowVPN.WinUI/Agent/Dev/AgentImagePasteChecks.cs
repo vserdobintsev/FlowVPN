@@ -44,7 +44,10 @@ internal sealed partial class FluentWindow
         var view = transfer.GetView();
         var editor = AgentView<TextBox>("Input");
         editor.Text = "Мой черновик";
-        agentModel = prior with { Images = true };
+        agentModel = prior with
+        {
+            Images = true
+        };
         string path = Path.Combine(Store.Run, "График теста.png");
         try
         {
@@ -80,7 +83,8 @@ internal sealed partial class FluentWindow
             finally { root.RequestedTheme = previousTheme; }
             var remove = new ButtonAutomationPeer((Button)firstTile.Children[1]);
             ((IInvokeProvider)remove.GetPattern(PatternInterface.Invoke)).Invoke();
-            while (agentAttachments.Count == 2) await Task.Delay(10, timeout.Token);
+            while (agentAttachments.Count == 2)
+                await Task.Delay(10, timeout.Token);
             check(agentAttachments.Single().Name == Path.GetFileName(path) && strip.Children.Count == 1,
                 "Removing a thumbnail preserves its neighbor");
 
@@ -92,21 +96,37 @@ internal sealed partial class FluentWindow
             explorer.SetStorageItems([await Windows.Storage.StorageFile.GetFileFromPathAsync(path)]);
             await TryPasteAgentImage(explorer.GetView(), fileDropNames: () => [path, path])!;
             bool tooMany = false;
-            try { await TryPasteAgentImage(view)!; } catch (InvalidOperationException) { tooMany = true; }
+            try
+            {
+                await TryPasteAgentImage(view)!;
+            }
+            catch (InvalidOperationException) { tooMany = true; }
             check(agentAttachments.Count == 4 && tooMany && agentAttachments.All(a => a.Image?.MediaType == "image/png"),
                 "Registered PNG and Explorer images share normalization and the four-attachment limit");
             agentAttachments.RemoveRange(1, 3);
             bool remoteRejected = false;
-            try { await TryPasteAgentImage(explorer.GetView(), fileDropNames: () => [@"\\example.invalid\share\image.png"])!; }
+            try
+            {
+                await TryPasteAgentImage(explorer.GetView(), fileDropNames: () => [@"\\example.invalid\share\image.png"])!;
+            }
             catch (InvalidDataException) { remoteRejected = true; }
             check(remoteRejected && agentAttachments.Count == 1, "Remote file-drop paths are rejected before file access");
 
-            agentModel = prior with { Images = false };
+            agentModel = prior with
+            {
+                Images = false
+            };
             bool rejected = false;
-            try { await TryPasteAgentImage(view)!; }
+            try
+            {
+                await TryPasteAgentImage(view)!;
+            }
             catch (InvalidOperationException) { rejected = true; }
             check(rejected && agentAttachments.Count == 1, "Text-only models reject image paste before reading bitmap data");
-            agentModel = prior with { Images = true };
+            agentModel = prior with
+            {
+                Images = true
+            };
             var delayed = new TaskCompletionSource<AgentAttachment>(TaskCreationOptions.RunContinuationsAsynchronously);
             var pending = AddAgentAttachment(_ => delayed.Task, image: true);
             await SubmitAgentMessage();

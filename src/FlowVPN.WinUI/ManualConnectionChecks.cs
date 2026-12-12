@@ -12,7 +12,10 @@ internal static class ManualConnectionChecks
         void Reject(Action action, string label)
         {
             bool rejected = false;
-            try { action(); }
+            try
+            {
+                action();
+            }
             catch (InvalidDataException) { rejected = true; }
             check(rejected, label);
         }
@@ -48,15 +51,19 @@ internal static class ManualConnectionChecks
         var staticSource = Importers.Shadowsocks("example.test", 443, "aes-128-gcm", "fixture");
         var subscription = new VpnSource
         {
-            Kind = "Outline", ConnectionJson = staticSource.ConnectionJson,
-            DynamicKey = "ssconf://example.test/subscription", Fingerprint = Store.Hash("ssconf://example.test/subscription")
+            Kind = "Outline",
+            ConnectionJson = staticSource.ConnectionJson,
+            DynamicKey = "ssconf://example.test/subscription",
+            Fingerprint = Store.Hash("ssconf://example.test/subscription")
         };
         check(Store.AddSource(connections, staticSource) && Store.AddSource(connections, subscription) && connections.Sources.Count == 2,
             "Static and dynamic connections retain separate identities when their current payloads match");
         var refreshed = new VpnSource
         {
-            Kind = "Outline", ConnectionJson = Importers.Shadowsocks("changed.example", 23456, "aes-128-gcm", "rotated").ConnectionJson,
-            DynamicKey = "  ssconf://example.test/subscription  ", Fingerprint = "changed-fixture-fingerprint"
+            Kind = "Outline",
+            ConnectionJson = Importers.Shadowsocks("changed.example", 23456, "aes-128-gcm", "rotated").ConnectionJson,
+            DynamicKey = "  ssconf://example.test/subscription  ",
+            Fingerprint = "changed-fixture-fingerprint"
         };
         check(Store.SameSource(subscription, refreshed) && !Store.AddSource(connections, refreshed) && connections.Sources.Count == 2,
             "A dynamic connection is deduplicated by subscription identity across key rotation");
@@ -64,7 +71,13 @@ internal static class ManualConnectionChecks
             "Equivalent static manual and access-key connections still deduplicate");
         var differentSubscription = new VpnSource { Kind = "Outline", ConnectionJson = subscription.ConnectionJson, DynamicKey = "ssconf://example.test/another", Fingerprint = subscription.Fingerprint };
         check(!Store.SameSource(subscription, differentSubscription), "Different subscriptions are not merged by a transient payload or stale fingerprint");
-        check(!Store.SameSource(new() { ConnectionJson = "first" }, new() { ConnectionJson = "second" }), "Unset fingerprints do not merge unrelated static connections");
+        check(!Store.SameSource(new()
+        {
+            ConnectionJson = "first"
+        }, new()
+        {
+            ConnectionJson = "second"
+        }), "Unset fingerprints do not merge unrelated static connections");
 
         using var key = RSA.Create(2048);
         using var certificate = new CertificateRequest("CN=Manual import fixture", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
@@ -85,7 +98,10 @@ internal static class ManualConnectionChecks
             "OpenVPN import enforces the cipher limit before creating its array");
         Reject(() => Importers.OpenVpnText("setenv " + string.Concat(Enumerable.Repeat("x ", 130)) + "\n" + config), "OpenVPN tokenization bounds arguments per directive");
         bool parseCanceled = false;
-        try { Importers.OpenVpnText(config, token: new CancellationToken(true)); }
+        try
+        {
+            Importers.OpenVpnText(config, token: new CancellationToken(true));
+        }
         catch (OperationCanceledException) { parseCanceled = true; }
         check(parseCanceled, "OpenVPN parsing honors cancellation");
         Reject(() => Importers.OpenVpnText(""), "OpenVPN text rejects an empty input");
@@ -111,15 +127,24 @@ internal static class ManualConnectionChecks
         Reject(() => ConnectionInput.ImportAsync(json.Replace("}", ",\"plugin\":\"unsupported\"}")).GetAwaiter().GetResult(), "Detected JSON never drops unsupported transport fields");
         Reject(() => ConnectionInput.ImportAsync(json.Insert(1, "\"password\":\"duplicate\",")).GetAwaiter().GetResult(), "JSON rejects duplicate credential fields instead of choosing a value");
         string? publicError = null;
-        try { ConnectionInput.ImportAsync(json.Insert(1, "\"fixture-secret-property\":0,")).GetAwaiter().GetResult(); }
+        try
+        {
+            ConnectionInput.ImportAsync(json.Insert(1, "\"fixture-secret-property\":0,")).GetAwaiter().GetResult();
+        }
         catch (InvalidDataException error) { publicError = error.Message; }
         check(publicError != null && !publicError.Contains("fixture-secret-property", StringComparison.Ordinal), "JSON validation does not echo untrusted property names");
         bool canceled = false;
-        try { ConnectionInput.ImportAsync("ssconf://127.0.0.1/never-requested", token: new CancellationToken(true)).GetAwaiter().GetResult(); }
+        try
+        {
+            ConnectionInput.ImportAsync("ssconf://127.0.0.1/never-requested", token: new CancellationToken(true)).GetAwaiter().GetResult();
+        }
         catch (OperationCanceledException) { canceled = true; }
         check(canceled, "Canceled dynamic import performs no request");
         canceled = false;
-        try { ConnectionInput.DetectFileAsync("not-opened-after-cancellation", new CancellationToken(true)).GetAwaiter().GetResult(); }
+        try
+        {
+            ConnectionInput.DetectFileAsync("not-opened-after-cancellation", new CancellationToken(true)).GetAwaiter().GetResult();
+        }
         catch (OperationCanceledException) { canceled = true; }
         check(canceled, "Canceled file detection performs no file lookup");
 

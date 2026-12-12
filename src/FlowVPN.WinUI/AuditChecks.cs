@@ -68,10 +68,16 @@ internal static class AuditChecks
         check(VpnConnectivity.Assess(true, false, true) == VpnHealth.NetworkChanged, "Changed uplink requires reconnection even after a previous success");
         check(VpnConnectivity.ParseAddress("203.0.113.10\n") == "203.0.113.10" && VpnConnectivity.ParseAddress("fl=123\nip=2001:db8::1\n") == "2001:db8::1", "Connectivity responses accept both independent endpoints and IPv6");
         check(VpnConnectivity.ParseAddress("<html>error</html>") == null, "HTTP success without an IP is not a successful VPN probe");
+        check(new[] { "503", "ip=1.2", "010.0.0.1", "[::1]", "ip=fe80::1%2" }.All(value => VpnConnectivity.ParseAddress(value) == null),
+            "Connectivity requires an unambiguous IP literal from plain and trace endpoints");
         using var handler = new ProbeHandler();
         using var client = new HttpClient(handler);
         string? ip = VpnConnectivity.Probe(client, CancellationToken.None).GetAwaiter().GetResult();
         check(ip == "203.0.113.20" && handler.Requests == 2, "Tunnel probe falls back to an independent endpoint when the first fails");
+        using var oversized = new ProbeHandler(new string('x', 8193));
+        using var oversizedClient = new HttpClient(oversized);
+        check(VpnConnectivity.Probe(oversizedClient, default).GetAwaiter().GetResult() == ip && oversized.Requests == 2,
+            "An oversized successful response does not skip the remaining connectivity endpoint");
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
         bool cancelledProbe = false;
@@ -122,14 +128,18 @@ internal static class AuditChecks
             File.SetLastWriteTimeUtc(unrelated, DateTime.UtcNow.AddDays(-2));
             File.SetLastWriteTimeUtc(backup, DateTime.UtcNow.AddDays(-1));
             using (var retained = File.OpenRead(backup))
-                for (int i = 0; i < 3; i++) UpdateTransport.BackupSettings("1.5.3.0");
+                for (int i = 0; i < 3; i++)
+                    UpdateTransport.BackupSettings("1.5.3.0");
             UpdateTransport.BackupSettings("1.5.3.0");
             check(File.Exists(unrelated) && !File.Exists(backup) && !File.Exists(abandoned) && Directory.GetFiles(backupFolder, "*.dat").Length == 4,
                 "Backup retention ignores unrelated DAT files, tolerates locked old backups and retries cleanup after release");
             using (var blocked = new FileStream(Store.SettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 bool failed = false;
-                try { Store.SaveDomains(settings, profile, ["retry.example"]); }
+                try
+                {
+                    Store.SaveDomains(settings, profile, ["retry.example"]);
+                }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { failed = true; }
                 check(failed && profile.Domains.SequenceEqual(["new.example"]) && Store.Load().Profiles.Single().Domains.SequenceEqual(["new.example"]),
                     "A failed domain save rolls back the profile and keeps the previous settings on disk");
@@ -156,9 +166,12 @@ internal static class AuditChecks
         Store.Save(settings);
         using (var reader = new FileStream(Store.SettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
-            void Fails(Action edit)
+            static void Fails(Action edit)
             {
-                try { edit(); }
+                try
+                {
+                    edit();
+                }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return; }
                 throw new InvalidOperationException("Expected a refused settings write.");
             }
@@ -180,7 +193,7 @@ internal static class AuditChecks
             "A later successful save cannot commit previously failed changes");
     }
 
-    sealed class ProbeHandler : HttpMessageHandler
+    sealed class ProbeHandler(string? firstBody = null) : HttpMessageHandler
     {
         public int Requests
         {
@@ -190,9 +203,9 @@ internal static class AuditChecks
         {
             cancellationToken.ThrowIfCancellationRequested();
             Requests++;
-            return Task.FromResult(new HttpResponseMessage(Requests == 1 ? System.Net.HttpStatusCode.ServiceUnavailable : System.Net.HttpStatusCode.OK)
+            return Task.FromResult(new HttpResponseMessage(Requests == 1 && firstBody == null ? System.Net.HttpStatusCode.ServiceUnavailable : System.Net.HttpStatusCode.OK)
             {
-                Content = new StringContent("ip=203.0.113.20\n")
+                Content = new StringContent(Requests == 1 ? firstBody ?? "" : "ip=203.0.113.20\n")
             });
         }
     }

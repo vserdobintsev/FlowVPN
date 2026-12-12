@@ -5,11 +5,16 @@ namespace FlowVPN;
 // These are routed payload bytes counted by sing-box, including direct outbounds, not NIC wire bytes.
 public sealed record CoreTrafficSnapshot(string SessionId, long Sequence, DateTimeOffset StartedAt, DateTimeOffset SampledAt,
     double UploadedPerSecond, double DownloadedPerSecond, long SampleAgeMilliseconds, long UploadedTotal, long DownloadedTotal,
-    long TotalsAgeMilliseconds, bool HasSample, bool HasTotals);
+    long TotalsAgeMilliseconds, bool HasSample, bool HasTotals)
+{
+    public CoreTrafficFrame[]? Frames { get; init; }
+}
+
+public readonly record struct CoreTrafficFrame(long Sequence, DateTimeOffset At, double Uploaded, double Downloaded, bool BreakBefore);
 
 internal readonly record struct CoreTrafficDelta(long Uploaded, long Downloaded);
 
-// One stream and one last-value snapshot per core; histories belong to the unelevated UI.
+// One stream per core. A bounded replay window bridges scheduling delays on the UI side.
 internal sealed class CoreTrafficMonitor : IAsyncDisposable
 {
     readonly CancellationTokenSource lifetime = new();
@@ -34,7 +39,10 @@ internal sealed class CoreTrafficMonitor : IAsyncDisposable
             }
             catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or OperationCanceledException or JsonException or ObjectDisposedException) { }
             finally { State.Disconnected(); }
-            try { await Task.Delay(TimeSpan.FromSeconds(retrySeconds), lifetime.Token).ConfigureAwait(false); }
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(retrySeconds), lifetime.Token).ConfigureAwait(false);
+            }
             catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { break; }
             retrySeconds = Math.Min(retrySeconds * 2, 4);
         }
@@ -43,7 +51,10 @@ internal sealed class CoreTrafficMonitor : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         lifetime.Cancel();
-        try { await worker.ConfigureAwait(false); }
+        try
+        {
+            await worker.ConfigureAwait(false);
+        }
         finally { lifetime.Dispose(); }
     }
 
@@ -57,7 +68,8 @@ internal sealed class CoreTrafficMonitor : IAsyncDisposable
         while (true)
         {
             int count = await stream.ReadAsync(input, deadline.Token).ConfigureAwait(false);
-            if (count == 0) throw new EndOfStreamException("Поток статистики завершён.");
+            if (count == 0)
+                throw new EndOfStreamException("Поток статистики завершён.");
             for (int i = 0; i < count; i++)
             {
                 if (input[i] == (byte)'\n')
@@ -68,7 +80,8 @@ internal sealed class CoreTrafficMonitor : IAsyncDisposable
                 }
                 else
                 {
-                    if (used == frame.Length) throw new InvalidDataException("Слишком большой кадр статистики.");
+                    if (used == frame.Length)
+                        throw new InvalidDataException("Слишком большой кадр статистики.");
                     frame[used++] = input[i];
                 }
             }
@@ -87,9 +100,14 @@ internal sealed class CoreTrafficMonitor : IAsyncDisposable
                 throw new InvalidDataException("Некорректный счётчик статистики.");
             switch (field.Name)
             {
-                case "up" when up is null: up = value; break;
-                case "down" when down is null: down = value; break;
-                default: throw new InvalidDataException("Неизвестное или повторное поле статистики.");
+                case "up" when up is null:
+                    up = value;
+                    break;
+                case "down" when down is null:
+                    down = value;
+                    break;
+                default:
+                    throw new InvalidDataException("Неизвестное или повторное поле статистики.");
             }
         }
         return new(up ?? throw new InvalidDataException("Отсутствует счётчик отправки."),
@@ -104,6 +122,8 @@ internal sealed class CoreTrafficState(TimeProvider? timeProvider = null)
     readonly string sessionId = Guid.NewGuid().ToString("N");
     readonly DateTimeOffset startedAt = (timeProvider ?? TimeProvider.System).GetUtcNow();
     readonly long startedStamp = (timeProvider ?? TimeProvider.System).GetTimestamp();
+    internal const int ReplayCapacity = 120;
+    readonly CoreTrafficFrame[] frames = new CoreTrafficFrame[ReplayCapacity];
     long sequence, previousFrame, sampleTick, totalsTick, uploadedTotal, downloadedTotal;
     double uploadRate, downloadRate;
     DateTimeOffset sampledAt;
@@ -111,9 +131,17 @@ internal sealed class CoreTrafficState(TimeProvider? timeProvider = null)
 
     public void BeginStream()
     {
-        lock (gate) { previousFrame = clock.GetTimestamp(); hasSample = false; }
+        lock (gate)
+        {
+            previousFrame = clock.GetTimestamp();
+            hasSample = false;
+        }
     }
-    public void Disconnected() { lock (gate) hasSample = false; }
+    public void Disconnected()
+    {
+        lock (gate)
+            hasSample = false;
+    }
 
     public void Record(CoreTrafficDelta delta)
     {
@@ -134,6 +162,7 @@ internal sealed class CoreTrafficState(TimeProvider? timeProvider = null)
             sampledAt = startedAt + clock.GetElapsedTime(startedStamp, now);
             uploadRate = delta.Uploaded / interval;
             downloadRate = delta.Downloaded / interval;
+            frames[(sequence - 1) % ReplayCapacity] = new(sequence, sampledAt, uploadRate, downloadRate, !hasSample);
             hasSample = true;
         }
     }
@@ -142,7 +171,8 @@ internal sealed class CoreTrafficState(TimeProvider? timeProvider = null)
     {
         lock (gate)
         {
-            if (snapshot.Uploaded < uploadedTotal || snapshot.Downloaded < downloadedTotal) return;
+            if (snapshot.Uploaded < uploadedTotal || snapshot.Downloaded < downloadedTotal)
+                return;
             uploadedTotal = snapshot.Uploaded;
             downloadedTotal = snapshot.Downloaded;
             totalsTick = clock.GetTimestamp();
@@ -150,15 +180,26 @@ internal sealed class CoreTrafficState(TimeProvider? timeProvider = null)
         }
     }
 
-    public CoreTrafficSnapshot Snapshot()
+    public CoreTrafficSnapshot Snapshot() => Snapshot(null, null);
+
+    public CoreTrafficSnapshot Snapshot(string? previousSession, long? afterSequence)
     {
         lock (gate)
         {
             long now = clock.GetTimestamp();
             long Age(long stamp) => Math.Max(0, (long)clock.GetElapsedTime(stamp, now).TotalMilliseconds);
+            CoreTrafficFrame[]? replay = null;
+            if (afterSequence is long after)
+            {
+                long cursor = previousSession == sessionId && after >= 0 && after <= sequence ? after : 0;
+                int count = (int)Math.Min(sequence - cursor, ReplayCapacity);
+                replay = count == 0 ? [] : new CoreTrafficFrame[count];
+                for (int i = 0; i < count; i++)
+                    replay[i] = frames[(sequence - count + i) % ReplayCapacity];
+            }
             return new(sessionId, sequence, startedAt, sampledAt, uploadRate, downloadRate,
                 hasSample ? Age(sampleTick) : long.MaxValue, uploadedTotal, downloadedTotal,
-                hasTotals ? Age(totalsTick) : long.MaxValue, hasSample, hasTotals);
+                hasTotals ? Age(totalsTick) : long.MaxValue, hasSample, hasTotals) { Frames = replay };
         }
     }
 }

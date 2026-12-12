@@ -1,8 +1,8 @@
 using System.Net;
-using Microsoft.Win32.SafeHandles;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace FlowVPN;
 
@@ -22,14 +22,23 @@ internal static class ModuleChecks
         async Task Reject(Func<Task> action, string label)
         {
             bool rejected = false;
-            try { await action(); }
+            try
+            {
+                await action();
+            }
             catch (Exception error) when (error is InvalidDataException or InvalidOperationException or IOException or OperationCanceledException)
-            { rejected = true; }
+            {
+                rejected = true;
+            }
             check(rejected, label);
         }
         static bool Locked(Action action)
         {
-            try { action(); return false; }
+            try
+            {
+                action();
+                return false;
+            }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return true; }
         }
         handler.Respond = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) });
@@ -43,7 +52,11 @@ internal static class ModuleChecks
             manager.Changed += (_, _) => throw new InvalidOperationException("Fixture observer failure");
             manager.Changed += (_, _) =>
             {
-                if (manager.DownloadProgress is { } progress) { progressEvents++; stages.Add(progress.Stage); }
+                if (manager.DownloadProgress is { } progress)
+                {
+                    progressEvents++;
+                    stages.Add(progress.Stage);
+                }
             };
             await manager.InstallAsync(definition.Id);
             check((await manager.GetStatusAsync(definition.Id)).State == ModuleState.Installed && progressEvents > 0 && manager.DownloadProgress == null,
@@ -74,10 +87,14 @@ internal static class ModuleChecks
             {
                 void Cancel(object? _, EventArgs __)
                 {
-                    if (manager.DownloadProgress?.Stage == ModuleProgressStage.Installing) cancelPlacement.Cancel();
+                    if (manager.DownloadProgress?.Stage == ModuleProgressStage.Installing)
+                        cancelPlacement.Cancel();
                 }
                 manager.Changed += Cancel;
-                try { await manager.InstallAsync(definition.Id, token: cancelPlacement.Token); }
+                try
+                {
+                    await manager.InstallAsync(definition.Id, token: cancelPlacement.Token);
+                }
                 catch (OperationCanceledException) when (cancelPlacement.IsCancellationRequested) { }
                 finally { manager.Changed -= Cancel; }
                 check(cancelPlacement.IsCancellationRequested && File.ReadAllBytes(installed).SequenceEqual(bytes),
@@ -89,6 +106,9 @@ internal static class ModuleChecks
             File.WriteAllBytes(installed, corrupted);
             check((await manager.GetStatusAsync(definition.Id)).State == ModuleState.Corrupt, "Same-size tampering is detected by status hashing");
             await Reject(async () => { using var lease = await manager.AcquireAsync(definition.Id); }, "Tampered bytes never produce an executable lease");
+            using (File.OpenRead(installed))
+                await Reject(() => manager.InstallAsync(definition.Id), "A locked destination prevents publication without discarding the verified download");
+            handler.Respond = (_, _) => throw new InvalidOperationException("An offline retry must reuse verified bytes");
             await manager.InstallAsync(definition.Id);
             check(File.ReadAllBytes(installed).SequenceEqual(bytes), "A verified reinstall atomically replaces a corrupt cache entry");
             check(!File.Exists(abandoned) && File.Exists(unrelated), "Reinstall reclaims interrupted placement and preserves unrelated files");
@@ -105,21 +125,30 @@ internal static class ModuleChecks
                 "Rejected download leaves neither a final executable nor its temporary file");
 
             handler.Respond = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-            { Content = new StreamContent(new NonSeekingStream([.. bytes, 1])) });
+            {
+                Content = new StreamContent(new NonSeekingStream([.. bytes, 1]))
+            });
             var oversized = Manager("oversized");
             await Reject(() => oversized.InstallAsync(definition.Id), "Chunked downloads cannot exceed the pinned size without a Content-Length header");
             check((await oversized.GetStatusAsync(definition.Id)).State == ModuleState.Missing, "Oversized streamed bytes are never published");
             handler.Respond = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-            { Content = new StreamContent(new NonSeekingStream(bytes[..^1])) });
+            {
+                Content = new StreamContent(new NonSeekingStream(bytes[..^1]))
+            });
             await Reject(() => Manager("truncated").InstallAsync(definition.Id), "Truncated streamed downloads fail the exact-size check");
 
             using var canceled = new CancellationTokenSource();
             var cancelManager = Manager("canceled");
             handler.Respond = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-            { Content = new StreamContent(new NonSeekingStream(bytes, firstChunkOnly: true)) });
+            {
+                Content = new StreamContent(new NonSeekingStream(bytes, firstChunkOnly: true))
+            });
             cancelManager.Changed += (_, _) => { if (cancelManager.DownloadProgress?.BytesReceived > 0) canceled.Cancel(); };
             bool cancelObserved = false;
-            try { await cancelManager.InstallAsync(definition.Id, token: canceled.Token); }
+            try
+            {
+                await cancelManager.InstallAsync(definition.Id, token: canceled.Token);
+            }
             catch (OperationCanceledException) { cancelObserved = true; }
             check(cancelObserved && cancelManager.DownloadProgress == null && (await cancelManager.GetStatusAsync(definition.Id)).State == ModuleState.Missing,
                 "Cancellation closes executable staging and leaves the module uninstalled while retaining resumable cache bytes");
@@ -144,7 +173,11 @@ internal static class ModuleChecks
                 Task queuedRemoval = concurrent.RemoveAsync(definition.Id, queuedCancellation.Token);
                 queuedCancellation.Cancel();
                 bool canceledWait = false;
-                try { await queuedRemoval; } catch (OperationCanceledException) { canceledWait = true; }
+                try
+                {
+                    await queuedRemoval;
+                }
+                catch (OperationCanceledException) { canceledWait = true; }
                 check(canceledWait && concurrent.DownloadProgress != null, "Canceling a queued operation cannot cancel or clear another installation");
             }
             finally { releaseRequest.TrySetResult(); await install; }
@@ -184,7 +217,10 @@ internal static class ModuleChecks
             {
                 handler.Respond = (_, _) => Task.FromResult(new HttpResponseMessage(statusCode));
                 HttpRequestException? failure = null;
-                try { await Manager("missing-release-" + (int)statusCode).InstallAsync(definition.Id); }
+                try
+                {
+                    await Manager("missing-release-" + (int)statusCode).InstallAsync(definition.Id);
+                }
                 catch (HttpRequestException error) { failure = error; }
                 check(failure is { } reported && reported.StatusCode == statusCode && ModuleErrorText.Describe(reported).StartsWith("Файл модуля пока недоступен на сервере выпуска", StringComparison.Ordinal),
                     "Missing release asset HTTP " + (int)statusCode + " is reported as publication availability, not an internet failure");
@@ -197,7 +233,12 @@ internal static class ModuleChecks
                 && !ModuleErrorText.Describe(new Exception("private-url-token")).Contains("private-url-token", StringComparison.Ordinal),
                 "Server failures stay distinct and raw exception URLs or credentials never reach module feedback");
 
-            var unavailable = Manager("unpublished", definition with { DownloadUrl = "", Sha256 = "", SizeBytes = 0 });
+            var unavailable = Manager("unpublished", definition with
+            {
+                DownloadUrl = "",
+                Sha256 = "",
+                SizeBytes = 0
+            });
             int requestsBefore = requests;
             check((await unavailable.GetStatusAsync(definition.Id)).State == ModuleState.Unavailable, "Unpublished catalog artifacts cannot masquerade as downloadable modules");
             await Reject(() => unavailable.InstallAsync(definition.Id), "An unpublished artifact cannot start installation");
@@ -230,14 +271,19 @@ internal static class ModuleChecks
         public override bool CanSeek => false;
         public override bool CanWrite => false;
         public override long Length => throw new NotSupportedException();
-        public override long Position { get => position; set => throw new NotSupportedException(); }
+        public override long Position
+        {
+            get => position; set => throw new NotSupportedException();
+        }
         public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
         {
             token.ThrowIfCancellationRequested();
-            if (firstChunkOnly && position > 0) await Task.Delay(Timeout.Infinite, token);
+            if (firstChunkOnly && position > 0)
+                await Task.Delay(Timeout.Infinite, token);
             int length = Math.Min(buffer.Length, bytes.Length - position);
-            if (firstChunkOnly) length = Math.Min(length, 1);
+            if (firstChunkOnly)
+                length = Math.Min(length, 1);
             bytes.AsMemory(position, length).CopyTo(buffer);
             position += length;
             return length;

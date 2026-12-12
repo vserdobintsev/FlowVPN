@@ -1,5 +1,3 @@
-using System.Diagnostics;
-using System.Text.RegularExpressions;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 namespace FlowVPN;
@@ -12,7 +10,8 @@ internal sealed partial class FluentWindow
     bool checkingUpdate, stagingUpdate;
     CancellationTokenSource? updateCancellation;
     DateTimeOffset nextAppUpdateCheck = DateTimeOffset.MinValue;
-    string updateStatus = "Канал обновлений ещё не настроен.", installedCore = "Проверяем версию…";
+    readonly string bundledCoreVersion = UpdateProtocol.ExpectedCoreVersion();
+    string updateStatus = "Канал обновлений ещё не настроен.";
     UpdateChannel? Channel => C<ComboBox>("UpdateChannelCombo").SelectedItem as UpdateChannel;
     void HookUpdates()
     {
@@ -32,50 +31,25 @@ internal sealed partial class FluentWindow
         C<ToggleSwitch>("CheckUpdatesSwitch").IsOn = settings.Updates.CheckWhileOpen;
         C<ComboBox>("UpdateChannelCombo").SelectionChanged += (_, _) =>
         {
-            if (Channel == null)
+            if (binding || Channel is not { } channel || settings.Updates.Channel == channel.Id)
                 return;
-            settings.Updates.Channel = Channel.Id;
+            string previous = settings.Updates.Channel;
+            if (!TrySaveSetting(() => settings.Updates.Channel = channel.Id, () => settings.Updates.Channel = previous,
+                () => C<ComboBox>("UpdateChannelCombo").SelectedItem =
+                    updateChannels.Channels.FirstOrDefault(item => item.Id == settings.Updates.Channel) ?? updateChannels.Channels.FirstOrDefault()))
+                return;
             offeredRelease = null;
             nextAppUpdateCheck = DateTimeOffset.MinValue;
-            updateStatus = Channel.FeedUrl.Length == 0 ? "Канал обновлений ещё не настроен." : "Можно проверить наличие обновлений.";
-            Store.Save(settings);
+            updateStatus = channel.FeedUrl.Length == 0 ? "Канал обновлений ещё не настроен." : "Можно проверить наличие обновлений.";
             RefreshUpdates();
         };
-        C<ToggleSwitch>("CheckUpdatesSwitch").Toggled += (_, _) => { settings.Updates.CheckWhileOpen = C<ToggleSwitch>("CheckUpdatesSwitch").IsOn; Store.Save(settings); };
-        Hook("CheckAppUpdateButton", () => CheckAppUpdate(true));
+        HookSavedToggle("CheckUpdatesSwitch", () => settings.Updates.CheckWhileOpen, value => settings.Updates.CheckWhileOpen = value);
+        Hook("CheckAppUpdateButton", CheckAppUpdate);
         Hook("PrepareUpdateButton", PrepareUpdate);
         Hook("CancelAppUpdateButton", () => { updateCancellation?.Cancel(); return Task.CompletedTask; });
         Hook("FinishUpdateButton", FinishUpdate);
         RefreshUpdates();
-        _ = ReadInstalledCore();
-    }
-    async Task ReadInstalledCore()
-    {
-        try
-        {
-            var start = new ProcessStartInfo { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-            start.ArgumentList.Add("version");
-            using var verifiedCore = await Task.Run(() => CoreIntegrity.Start(start), windowLifetime.Token);
-            var process = verifiedCore.Process;
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(windowLifetime.Token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(5));
-            var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
-            try
-            {
-                string output = await process.StandardOutput.ReadToEndAsync(timeout.Token);
-                await process.WaitForExitAsync(timeout.Token);
-                await stderr;
-                installedCore = Regex.Match(output, @"sing-box version ([^\s]+)").Groups[1].Value;
-                if (installedCore.Length == 0)
-                    installedCore = "Не удалось определить";
-            }
-            catch { if (!process.HasExited) process.Kill(); throw; }
-        }
-        catch { installedCore = "Движок недоступен"; }
-        if (windowClosed)
-            return;
-        RefreshUpdates();
-        C<TextBlock>("EngineVersionLabel").Text = "sing-box " + installedCore + " · WinUI 3";
+        C<TextBlock>("EngineVersionLabel").Text = "sing-box " + bundledCoreVersion + " · WinUI 3";
     }
     void RefreshUpdates()
     {
@@ -83,10 +57,8 @@ internal sealed partial class FluentWindow
             return;
         bool busy = checkingUpdate || stagingUpdate, configured = Channel?.FeedUrl.Length > 0;
         C<TextBlock>("InstalledAppVersion").Text = updateIdentity.Version + (UpdateProtocol.IsPackaged ? " · MSIX" : " · переносимая сборка");
-        string expectedCore = UpdateProtocol.ExpectedCoreVersion();
-        C<TextBlock>("InstalledCoreVersion").Text = installedCore == expectedCore
-            ? installedCore + " · совместимость проверена"
-            : installedCore + " · для этой сборки проверена " + expectedCore;
+        C<TextBlock>("InstalledCoreVersion").Text = engine.RunningCoreVersion is { Length: > 0 } runningVersion && engine.Running
+            ? runningVersion + " · запущен" : bundledCoreVersion + " · в комплекте";
         C<TextBlock>("UpdateStatus").Text = updateStatus;
         var lastCheck = C<TextBlock>("LastUpdateCheck");
         lastCheck.Text = !configured ? "" : settings.Updates.LastCheckedUtc is DateTimeOffset at
@@ -119,10 +91,12 @@ internal sealed partial class FluentWindow
     void LayoutUpdateVersions()
     {
         double available = C<StackPanel>("UpdatesContent").ActualWidth;
-        if (available <= 0) return;
+        if (available <= 0)
+            return;
         var grid = C<Grid>("InstalledVersions");
         double width = Math.Min(640, available);
-        if (double.IsNaN(grid.Width) || Math.Abs(grid.Width - width) > .5) grid.Width = width;
+        if (double.IsNaN(grid.Width) || Math.Abs(grid.Width - width) > .5)
+            grid.Width = width;
         bool sideBySide = width >= 600;
         grid.ColumnDefinitions[0].Width = sideBySide ? GridLength.Auto : new(1, GridUnitType.Star);
         grid.ColumnDefinitions[1].Width = sideBySide ? new(1, GridUnitType.Star) : new(0);
@@ -131,7 +105,7 @@ internal sealed partial class FluentWindow
         Grid.SetColumn(C<StackPanel>("CoreVersionInfo"), sideBySide ? 1 : 0);
         Grid.SetRow(C<StackPanel>("CoreVersionInfo"), sideBySide ? 0 : 1);
     }
-    async Task CheckAppUpdate(bool manual)
+    async Task CheckAppUpdate()
     {
         var channel = Channel;
         if (checkingUpdate || stagingUpdate || channel == null || channel.FeedUrl.Length == 0 || channel.PackageName != updateIdentity.Name)
@@ -164,7 +138,7 @@ internal sealed partial class FluentWindow
             return;
         if (settings.Updates.LastCheckedUtc is DateTimeOffset at && settings.Updates.LastCheckedChannel == Channel?.Id && DateTimeOffset.UtcNow - at < TimeSpan.FromHours(8))
             return;
-        await CheckAppUpdate(false);
+        await CheckAppUpdate();
     }
     async Task PrepareUpdate()
     {

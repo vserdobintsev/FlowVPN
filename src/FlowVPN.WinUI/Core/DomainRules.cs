@@ -10,7 +10,10 @@ public sealed class DomainCoverage
     internal const int MaximumKeywordLength = 1024, MaximumRegexLength = 4096;
     readonly HashSet<string> suffixes;
     readonly string[] keywords = [];
-    public int Count { get; }
+    public int Count
+    {
+        get;
+    }
     // Takes ownership of validated, normalized suffixes and immutable broker keywords.
     internal DomainCoverage(HashSet<string> suffixes, string[] keywords, int otherCount)
     {
@@ -24,7 +27,9 @@ public sealed class DomainCoverage
         Count = suffixes.Count;
     }
     public DomainCoverage(IReadOnlyList<DomainTerm> terms, CancellationToken token = default) :
-        this(terms.Select(term => (term.Kind, term.Value)), token) { }
+        this(terms.Select(term => (term.Kind, term.Value)), token)
+    {
+    }
 
     DomainCoverage(IEnumerable<(DomainTermKind Kind, string Value)> terms, CancellationToken token)
     {
@@ -34,18 +39,26 @@ public sealed class DomainCoverage
         var exact = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var uniqueKeywords = new HashSet<string>(StringComparer.Ordinal);
         var uniqueExpressions = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var term in terms)
+        foreach (var (kind, value) in terms)
         {
             token.ThrowIfCancellationRequested();
-            switch (term.Kind)
+            switch (kind)
             {
-                case DomainTermKind.Suffix: suffixes.Add(Normalize(term.Value)); break;
-                case DomainTermKind.Exact: exact.Add(Normalize(term.Value)); break;
-                case DomainTermKind.Keyword: uniqueKeywords.Add(term.Value); break;
-                case DomainTermKind.Regex: uniqueExpressions.Add(term.Value); break;
+                case DomainTermKind.Suffix:
+                    suffixes.Add(Normalize(value));
+                    break;
+                case DomainTermKind.Exact:
+                    exact.Add(Normalize(value));
+                    break;
+                case DomainTermKind.Keyword:
+                    uniqueKeywords.Add(value);
+                    break;
+                case DomainTermKind.Regex:
+                    uniqueExpressions.Add(value);
+                    break;
             }
         }
-        keywords = uniqueKeywords.ToArray();
+        keywords = [.. uniqueKeywords];
         Count = suffixes.Count + exact.Count + keywords.Length + uniqueExpressions.Count;
     }
     public static string Normalize(string domain)
@@ -150,8 +163,10 @@ public sealed class DomainCoverage
             }
             var target = kind switch
             {
-                DomainTermKind.Exact => exact, DomainTermKind.Suffix => suffix,
-                DomainTermKind.Keyword => keyword, DomainTermKind.Regex => regex,
+                DomainTermKind.Exact => exact,
+                DomainTermKind.Suffix => suffix,
+                DomainTermKind.Keyword => keyword,
+                DomainTermKind.Regex => regex,
                 _ => throw new InvalidDataException("Неизвестный тип доменного правила.")
             };
             target.Add(value);
@@ -173,7 +188,8 @@ public sealed class DomainCoverage
                 return FindSuffix(value, suffix) != null;
             });
             int count = suffix.Count + exact.Count + keyword.Count + regex.Count;
-            if (count == 0) throw new InvalidDataException("Категория не содержит доменных правил.");
+            if (count == 0)
+                throw new InvalidDataException("Категория не содержит доменных правил.");
             using var writer = new Utf8JsonWriter(output);
             writer.WriteStartObject();
             writer.WriteNumber("version", 3);
@@ -192,7 +208,8 @@ public sealed class DomainCoverage
 
             void WriteArray(string key, HashSet<string> values)
             {
-                if (values.Count == 0) return;
+                if (values.Count == 0)
+                    return;
                 writer.WriteStartArray(key);
                 foreach (string value in values)
                 {
@@ -248,26 +265,17 @@ public sealed class DomainCoverage
 
     internal static DomainCoverage FromUtf8(ReadOnlyMemory<byte> json, CancellationToken token = default)
     {
-        token.ThrowIfCancellationRequested();
-        using var document = JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false });
-        if (document.RootElement.ValueKind != JsonValueKind.Object ||
-            !document.RootElement.TryGetProperty("rules", out var rules) || rules.ValueKind != JsonValueKind.Array)
-            throw new InvalidDataException("Некорректная доменная база.");
-        return ReadTerms(Terms(), token);
-
-        IEnumerable<(DomainTermKind, string)> Terms()
+        var rules = PreparedDomainRules.Read(json, token);
+        // Approximate x64 size of retained strings, HashSet buckets and entries, and the keyword array.
+        // Count capacity as well as membership since duplicate-heavy arrays can reserve excess slots.
+        return new DomainCoverage(rules.Suffix, [.. rules.Keywords], rules.Exact.Count + rules.Expressions.Count)
         {
-            foreach (var rule in rules.EnumerateArray())
-            {
-                token.ThrowIfCancellationRequested();
-                if (rule.ValueKind != JsonValueKind.Object) continue;
-                foreach (var (key, kind) in RuleFields)
-                {
-                    if (!rule.TryGetProperty(key, out var values) || values.ValueKind != JsonValueKind.Array) continue;
-                    foreach (var value in values.EnumerateArray())
-                        yield return (kind, value.GetString() ?? throw new InvalidDataException("Пустое доменное правило."));
-                }
-            }
-        }
+            EstimatedCacheBytes = rules.RetainedTextBytes + 20L * rules.Suffix.Capacity + (long)IntPtr.Size * rules.Keywords.Count
+        };
+    }
+
+    internal long EstimatedCacheBytes
+    {
+        get; private init;
     }
 }

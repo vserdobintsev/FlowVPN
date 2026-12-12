@@ -6,8 +6,8 @@ internal static class ImportChecks
 {
     public static void Run(Action<bool, string> check)
     {
-        check(OpenVpnSyntax.Tokens("remote example.test 1194 # note").SequenceEqual(new[] { "remote", "example.test", "1194" }), "Inline comments do not turn a TCP remote into UDP");
-        check(OpenVpnSyntax.Tokens("ca \"C:\\\\Example App\\\\ca.pem\"").SequenceEqual(new[] { "ca", @"C:\Example App\ca.pem" }), "Quoted OpenVPN Windows paths decode doubled backslashes");
+        check(OpenVpnSyntax.Tokens("remote example.test 1194 # note").SequenceEqual(["remote", "example.test", "1194"]), "Inline comments do not turn a TCP remote into UDP");
+        check(OpenVpnSyntax.Tokens("ca \"C:\\\\Example App\\\\ca.pem\"").SequenceEqual(["ca", @"C:\Example App\ca.pem"]), "Quoted OpenVPN Windows paths decode doubled backslashes");
         check(OpenVpnSyntax.Tokens(@"ca Example\ App/ca.pem")[1] == "Example App/ca.pem", "Escaped whitespace remains in one OpenVPN argument");
         check(OpenVpnSyntax.Tokens("verify-x509-name 'CN=Example #1' subject ; note")[1] == "CN=Example #1", "Comment markers inside quoted certificate names are preserved");
         foreach (string line in new[] { "ca \"unterminated", "ca invalid\\q", "ca \"a\"b" })
@@ -52,23 +52,36 @@ internal static class ImportChecks
         }
         finally { Directory.Delete(folder, true); }
         const string basicOutline = "{\"server\":\"::1\",\"server_port\":23456,\"method\":\"chacha20-ietf-poly1305\",\"password\":\"fixture:password\"}";
+        foreach (string password in new[] { "literal%20space", "literal%2Fslash", "literal%25", "a:b@host", "тест%40" })
+        {
+            string auth = "aes-256-gcm:" + password;
+            const string address = "@sample.example:443";
+            static string Encode(string value) => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(value));
+            var manual = Importers.Shadowsocks("sample.example", 443, "aes-256-gcm", password);
+            foreach (string encoded in new[] { Encode(auth + address), Encode(auth) + address, "aes-256-gcm:" + Uri.EscapeDataString(password) + address })
+                check(Importers.Outline("ss://" + encoded).ConnectionJson == manual.ConnectionJson,
+                    "Outline decodes each credential representation exactly once");
+        }
         var outline = JsonNode.Parse(Importers.DynamicPayload(basicOutline).ConnectionJson)!;
         check(outline["server"]?.ToString() == "::1" && outline["password"]?.ToString() == "fixture:password", "Dynamic Outline JSON preserves IPv6 hosts and colon-containing passwords");
         var withoutPrefix = Importers.DynamicPayload(basicOutline);
         var emptyPrefix = Importers.DynamicPayload(basicOutline.Replace("}", ",\"prefix\":\"\"}"));
         check(emptyPrefix.ConnectionJson == withoutPrefix.ConnectionJson && emptyPrefix.Fingerprint == withoutPrefix.Fingerprint &&
             JsonNode.Parse(emptyPrefix.ConnectionJson)!["prefix"] == null, "An exactly empty Outline prefix is a no-op and is never forwarded to the engine");
-        string Failure(string payload)
+        static string Failure(string payload)
         {
-            try { Importers.DynamicPayload(payload); }
+            try
+            {
+                Importers.DynamicPayload(payload);
+            }
             catch (InvalidDataException error) { return error.Message; }
             return "";
         }
         foreach (string value in new[] { "\" \"", "\"POST \"", "\"\\u0000\"" })
         {
-              var prefixed = Importers.DynamicPayload(basicOutline.Replace("}", ",\"prefix\":" + value + "}"));
-              check(ModuleTransport.RequiredModule(prefixed) == ModuleTransport.OutlineModuleId && prefixed.ConnectionJson == withoutPrefix.ConnectionJson,
-                  "Nonempty Outline prefixes, including whitespace and control bytes, use a typed module descriptor outside the engine source schema");
+            var prefixed = Importers.DynamicPayload(basicOutline.Replace("}", ",\"prefix\":" + value + "}"));
+            check(ModuleTransport.RequiredModule(prefixed) == ModuleTransport.OutlineModuleId && prefixed.ConnectionJson == withoutPrefix.ConnectionJson,
+                "Nonempty Outline prefixes, including whitespace and control bytes, use a typed module descriptor outside the engine source schema");
         }
         foreach (string value in new[] { "null", "true", "42", "[]", "{}" })
             check(Failure(basicOutline.Replace("}", ",\"prefix\":" + value + "}")).Contains("должно быть строкой", StringComparison.Ordinal), "An Outline prefix must be a string, never an implicitly empty JSON value");
@@ -79,7 +92,7 @@ internal static class ImportChecks
         check(providerError.Contains("Сервис Outline", StringComparison.Ordinal) && !providerError.Contains("fixture", StringComparison.Ordinal), "Provider errors are identified without displaying untrusted provider text");
         string transportError = Failure("{\"transport\":{\"$type\":\"fixture-secret\"}}");
         check(transportError.Contains("расширенный транспорт", StringComparison.Ordinal) && !transportError.Contains("fixture", StringComparison.Ordinal), "Advanced Outline transports get an explicit non-disclosing compatibility error");
-          foreach (string bad in new[] { basicOutline.Replace("}", ",\"prefix\":\"\\u0100\"}"), basicOutline.Replace("23456", "\"23456\""), basicOutline.Replace("::1", "example.test/path") })
+        foreach (string bad in new[] { basicOutline.Replace("}", ",\"prefix\":\"\\u0100\"}"), basicOutline.Replace("23456", "\"23456\""), basicOutline.Replace("::1", "example.test/path") })
         {
             bool rejected = false;
             try

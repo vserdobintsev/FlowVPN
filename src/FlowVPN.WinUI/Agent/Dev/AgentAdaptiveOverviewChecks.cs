@@ -18,7 +18,11 @@ internal sealed partial class FluentWindow
             throw new InvalidOperationException("Adaptive layout checks require an open synthetic conversation.");
         var presenter = AppWindow.Presenter as OverlappedPresenter;
         bool maximized = presenter?.State == OverlappedPresenterState.Maximized;
-        if (maximized) { presenter!.Restore(); await Task.Delay(200); }
+        if (maximized)
+        {
+            presenter!.Restore();
+            await Task.Delay(200);
+        }
         var originalSize = AppWindow.Size;
         var theme = root.RequestedTheme;
         var pane = agentPane!;
@@ -35,14 +39,23 @@ internal sealed partial class FluentWindow
         async Task WaitFor(Func<bool> condition, string step)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
-            try { while (!condition()) { root.UpdateLayout(); await Task.Delay(20, timeout.Token); } }
+            try
+            {
+                while (!condition())
+                {
+                    root.UpdateLayout();
+                    await Task.Delay(20, timeout.Token);
+                }
+            }
             catch (OperationCanceledException) { throw new InvalidOperationException("Adaptive overview check timed out: " + step); }
         }
         async Task Resize(int width)
         {
             AppWindow.Resize(new((int)Math.Round(width * scale) + chrome, originalSize.Height));
             await WaitFor(() => Math.Abs(root.ActualWidth - width) < 1, "resize client to " + width + " DIPs");
-            root.UpdateLayout(); Responsive(); root.UpdateLayout();
+            root.UpdateLayout();
+            Responsive();
+            root.UpdateLayout();
         }
         async Task Press(Button button)
         {
@@ -153,7 +166,8 @@ internal sealed partial class FluentWindow
             await Task.Delay(280);
             await CaptureElement(root, "agent-overview-adaptive-wide");
             await CaptureElement(pane, "agent-workspace-overview-light");
-            root.RequestedTheme = ElementTheme.Dark; root.UpdateLayout();
+            root.RequestedTheme = ElementTheme.Dark;
+            root.UpdateLayout();
             await Task.Delay(180);
             await CaptureElement(pane, "agent-workspace-overview-dark");
             await Resize((approachStart + firstOverview) / 2);
@@ -215,9 +229,11 @@ internal sealed partial class FluentWindow
             editor.Text = previousInput;
             root.RequestedTheme = theme;
             AppWindow.Resize(originalSize);
-            if (maximized) presenter!.Maximize();
+            if (maximized)
+                presenter!.Maximize();
             await Task.Delay(150);
-            Responsive(); root.UpdateLayout();
+            Responsive();
+            root.UpdateLayout();
         }
     }
 }

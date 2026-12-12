@@ -9,7 +9,10 @@ namespace FlowVPN;
 internal sealed class ChatGptLoopback : IDisposable
 {
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
-    public Uri Uri { get; }
+    public Uri Uri
+    {
+        get;
+    }
 
     public ChatGptLoopback()
     {
@@ -40,7 +43,8 @@ internal sealed class ChatGptLoopback : IDisposable
                     "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n";
                 await stream.WriteAsync(Encoding.ASCII.GetBytes(reply), timeout.Token).ConfigureAwait(false);
                 await stream.WriteAsync(body, timeout.Token).ConfigureAwait(false);
-                if (matches) return parameters!;
+                if (matches)
+                    return parameters!;
             }
             catch (IOException) { }
             catch (SocketException) { }
@@ -55,7 +59,8 @@ internal sealed class ChatGptLoopback : IDisposable
         while (consumed < bytes.Length)
         {
             int count = await stream.ReadAsync(bytes.AsMemory(consumed), ct).ConfigureAwait(false);
-            if (count == 0) break;
+            if (count == 0)
+                break;
             int start = Math.Max(0, consumed - 3);
             consumed += count;
             if (bytes.AsSpan(start, consumed - start).IndexOf("\r\n\r\n"u8) >= 0)
@@ -69,16 +74,20 @@ internal sealed class ChatGptLoopback : IDisposable
         var lines = headers.Split("\r\n");
         var request = lines[0].Split(' ');
         if (request.Length != 3 || request[0] != "GET" || !request[2].StartsWith("HTTP/1.", StringComparison.Ordinal) ||
-            !request[1].StartsWith("/auth/callback?", StringComparison.Ordinal) || request[1].Contains('#')) return null;
+            !request[1].StartsWith("/auth/callback?", StringComparison.Ordinal) || request[1].Contains('#'))
+            return null;
         var hosts = lines.Skip(1).TakeWhile(l => l.Length > 0).Where(l => l.StartsWith("Host:", StringComparison.OrdinalIgnoreCase)).ToArray();
-        if (hosts.Length != 1 || !hosts[0][5..].Trim().Equals(Uri.Authority, StringComparison.Ordinal)) return null;
+        if (hosts.Length != 1 || !hosts[0][5..].Trim().Equals(Uri.Authority, StringComparison.Ordinal))
+            return null;
         var data = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (string part in request[1][(request[1].IndexOf('?') + 1)..].Split('&'))
         {
             int eq = part.IndexOf('=');
-            if (eq < 1) return null;
+            if (eq < 1)
+                return null;
             string key = WebUtility.UrlDecode(part[..eq]), value = WebUtility.UrlDecode(part[(eq + 1)..]);
-            if (!data.TryAdd(key, value)) return null;
+            if (!data.TryAdd(key, value))
+                return null;
         }
         return data;
     }

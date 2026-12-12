@@ -5,6 +5,12 @@ namespace FlowVPN;
 
 internal sealed partial class FluentWindow
 {
+    bool connectionsDialogOpen;
+
+    // Agent tools can ask for recent observations even when the traffic page is closed.
+    void UpdateConnectionDemand() =>
+        engine.ConnectionDetailsNeeded = connectionsDialogOpen || page == 10 || settings.AgentEnabled;
+
     async Task ShowCoreConnections()
     {
         if (dialogOpen)
@@ -23,11 +29,10 @@ internal sealed partial class FluentWindow
         panel.Children.Add(error);
         bool operating = false, closed = false;
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(windowLifetime.Token);
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
         string Bytes(long n) => n < 1024 ? n + " Б" : n < 1024 * 1024 ? (n / 1024d).ToString("N1") + " КБ" : (n / (1024d * 1024)).ToString("N1") + " МБ";
         void Fill()
         {
-            if (closed || inTray)
+            if (closed || engine.WindowHidden)
                 return;
             var snapshot = Entry.VisualTest ? new CoreSnapshot("sing-box " + UpdateProtocol.ExpectedCoreVersion(), 148000, 2340000,
                 [new(Guid.Empty.ToString(), "example.com", @"C:\Apps\Browser\browser.exe", "vpn", 1024, 45000)], DateTimeOffset.Now) : engine.Snapshot;
@@ -51,7 +56,23 @@ internal sealed partial class FluentWindow
         }
         list.SelectionChanged += (_, _) => close.IsEnabled = !Entry.Preview && !operating && list.SelectedItem != null;
         search.TextChanged += (_, _) => Fill();
-        timer.Tick += (_, _) => { if (!operating) Fill(); };
+        void OnStateChanged() => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!operating)
+                Fill();
+        });
+        // The session may outlive this view. Observe its result without retaining the dialog
+        // or leaving an unobserved exception when WaitAsync releases the click handler.
+        static async Task<string> CloseOne(VpnEngine engine, string id, CancellationToken dialog)
+        {
+            try
+            {
+                await engine.CloseConnection(id, dialog);
+                return "Соединение закрыто. Приложение может открыть его заново.";
+            }
+            catch (Exception e) { return e.Message; }
+        }
+
         close.Click += async (_, _) =>
         {
             if ((list.SelectedItem as ListViewItem)?.Tag is not CoreConnection connection || operating || engine.ActiveProfileId != profileId)
@@ -60,20 +81,28 @@ internal sealed partial class FluentWindow
             close.IsEnabled = false;
             try
             {
-                await engine.CloseConnection(connection.Id, lifetime.Token);
+                var message = await CloseOne(engine, connection.Id, lifetime.Token).WaitAsync(lifetime.Token);
                 if (!closed)
-                    error.Text = "Соединение закрыто. Приложение может открыть его заново.";
+                    error.Text = message;
             }
             catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
-            catch (Exception e) { if (!closed) error.Text = e.Message; }
             finally { operating = false; Fill(); }
         };
-        Fill();
-        timer.Start();
+        connectionsDialogOpen = true;
+        engine.Changed += OnStateChanged;
         try
         {
-            await Dialog("Управление соединениями · " + (engine.ActiveProfile ?? "предпросмотр"), panel, "Готово", false);
+            UpdateConnectionDemand();
+            Fill();
+            await Dialog("Управление соединениями · " + (ActiveProfileName ?? "предпросмотр"), panel, "Готово", false);
         }
-        finally { closed = true; timer.Stop(); lifetime.Cancel(); }
+        finally
+        {
+            closed = true;
+            engine.Changed -= OnStateChanged;
+            connectionsDialogOpen = false;
+            UpdateConnectionDemand();
+            lifetime.Cancel();
+        }
     }
 }

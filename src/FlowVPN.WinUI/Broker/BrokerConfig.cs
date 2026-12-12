@@ -15,11 +15,13 @@ internal static class BrokerConfig
     public static JsonObject Build(BrokerPlan plan, Uplink uplink, int proxyPort, CoreControl control, ProxyAccess access) =>
         Build(plan, uplink, proxyPort, control, access, A);
 
-    // Only the encoder owns this tree. Write the large validated lists as JSON arrays
-    // without allocating a separate JsonValue for each rule.
+    // Serialization only. A single node per validated list keeps both startup and
+    // offline diagnostics from allocating a separate JsonValue for each rule.
+    internal static JsonObject BuildForSerialization(BrokerPlan plan, Uplink uplink, int proxyPort, CoreControl control, ProxyAccess access) =>
+        Build(plan, uplink, proxyPort, control, access, static values => JsonValue.Create(values as string[] ?? [.. values])!);
+
     public static byte[] EncodeForCore(BrokerPlan plan, Uplink uplink, int proxyPort, CoreControl control, ProxyAccess access) =>
-        JsonSerializer.SerializeToUtf8Bytes(Build(plan, uplink, proxyPort, control, access,
-            static values => JsonValue.Create(values as string[] ?? values.ToArray())!));
+        JsonSerializer.SerializeToUtf8Bytes(BuildForSerialization(plan, uplink, proxyPort, control, access));
 
     static JsonObject Build(BrokerPlan plan, Uplink uplink, int proxyPort, CoreControl control, ProxyAccess access,
         Func<IEnumerable<string>, JsonNode> createRuleArray)
@@ -38,9 +40,15 @@ internal static class BrokerConfig
                 ?? throw new InvalidOperationException("Локальный сетевой интерфейс Windows недоступен.");
             target = new JsonObject
             {
-                ["type"] = "socks", ["tag"] = "vpn", ["server"] = "127.0.0.1", ["server_port"] = transport.Port,
-                ["version"] = "5", ["username"] = transport.Username, ["password"] = transport.Password,
-                ["bind_interface"] = loopback, ["inet4_bind_address"] = "127.0.0.1"
+                ["type"] = "socks",
+                ["tag"] = "vpn",
+                ["server"] = "127.0.0.1",
+                ["server_port"] = transport.Port,
+                ["version"] = "5",
+                ["username"] = transport.Username,
+                ["password"] = transport.Password,
+                ["bind_interface"] = loopback,
+                ["inet4_bind_address"] = "127.0.0.1"
             };
         }
         var patterns = Strings(plan.ProcessPatterns, 4096, 4096);
@@ -108,7 +116,9 @@ internal static class BrokerConfig
                     new JsonObject { ["type"] = "udp", ["tag"] = "dns-direct", ["server"] = uplink.Dns, ["server_port"] = 53 },
                     new JsonObject { ["type"] = "https", ["tag"] = "dns-vpn", ["server"] = "1.1.1.1", ["server_port"] = 443, ["path"] = "/dns-query", ["detour"] = "vpn", ["tls"] = new JsonObject { ["enabled"] = true, ["server_name"] = "cloudflare-dns.com" } }
                 },
-                ["rules"] = dnsRules, ["final"] = plan.BaseEnabled || plan.Mode != "include" ? "dns-vpn" : "dns-direct", ["strategy"] = "ipv4_only"
+                ["rules"] = dnsRules,
+                ["final"] = plan.BaseEnabled || plan.Mode != "include" ? "dns-vpn" : "dns-direct",
+                ["strategy"] = "ipv4_only"
             },
             ["inbounds"] = new JsonArray
             {

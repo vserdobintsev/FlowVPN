@@ -12,7 +12,10 @@ internal static class Entry
 #endif
 #if !FLOWVPN_PACKAGE
     internal static bool TrayPerformanceTest;
-    internal static int AppCardCount { get; private set; }
+    internal static int AppCardCount
+    {
+        get; private set;
+    }
 #endif
     internal static void ConfigureRoot(string[] args)
     {
@@ -114,11 +117,11 @@ internal static class Entry
             bool refreshBase = args.Contains("--refresh-base");
             bool utility = updateTests || refreshBase || performance;
 #if FLOWVPN_PACKAGE
-  WinRT.ComWrappersSupport.InitializeComWrappers();
-  Store.DataDirectory=Path.Combine(Windows.Storage.ApplicationData.Current.LocalFolder.Path,"data");
+            WinRT.ComWrappersSupport.InitializeComWrappers();
+            Store.DataDirectory = Path.Combine(Windows.Storage.ApplicationData.Current.LocalFolder.Path, "data");
 #endif
 #if FLOWVPN_PACKAGE_PREVIEW
-  Preview=true;
+            Preview = true;
 #endif
             Startup = !utility && !VisualTest && !ReleaseUiTest && StartupIntegration.WasStartupActivation();
             if (!utility)
@@ -136,17 +139,20 @@ internal static class Entry
                 if (!first)
                 {
                     if (!Startup)
+                    {
 #if FLOWVPN_AGENT_DEV
-                        if (AgentLabVerify) return 1;
-                        else
+                        if (AgentLabVerify)
+                            return 1;
 #endif
                         System.Windows.Forms.MessageBox.Show("FlowVPN уже запущен. Откройте его значок в трее.", "FlowVPN");
+                    }
                     return 0;
                 }
             }
             Store.Init();
 #if FLOWVPN_AGENT_DEV
-            if (AgentLab && !AgentLabRestore) AgentLabBootstrap.Initialize();
+            if (AgentLab && !AgentLabRestore)
+                AgentLabBootstrap.Initialize();
 #endif
             // Older releases generated a plaintext runtime file in user storage.
             // The broker never reads it; remove only this obsolete generated file.
@@ -155,7 +161,7 @@ internal static class Entry
                 File.Delete(Path.Combine(Store.Run, "runtime.json"));
                 File.Delete(Path.Combine(Store.Run, "validation.json"));
             }
-            File.WriteAllText(Path.Combine(Store.Data, "winui-startup-trace.txt"), "Store initialized\n");
+            TraceStartup("Store initialized", reset: true);
             if (utility)
             {
                 if (performance)
@@ -187,8 +193,22 @@ internal static class Entry
                 return 0;
             }
             WinRT.ComWrappersSupport.InitializeComWrappers();
-            File.AppendAllText(Path.Combine(Store.Data, "winui-startup-trace.txt"), "COM wrappers ready\n");
-            Application.Start(init => { try { File.AppendAllText(Path.Combine(Store.Data, "winui-startup-trace.txt"), "Application callback\n"); var queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread(); SynchronizationContext.SetSynchronizationContext(new Microsoft.UI.Dispatching.DispatcherQueueSynchronizationContext(queue)); _ = new FluentApp(); } catch (Exception e) { File.WriteAllText(Path.Combine(Store.Data, "winui-initialize-error.txt"), e.ToString()); throw; } });
+            Entry.TraceStartup("COM wrappers ready");
+            Application.Start(_ =>
+            {
+                try
+                {
+                    TraceStartup("Application callback");
+                    var queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+                    SynchronizationContext.SetSynchronizationContext(new Microsoft.UI.Dispatching.DispatcherQueueSynchronizationContext(queue));
+                    new FluentApp();
+                }
+                catch (Exception error)
+                {
+                    WriteDiagnostic("winui-initialize-error.txt", error.ToString());
+                    throw;
+                }
+            });
             return VerificationFailed ? 1 : 0;
         }
         catch (Exception e)
@@ -196,7 +216,8 @@ internal static class Entry
 #if FLOWVPN_AGENT_DEV
             if (AgentLab && !agentLabRootReady)
             {
-                if (!AgentLabVerify) System.Windows.Forms.MessageBox.Show(e.Message, "FlowVPN AgentDev");
+                if (!AgentLabVerify)
+                    System.Windows.Forms.MessageBox.Show(e.Message, "FlowVPN AgentDev");
                 return 1;
             }
 #endif
@@ -210,32 +231,57 @@ internal static class Entry
 #if FLOWVPN_AGENT_DEV
             unattended |= AgentLabVerify;
 #endif
-            if (!unattended) System.Windows.Forms.MessageBox.Show(e.Message, "FlowVPN");
+            if (!unattended)
+                System.Windows.Forms.MessageBox.Show(e.Message, "FlowVPN");
             return 1;
         }
         finally { singleton?.Dispose(); }
     }
+    internal static void TraceStartup(string message, bool reset = false)
+    {
+        bool enabled = VisualTest || ReleaseUiTest || System.Diagnostics.Debugger.IsAttached;
+#if FLOWVPN_AGENT_DEV
+        enabled |= AgentLab;
+#endif
+        if (enabled)
+            WriteDiagnostic("winui-startup-trace.txt", message + "\n", append: !reset);
+    }
+
+    internal static void WriteDiagnostic(string name, string message, bool append = false)
+    {
+        try
+        {
+            string path = Path.Combine(Store.Data, name);
+            if (append)
+                File.AppendAllText(path, message);
+            else
+                File.WriteAllText(path, message);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
 }
 public sealed partial class FluentApp : Application
 {
     Window? window;
     public FluentApp()
     {
-        File.AppendAllText(Path.Combine(Store.Data, "winui-startup-trace.txt"), "Application created\n");
-        UnhandledException += (_, e) => { File.WriteAllText(Path.Combine(Store.Data, "ui-error.txt"), e.Exception.ToString()); };
+        Entry.TraceStartup("Application created");
+        UnhandledException += (_, e) => { Entry.WriteDiagnostic("ui-error.txt", e.Exception.ToString()); };
         InitializeComponent();
-        File.AppendAllText(Path.Combine(Store.Data, "winui-startup-trace.txt"), "Resources ready\n");
+        Entry.TraceStartup("Resources ready");
     }
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         try
         {
-            File.AppendAllText(Path.Combine(Store.Data, "winui-startup-trace.txt"), "Creating window\n");
+            Entry.TraceStartup("Creating window");
             window = new FluentWindow();
             window.Activate();
             ((FluentWindow)window).ApplyStartupVisibility();
-            File.AppendAllText(Path.Combine(Store.Data, "winui-startup-trace.txt"), "Window activated\n");
+            Entry.TraceStartup("Window activated");
         }
-        catch (Exception e) { File.WriteAllText(Path.Combine(Store.Data, "winui-window-error.txt"), e.ToString()); throw; }
+        catch (Exception e) { Entry.WriteDiagnostic("winui-window-error.txt", e.ToString()); throw; }
     }
 }

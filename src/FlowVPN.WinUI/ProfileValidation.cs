@@ -8,7 +8,8 @@ internal sealed partial class FluentWindow
 
     async Task Validate()
     {
-        if (validatingProfile || windowClosed || Profile is not { } selected) return;
+        if (validatingProfile || windowClosed || Profile is not { } selected)
+            return;
         validatingProfile = true;
         var button = C<Button>("ValidateButton");
         button.IsEnabled = false;
@@ -24,12 +25,14 @@ internal sealed partial class FluentWindow
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error)
         {
-            if (!windowClosed) await Message(error.Message, "Не удалось проверить настройки");
+            if (!windowClosed)
+                await Message(error.Message, "Не удалось проверить настройки");
         }
         finally
         {
             validatingProfile = false;
-            if (!windowClosed) button.IsEnabled = Profile != null;
+            if (!windowClosed)
+                button.IsEnabled = Profile != null;
         }
     }
 }

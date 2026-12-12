@@ -32,6 +32,7 @@ internal sealed partial class FluentWindow : Window
     DateTime nextUpdate = DateTime.MinValue;
     T C<T>(string name) where T : class => (root.FindName(name) as T) ?? throw new Exception("UI element: " + name);
     VpnProfile? Profile => (C<ListView>("ProfileList").SelectedItem as ListViewItem)?.Tag as VpnProfile ?? settings.Profiles.FirstOrDefault(p => p.Id == settings.SelectedProfileId);
+    string? ActiveProfileName => settings.Profiles.FirstOrDefault(p => p.Id == engine.ActiveProfileId)?.Name ?? engine.ActiveProfile;
     VpnSource? Source => (C<ListView>("SourceList").SelectedItem as ListViewItem)?.Tag as VpnSource;
     static SolidColorBrush Color(byte r, byte g, byte b) => new(Windows.UI.Color.FromArgb(255, r, g, b));
     public FluentWindow()
@@ -39,7 +40,8 @@ internal sealed partial class FluentWindow : Window
         motion = new Motion(DispatcherQueue);
         Title = "FlowVPN";
 #if FLOWVPN_AGENT_DEV
-        if (Entry.AgentLab) Title = "FlowVPN · Лаборатория";
+        if (Entry.AgentLab)
+            Title = "FlowVPN · Лаборатория";
 #endif
         settings = Store.Load();
         using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("FlowVPN.Interface.xml") ?? throw new Exception("Interface resource missing");
@@ -95,7 +97,7 @@ internal sealed partial class FluentWindow : Window
         Hook("DeleteSourceButton", DeleteSource);
         Hook("UpdateRulesButton", () => UpdateRules(true));
         Hook("RepositoryLink", () => { Process.Start(new ProcessStartInfo(RuleRepository.Repository) { UseShellExecute = true }); return Task.CompletedTask; });
-        Hook("RefreshLogButton", () => { UpdateLog(); return Task.CompletedTask; });
+        Hook("RefreshLogButton", () => { UpdateLog(force: true); return Task.CompletedTask; });
         Hook("OpenLogsButton", async () =>
         {
             if (!await Windows.System.Launcher.LaunchFolderPathAsync(ProfileLogFolder()))
@@ -111,14 +113,21 @@ internal sealed partial class FluentWindow : Window
         C<ComboBox>("ModeCombo").SelectionChanged += (sender, _) => ChangeProfileMode((ComboBox)sender);
         HookApplicationCards();
         C<ListView>("SourceList").SelectionChanged += (_, _) => { C<Button>("RenameSourceButton").IsEnabled = Source != null; C<Button>("DeleteSourceButton").IsEnabled = Source != null; };
-        C<ToggleSwitch>("BaseSwitch").Toggled += (_, _) => { if (binding) return; settings.BaseRulesEnabled = C<ToggleSwitch>("BaseSwitch").IsOn; Save(); UpdateBase(); };
-        C<ToggleSwitch>("AutoUpdateSwitch").Toggled += (_, _) => { if (binding) return; settings.AutoUpdateRules = C<ToggleSwitch>("AutoUpdateSwitch").IsOn; Store.Save(settings); UpdateBaseTiming(); };
-        C<ComboBox>("BaseUpdateTimingCombo").SelectionChanged += (_, _) =>
+        HookSavedToggle("BaseSwitch", () => settings.BaseRulesEnabled, value => settings.BaseRulesEnabled = value, () =>
         {
-            if (binding || C<ComboBox>("BaseUpdateTimingCombo").SelectedIndex is not (>= 0 and <= 2)) return;
-            settings.BaseUpdateTiming = (BaseUpdateTiming)C<ComboBox>("BaseUpdateTimingCombo").SelectedIndex;
-            Store.Save(settings);
-            UpdateBaseTiming();
+            Pending();
+            UpdateBase();
+        });
+        HookSavedToggle("AutoUpdateSwitch", () => settings.AutoUpdateRules, value => settings.AutoUpdateRules = value, UpdateBaseTiming);
+        C<ComboBox>("BaseUpdateTimingCombo").SelectionChanged += (sender, _) =>
+        {
+            var combo = (ComboBox)sender;
+            if (binding || combo.SelectedIndex is not (>= 0 and <= 2))
+                return;
+            var previous = settings.BaseUpdateTiming;
+            if (TrySaveSetting(() => settings.BaseUpdateTiming = (BaseUpdateTiming)combo.SelectedIndex,
+                () => settings.BaseUpdateTiming = previous, () => combo.SelectedIndex = (int)settings.BaseUpdateTiming))
+                UpdateBaseTiming();
         };
         engine.Changed += EngineChanged;
         root.SizeChanged += (_, _) => Responsive();
@@ -195,7 +204,8 @@ internal sealed partial class FluentWindow : Window
         finally { binding = previous; }
         // Profile pages bind in SelectPage below. Binding twice would discard
         // the selection and expanded rows restored after preset discovery.
-        if (Page(page).General) BindProfile();
+        if (Page(page).General)
+            BindProfile();
         UpdateBase();
         UpdateState();
         UpdateTray();
@@ -252,21 +262,33 @@ internal sealed partial class FluentWindow : Window
             _ => "Выбранные приложения и адреса из общей базы — через VPN. Остальное — напрямую."
         };
         C<ListView>("AppList").IsEnabled = Profile?.Mode != "all";
+        UpdateApplicationSelection();
     }
-    void Save()
+    void HookSavedToggle(string name, Func<bool> read, Action<bool> write, Action? changed = null)
     {
-        Store.Save(settings);
-        Pending();
+        var toggle = C<ToggleSwitch>(name);
+        toggle.Toggled += (_, _) =>
+        {
+            bool previous = read();
+            if (binding || previous == toggle.IsOn)
+                return;
+            if (TrySaveSetting(() => write(toggle.IsOn), () => write(previous), () => toggle.IsOn = read()))
+                changed?.Invoke();
+        };
     }
-    void Pending()
+
+    string? pendingProfile;
+    void Pending(VpnProfile? changed = null)
     {
-        C<InfoBar>("PendingInfo").IsOpen = engine.Running;
+        if (engine.Running && (changed == null || changed.Id == engine.ActiveProfileId))
+            pendingProfile = engine.ActiveProfileId;
         UpdateState();
     }
     void UpdateBase()
     {
         refreshBaseOnRestore = inTray;
-        if (inTray) return;
+        if (inTray)
+            return;
         bool previous = binding;
         binding = true;
         try
@@ -280,11 +302,14 @@ internal sealed partial class FluentWindow : Window
             C<FontIcon>("BaseBadgeIcon").Glyph = settings.BaseRulesEnabled ? "\uE73E" : "\uE738";
             var badge = C<Button>("BaseBadge");
             badge.Opacity = 1;
-            if (settings.BaseRulesEnabled) badge.Style = (Style)root.Resources["BaseBadgeEnabledStyle"];
-            else badge.ClearValue(FrameworkElement.StyleProperty);
+            if (settings.BaseRulesEnabled)
+                badge.Style = (Style)root.Resources["BaseBadgeEnabledStyle"];
+            else
+                badge.ClearValue(FrameworkElement.StyleProperty);
             ToolTipService.SetToolTip(badge, badgeText + " для всех профилей. Открыть настройки общей базы.");
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(badge, badgeText + " для всех профилей. Настройки общей базы");
-            if (page == 1) UpdateBaseMetadata();
+            if (page == 1)
+                UpdateBaseMetadata();
             BindBaseCategories();
         }
         finally { binding = previous; }
@@ -294,13 +319,16 @@ internal sealed partial class FluentWindow : Window
 
     void UpdateState()
     {
-        if (inTray)
+        if (engine.WindowHidden)
         {
             refreshStateOnRestore = true;
             SetTrayState();
             return;
         }
         refreshStateOnRestore = false;
+        if (!engine.Running)
+            pendingProfile = null;
+        C<InfoBar>("PendingInfo").IsOpen = pendingProfile != null && pendingProfile == engine.ActiveProfileId && pendingProfile == Profile?.Id;
         if (page == 5)
             RefreshUpdates();
         UpdateProfileDots();
@@ -311,7 +339,7 @@ internal sealed partial class FluentWindow : Window
         C<Button>("ProfileReconnectButton").IsEnabled = canReconnect;
         C<Button>("ProfileReconnectButton").Visibility = engine.Running ? Visibility.Visible : Visibility.Collapsed;
         C<TextBlock>("StatusText").Text = Entry.Preview ? "Предпросмотр" : busy ? "Подключение…" : engine.Running ? (engine.Healthy ? "Подключено" : "Нет связи") : "Отключено";
-        C<TextBlock>("StatusDetail").Text = Entry.Preview ? "Проверка интерфейса · VPN не запускается" : preparingConnection && !engine.Busy ? "Подготовка общей базы…" : busy ? engine.Status : engine.Running ? "Профиль: " + engine.ActiveProfile + "  ·  " + engine.Status.Replace("Подключено  •  ", "") : engine.Status == "Отключено" ? "Подключение запускается вручную" : engine.Status;
+        C<TextBlock>("StatusDetail").Text = Entry.Preview ? "Проверка интерфейса · VPN не запускается" : preparingConnection && !engine.Busy ? "Подготовка общей базы…" : busy ? engine.Status : engine.Running ? "Профиль: " + ActiveProfileName + "  ·  " + engine.Status.Replace("Подключено  •  ", "") : engine.Status == "Отключено" ? "Подключение запускается вручную" : engine.Status;
         C<Microsoft.UI.Xaml.Shapes.Ellipse>("StatusDot").Fill = engine.Healthy ? Color(0, 145, 125) : engine.Running ? Color(210, 135, 35) : Color(130, 145, 163);
         C<ProgressRing>("BusyRing").IsActive = busy;
         C<ProgressRing>("BusyRing").Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
@@ -336,15 +364,21 @@ internal sealed partial class FluentWindow : Window
         try
         {
             UpdateState();
-            try { if (!await PrepareConnectionRules(previousSession)) return; }
+            try
+            {
+                if (!await PrepareConnectionRules(previousSession))
+                    return;
+            }
             catch (OperationCanceledException) when (previousSession.IsCancellationRequested) { return; }
-            if (windowClosed || previousSession.IsCancellationRequested || !settings.Profiles.Contains(profile) || stagingUpdate) return;
+            if (windowClosed || previousSession.IsCancellationRequested || !settings.Profiles.Contains(profile) || stagingUpdate)
+                return;
             while (true)
             {
                 try
                 {
                     bool connected = await engine.Connect(settings, profile, EnsureModuleAvailableAsync, reconnect);
-                    if (!connected) return;
+                    if (!connected)
+                        return;
                     break;
                 }
                 catch (DownloadInterruptedException error)
@@ -353,7 +387,8 @@ internal sealed partial class FluentWindow : Window
                         await Dialog("Загрузка прервалась", new TextBlock { Text = error.Message, TextWrapping = TextWrapping.Wrap, MaxWidth = 440 },
                             "Повторить", cancellation: previousSession) != ContentDialogResult.Primary)
                         return;
-                    if (windowClosed || previousSession.IsCancellationRequested || stagingUpdate || !settings.Profiles.Contains(profile)) return;
+                    if (windowClosed || previousSession.IsCancellationRequested || stagingUpdate || !settings.Profiles.Contains(profile))
+                        return;
                 }
             }
         }
@@ -361,7 +396,8 @@ internal sealed partial class FluentWindow : Window
         finally { preparingConnection = false; if (!windowClosed) UpdateState(); }
         if (windowClosed || !engine.Running)
             return;
-        C<InfoBar>("PendingInfo").IsOpen = false;
+        pendingProfile = engine.AppliedRoutingStamp == AgentRoutingStamp.From(settings, profile) ? null : profile.Id;
+        UpdateState();
         if (BaseRefreshSchedule.AfterConnection(settings) && BaseCheckDue())
         {
             nextUpdate = DateTime.Now.AddMinutes(30);
@@ -371,7 +407,8 @@ internal sealed partial class FluentWindow : Window
     async Task Disconnect()
     {
         await engine.Disconnect();
-        C<InfoBar>("PendingInfo").IsOpen = false;
+        pendingProfile = null;
+        UpdateState();
     }
     void Responsive()
     {
@@ -424,10 +461,10 @@ internal sealed partial class FluentWindow : Window
                 grid.Width = compact ? 40 : double.NaN;
             }
         }
-        foreach (var pair in profileLabels)
+        foreach (var (normalLabel, compactLabel) in profileLabels)
         {
-            pair.Normal.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-            pair.Compact.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+            normalLabel.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+            compactLabel.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
         }
         mainArea.Padding = new Thickness(contentInset, 20, contentInset + shortcutSpace, 14);
         ArrangeAgentShortcut(shortcutSpace, contentInset);
@@ -443,15 +480,21 @@ internal sealed partial class FluentWindow : Window
     }
     void Theme()
     {
-        theme = (theme + 1) % 3;
-        settings.Appearance = theme;
-        Store.Save(settings);
+        int previous = theme, next = (theme + 1) % 3;
+        if (!TrySaveSetting(() => settings.Appearance = next, () => settings.Appearance = previous))
+            return;
+        theme = next;
         root.RequestedTheme = theme == 1 ? ElementTheme.Light : theme == 2 ? ElementTheme.Dark : ElementTheme.Default;
         UpdateThemeButton();
     }
     void UpdateThemeButton()
     {
-        string label = root.RequestedTheme switch { ElementTheme.Light => "Светлая тема", ElementTheme.Dark => "Тёмная тема", _ => "Системная тема" };
+        string label = root.RequestedTheme switch
+        {
+            ElementTheme.Light => "Светлая тема",
+            ElementTheme.Dark => "Тёмная тема",
+            _ => "Системная тема"
+        };
         string glyph = root.RequestedTheme == ElementTheme.Light ? "☀" : "◐";
         var button = C<Button>("ThemeButton");
         button.Content = compact ? glyph : glyph + "  " + label;
@@ -481,7 +524,8 @@ internal sealed partial class FluentWindow : Window
             var showing = fromAgentChat ? ShowAgentModal(dialog, cancellation) : dialog.ShowAsync().AsTask();
             using var dismiss = cancellation.Register(() => DispatcherQueue.TryEnqueue(() =>
             {
-                if (!windowClosed && !showing.IsCompleted) dialog.Hide();
+                if (!windowClosed && !showing.IsCompleted)
+                    dialog.Hide();
             }));
             return await showing;
         }
@@ -507,9 +551,7 @@ internal sealed partial class FluentWindow : Window
     {
         if (Profile == null)
             throw new Exception("Создайте профиль.");
-        ApplicationGroups.Add(Profile, rules);
-        Save();
-        BindProfile();
+        AddProfileApps(Profile, rules);
     }
     void AppMenu()
     {
@@ -541,7 +583,8 @@ internal sealed partial class FluentWindow : Window
         CheckUsed();
         if (await Dialog("Удалить подключение?", new TextBlock { Text = source.Name }, "Удалить") == ContentDialogResult.Primary)
         {
-            if (windowClosed) return;
+            if (windowClosed)
+                return;
             SettingsEdits.DeleteSource(settings, source);
             BindAll();
         }

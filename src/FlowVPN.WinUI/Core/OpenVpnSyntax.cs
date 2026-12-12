@@ -23,22 +23,27 @@ internal static class OpenVpnSyntax
             // Examine the short opening tag before searching for the end of the line.
             // Consecutive inline blocks on one long line are also consumed once.
             int leading = 0;
-            while (leading < rest.Length && rest[leading] != '\n' && char.IsWhiteSpace(rest[leading])) leading++;
+            while (leading < rest.Length && rest[leading] != '\n' && char.IsWhiteSpace(rest[leading]))
+                leading++;
             rest = rest[leading..];
             if (rest.StartsWith("<"))
             {
-                if (++count > 8192) throw Limit();
+                if (++count > 8192)
+                    throw Limit();
                 int close = rest[..Math.Min(rest.Length, 66)].IndexOf('>');
-                if (close < 2) throw new InvalidDataException("Некорректный тег OpenVPN.");
+                if (close < 2)
+                    throw new InvalidDataException("Некорректный тег OpenVPN.");
                 string key = rest[1..close].ToString();
                 if (!key.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
                     throw new InvalidDataException("Некорректный тег OpenVPN.");
                 string endTag = "</" + key + ">";
                 var contents = rest[(close + 1)..];
                 int end = contents.IndexOf(endTag, StringComparison.Ordinal);
-                if (end < 0) throw new InvalidDataException("Не найден закрывающий тег OpenVPN.");
+                if (end < 0)
+                    throw new InvalidDataException("Не найден закрывающий тег OpenVPN.");
                 var material = contents[..end].Trim();
-                if (material.Length >= MaxMaterialChars || blocks.Count >= 64) throw Limit();
+                if (material.Length >= MaxMaterialChars || blocks.Count >= 64)
+                    throw Limit();
                 blocks[key] = string.Concat(material, "\n");
                 rest = contents[(end + endTag.Length)..];
                 continue;
@@ -48,13 +53,17 @@ internal static class OpenVpnSyntax
             var line = (next < 0 ? rest : rest[..next]).TrimEnd();
             if (!line.IsEmpty && line[0] is not ('#' or ';'))
             {
-                if (++count > 8192) throw Limit();
-                if (line.Length > 16384) throw Limit();
+                if (++count > 8192)
+                    throw Limit();
+                if (line.Length > 16384)
+                    throw Limit();
                 var parts = Tokens(line);
                 arguments += parts.Length;
-                if (arguments > 32768) throw Limit();
+                if (arguments > 32768)
+                    throw Limit();
                 string keyName = parts[0];
-                if (keyName.StartsWith("--", StringComparison.Ordinal)) keyName = keyName[2..];
+                if (keyName.StartsWith("--", StringComparison.Ordinal))
+                    keyName = keyName[2..];
                 if (!directives.TryGetValue(keyName, out var values))
                     directives.Add(keyName, values = []);
                 if (keyName.Equals("remote", StringComparison.OrdinalIgnoreCase) &&
@@ -76,7 +85,8 @@ internal static class OpenVpnSyntax
                 i++;
             if (i == line.Length || line[i] is '#' or ';')
                 break;
-            if (tokens.Count >= 128) throw Limit();
+            if (tokens.Count >= 128)
+                throw Limit();
             char quote = line[i] is '\'' or '"' ? line[i++] : '\0';
             var value = new StringBuilder();
             bool closed = quote == '\0';
@@ -102,7 +112,7 @@ internal static class OpenVpnSyntax
                 throw new InvalidDataException("Некорректные кавычки в OpenVPN-профиле.");
             tokens.Add(value.ToString());
         }
-        return tokens.ToArray();
+        return [.. tokens];
     }
     internal static string Network(string value) => value switch
     {

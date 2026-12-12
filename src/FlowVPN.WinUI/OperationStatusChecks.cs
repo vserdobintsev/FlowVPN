@@ -12,7 +12,8 @@ internal sealed partial class FluentWindow
         var checks = new List<string>();
         void Check(bool condition, string name)
         {
-            if (!condition) throw new InvalidOperationException(name);
+            if (!condition)
+                throw new InvalidOperationException(name);
             checks.Add(name);
         }
 
@@ -42,7 +43,9 @@ internal sealed partial class FluentWindow
                 await CaptureElement(root, "operation-desktop-completion");
                 AppWindow.Resize(new((int)(800 * scale), (int)(620 * scale)));
                 await Task.Delay(250);
-                root.UpdateLayout(); Responsive(); root.UpdateLayout();
+                root.UpdateLayout();
+                Responsive();
+                root.UpdateLayout();
                 var retry = VisualBounds(errorSlot.Retry, root);
                 Check(retry.Left >= 0 && retry.Right <= root.ActualWidth && retry.Bottom <= root.ActualHeight,
                     "Completed error retry fits the minimum window");

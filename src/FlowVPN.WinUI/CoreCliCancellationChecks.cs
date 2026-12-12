@@ -8,12 +8,18 @@ internal static class CoreCliCancellationChecks
     {
         var canceled = new CancellationToken(true);
         bool rejected = false;
-        try { await CoreCli.Run(canceled, "version"); }
+        try
+        {
+            await CoreCli.Run(canceled, "version");
+        }
         catch (OperationCanceledException) { rejected = true; }
         check(rejected, "Core CLI rejects an already canceled operation before launching a child");
 
         rejected = false;
-        try { await BrokerPlanBuilder.Create(new(), new(), canceled); }
+        try
+        {
+            await BrokerPlanBuilder.Create(new(), new(), canceled);
+        }
         catch (OperationCanceledException) { rejected = true; }
         check(rejected, "Canceled broker plan does not read settings or cached rules");
 
@@ -27,7 +33,10 @@ internal static class CoreCliCancellationChecks
                 throw new InvalidOperationException("Domain normalization continued after cancellation.");
             }
             rejected = false;
-            try { _ = DomainCoverage.Effective(Domains(), null, cancellation.Token); }
+            try
+            {
+                _ = DomainCoverage.Effective(Domains(), null, cancellation.Token);
+            }
             catch (OperationCanceledException) { rejected = true; }
             check(rejected, "Domain normalization observes cancellation while enumerating rules");
         }
@@ -41,7 +50,8 @@ internal static class CoreCliCancellationChecks
         var baseline = new HashSet<int>();
         foreach (var existing in Process.GetProcessesByName("sing-box"))
         {
-            using (existing) baseline.Add(existing.Id);
+            using (existing)
+                baseline.Add(existing.Id);
         }
         using var stop = new CancellationTokenSource();
         using var startup = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -62,14 +72,19 @@ internal static class CoreCliCancellationChecks
                     if (child == null && !baseline.Contains(candidate.Id) &&
                         string.Equals(Native.ProcessPath(candidate.Id), Store.Bin, StringComparison.OrdinalIgnoreCase))
                         child = candidate;
-                    else candidate.Dispose();
+                    else
+                        candidate.Dispose();
                 }
-                if (child == null) await Task.Delay(25, startup.Token);
+                if (child == null)
+                    await Task.Delay(25, startup.Token);
             }
             check(!child.HasExited, "Cancellation fixture starts the actual pinned core without TUN or traffic");
             stop.Cancel();
             rejected = false;
-            try { await run.WaitAsync(TimeSpan.FromSeconds(10)); }
+            try
+            {
+                await run.WaitAsync(TimeSpan.FromSeconds(10));
+            }
             catch (OperationCanceledException) { rejected = true; }
             check(rejected && child.HasExited, "Core CLI returns cancellation only after its real child has exited");
             string version = await CoreCli.Run("version");
@@ -78,7 +93,10 @@ internal static class CoreCliCancellationChecks
         finally
         {
             stop.Cancel();
-            try { await run; }
+            try
+            {
+                await run;
+            }
             catch (OperationCanceledException) { }
             finally
             {

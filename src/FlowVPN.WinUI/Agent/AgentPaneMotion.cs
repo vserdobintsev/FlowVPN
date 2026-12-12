@@ -78,7 +78,8 @@ internal sealed partial class FluentWindow
             }
             // The same XAML clip governs drawing, pointer input and the client-area capture.
             clip.Rect = new Rect(0, 0, width, height);
-            if (!ReferenceEquals(host.Clip, clip)) host.Clip = clip;
+            if (!ReferenceEquals(host.Clip, clip))
+                host.Clip = clip;
             return progress;
         }
 
@@ -100,7 +101,8 @@ internal sealed partial class FluentWindow
         (double Left, double Inset) closedPageEdge = default;
         try
         {
-            if (agentCompact && agentPane != null) motion.Stop(AgentView<StackPanel>("OverviewBody"));
+            if (agentCompact && agentPane != null)
+                motion.Stop(AgentView<StackPanel>("OverviewBody"));
             if (dock)
             {
                 if (!open)
@@ -109,7 +111,10 @@ internal sealed partial class FluentWindow
                     agentLayoutExpanded = false;
                     Responsive();
                 }
-                root.UpdateLayout();
+                // On opening use the geometry the user actually clicked. Only closing has
+                // just switched the layout to the destination that needs measuring.
+                if (!open)
+                    root.UpdateLayout();
                 closedPageEdge = MeasureAgentPageEdge();
                 if (hasOverview && agentPane is { Visibility: Visibility.Visible } mini)
                     card = VisualBounds(mini, root);
@@ -128,9 +133,11 @@ internal sealed partial class FluentWindow
             StopAgentOverviewMotion();
             var body = AgentView<Grid>(agentLibraryOpen ? "ChatLibrary" : "ChatWorkspace");
             var current = agentTransition = new(host, agentScrim!, body, bounds, card, open);
-            if (dock) BeginAgentPageMotion(closedPageEdge, MeasureAgentPageEdge());
+            if (dock)
+                BeginAgentPageMotion(closedPageEdge, MeasureAgentPageEdge());
             DrawAgentPageMotion(current.Draw());
-            if (open) FocusAgentEditor();
+            if (open)
+                FocusAgentEditor();
             agentFocusAtMotionStart = FocusManager.GetFocusedElement(root.XamlRoot) as DependencyObject;
             root.SizeChanged += AgentMotionViewportChanged;
             motion.AnimationsDisabled += FinishAgentPaneTransition;
@@ -140,18 +147,22 @@ internal sealed partial class FluentWindow
         catch
         {
             measuringAgentOverview = false;
-            if (agentTransition != null) FinishAgentPaneTransition();
-            else SettleAgentPane();
+            if (agentTransition != null)
+                FinishAgentPaneTransition();
+            else
+                SettleAgentPane();
             throw;
         }
     }
 
     void RenderAgentPaneTransition(object? sender, object args)
     {
-        if (agentTransition is not { } current) return;
+        if (agentTransition is not { } current)
+            return;
         bool finished = current.Advance();
         DrawAgentPageMotion(current.Draw());
-        if (finished) FinishAgentPaneTransition(revealOverview: true);
+        if (finished)
+            FinishAgentPaneTransition(revealOverview: true);
     }
 
     void AgentMotionViewportChanged(object sender, SizeChangedEventArgs args)
@@ -165,7 +176,8 @@ internal sealed partial class FluentWindow
 
     void FinishAgentPaneTransition(bool revealOverview)
     {
-        if (agentTransition is not { } current) return;
+        if (agentTransition is not { } current)
+            return;
         agentTransition = null;
         CompositionTarget.Rendering -= RenderAgentPaneTransition;
         root.SizeChanged -= AgentMotionViewportChanged;
